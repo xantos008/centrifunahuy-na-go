@@ -1,0 +1,24 @@
+# Implementation phase 4 — authorization
+
+Phase 3 reached `main` through [PR #9](https://github.com/xantos008/centrifunahuy-na-go/pull/9) at `b4d38f7`. The [implementation order](../compatibility/feature-matrix.md#implementation-order) defines the scope below. Use the [pinned public contracts](../compatibility/baseline.md) and preserve the beta status of claim-to-meta mapping and multi-JWKS, and the preview status of channel state events.
+
+## Sequence and acceptance
+
+| Step | Matrix rows | Evidence required |
+|---|---|---|
+| 4.1 Connection identity | PRO-11.01–04, PRO-10.01, EXT-10 | Verify direct and mapped claims, overlapping keys and missing paths. Cover JWT and connect proxy entry points, immutable labels across refresh, HTTP and gRPC callbacks, and configured size and count boundaries. |
+| 4.2 Key providers and server API authentication | PRO-10.02, PRO-12.01, EXT-06 | Exercise issuer and audience selection, provider-specific mappings, connection and subscription token separation, key rotation and fetch failures. Cover endpoint restrictions, bearer scope and API-key precedence for HTTP and gRPC. |
+| 4.3 Channel authorization | PRO-17.01–02, PRO-18.01, PRO-19.01, EXT-09 | Table-test operation, grant source and precedence. Cover overlapping capabilities, pattern conflicts and captured variables. Fuzz patterns and CEL, exercise cost and deadline exhaustion, and verify that failed evaluation grants no access. |
+| 4.4 Publication filtering and event hooks | PRO-25.01, PRO-16.01–02 | Exercise the server tags filter for live delivery, recovery and map subscriptions. Check its interaction with client filters, delta and history. Verify occupied/vacated events and cache-empty recovery, including retry and failure behavior. |
+| 4.5 Connection targeting and user status | PRO-12.02, PRO-14.01, PRO-13.01–03 | Select connections on two nodes and verify which clients receive each operation. Cover label filters, CEL selection, all-users targeting and unrelated clients. Verify client/server status updates, online renewal, expiry and deletion on Redis. |
+| 4.6 Blocking and revocation | PRO-15.01–03 | Verify block/unblock, revocation by token ID and invalidation by issue time across two nodes. Cover established connections, new connections, refresh and subscription tokens with each supported store. |
+
+## First implementation slice
+
+Start with direct JWT labels and a single observable callback. In [OnClientConnecting](../../internal/client/handler.go), the token verifier returns the authenticated connection claims. Capture the labels there, keep them for the connection lifetime and read them when building a subscribe callback. The [proxy schema](../../internal/proxyproto/proxy.proto) already defines the labels field. Test two connections for the same user with different labels, refresh one, and verify the backend still sees each connection's original labels. Repeat with an unlabeled token against the existing OSS callback expectation.
+
+Then extend coverage to connect proxy results, claim mapping and the remaining callbacks. Record proposed label limits under [KD-24](../compatibility/known-differences.md) and the evidence gap under [PRO-OQ-15](../research/open-questions.md) before choosing defaults. The [source register](../research/source-register.md) identifies the pinned authentication and proxy documentation.
+
+## Phase exit
+
+Record results per row and keep open questions visible. Run the new PRO scenarios against Cedrazeka, with each expectation tied to its public source. Run the existing OSS differential and golden suites with default behavior and check their transcripts. Include the authorization matrix, CEL fuzz and exhaustion results, and multi-node propagation evidence in the single phase PR. [Compatibility suite](../testing/compatibility-suite.md)
