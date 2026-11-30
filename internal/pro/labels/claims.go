@@ -5,29 +5,14 @@ package labels
 import (
 	"encoding/json"
 	"errors"
-
-	"github.com/tidwall/gjson"
 )
 
-// FromClaims reads the optional labels object from validated connection JWT claims.
-func FromClaims(payload []byte) (map[string]string, error) {
-	var claim gjson.Result
-	// JWT claim names are case-sensitive. For repeated names, keep the last
-	// occurrence, as the standard JSON decoder does for registered claims.
-	gjson.ParseBytes(payload).ForEach(func(key, value gjson.Result) bool {
-		if key.Str == "labels" {
-			claim = value
-		}
-		return true
-	})
-	if claim.Type == gjson.Null {
-		return nil, nil
-	}
-
+// FromJSON decodes the optional string map shared by JWTs and HTTP connect replies.
+func FromJSON(data []byte) (map[string]string, error) {
 	// A pointer distinguishes a JSON null from an explicitly empty string.
 	var values map[string]*string
 	errInvalid := errors.New("labels must be an object with string values")
-	if err := json.Unmarshal([]byte(claim.Raw), &values); err != nil {
+	if err := json.Unmarshal(data, &values); err != nil {
 		return nil, errInvalid
 	}
 	if len(values) == 0 {

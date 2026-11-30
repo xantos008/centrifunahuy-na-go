@@ -561,6 +561,22 @@ func (verifier *VerifierJWT) validateClaims(claims jwt.RegisteredClaims) error {
 	return nil
 }
 
+func labelsFromClaims(payload []byte) (map[string]string, error) {
+	var claim gjson.Result
+	// JWT claim names are case-sensitive. For repeated names, keep the last
+	// occurrence, as the standard JSON decoder does for registered claims.
+	gjson.ParseBytes(payload).ForEach(func(key, value gjson.Result) bool {
+		if key.Str == "labels" {
+			claim = value
+		}
+		return true
+	})
+	if claim.Type == gjson.Null {
+		return nil, nil
+	}
+	return labels.FromJSON([]byte(claim.Raw))
+}
+
 func (verifier *VerifierJWT) VerifyConnectToken(t string, skipVerify bool) (ConnectToken, error) {
 	token, err := jwt.ParseNoVerify([]byte(t)) // Will be verified later.
 	if err != nil {
@@ -729,7 +745,7 @@ func (verifier *VerifierJWT) VerifyConnectToken(t string, skipVerify bool) (Conn
 		info = claims.Info
 	}
 
-	connectionLabels, err := labels.FromClaims(token.Claims())
+	connectionLabels, err := labelsFromClaims(token.Claims())
 	if err != nil {
 		return ConnectToken{}, fmt.Errorf("%w: %v", ErrInvalidToken, err)
 	}

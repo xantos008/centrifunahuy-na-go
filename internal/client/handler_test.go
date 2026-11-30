@@ -367,13 +367,16 @@ func TestClientConnectWithProxy(t *testing.T) {
 	verifier := hmacJWTVerifier(t, cfgContainer)
 	h := NewHandler(node, cfgContainer, verifier, nil, &ProxyMap{})
 
+	proxyCalls := 0
 	connectProxyHandler := func(context.Context, centrifuge.ConnectEvent) (centrifuge.ConnectReply, proxy.ConnectExtra, error) {
+		proxyCalls++
 		return centrifuge.ConnectReply{
 			Credentials: &centrifuge.Credentials{
 				UserID:   "34",
 				ExpireAt: 14,
 				Info:     []byte(`{"key": "value"}`),
 			},
+			Labels:        map[string]string{"tenant": "proxy", "optional": ""},
 			Subscriptions: map[string]centrifuge.SubscribeOptions{"channel1": {}},
 		}, proxy.ConnectExtra{}, nil
 	}
@@ -384,8 +387,36 @@ func TestClientConnectWithProxy(t *testing.T) {
 	require.NotNil(t, reply.Credentials)
 	require.Equal(t, "34", reply.Credentials.UserID)
 	require.Equal(t, int64(14), reply.Credentials.ExpireAt)
+	require.Equal(t, map[string]string{"tenant": "proxy", "optional": ""}, reply.Labels)
 	require.False(t, reply.ClientSideRefresh)
 	require.Contains(t, reply.Subscriptions, "channel1")
+	require.Equal(t, 1, proxyCalls)
+
+	t.Run("valid token uses token labels", func(t *testing.T) {
+		token, err := getTokenBuilder(nil, "secret").Build(`{"sub":"42","labels":{"tenant":"jwt"}}`)
+		require.NoError(t, err)
+
+		reply, err := h.OnClientConnecting(context.Background(), centrifuge.ConnectEvent{
+			Token: token.String(),
+		}, connectProxyHandler, true)
+		require.NoError(t, err)
+		require.NotNil(t, reply.Credentials)
+		require.Equal(t, "42", reply.Credentials.UserID)
+		require.Equal(t, map[string]string{"tenant": "jwt"}, reply.Labels)
+		require.Equal(t, 1, proxyCalls)
+	})
+
+	t.Run("invalid token is rejected", func(t *testing.T) {
+		token, err := getTokenBuilder(nil, "other-test-key").Build(jwt.RegisteredClaims{Subject: "42"})
+		require.NoError(t, err)
+
+		reply, err := h.OnClientConnecting(context.Background(), centrifuge.ConnectEvent{
+			Token: token.String(),
+		}, connectProxyHandler, true)
+		require.Equal(t, centrifuge.DisconnectInvalidToken, err)
+		require.Zero(t, reply)
+		require.Equal(t, 1, proxyCalls)
+	})
 }
 
 func TestClientConnectAutoCacheRecoverServerSubs(t *testing.T) {

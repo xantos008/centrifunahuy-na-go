@@ -29,6 +29,23 @@ func (fixture) Connect(ctx context.Context, r *p.ConnectRequest) (*p.ConnectResp
 	if r.Name == "proxy-metadata" {
 		return metadataConnect(ctx, r)
 	}
+	if r.Name == "proxy-labels" {
+		if r.Client == "" || r.Transport != "websocket" || r.Protocol != "json" || r.Encoding != "json" {
+			return &p.ConnectResponse{Error: denied()}, nil
+		}
+		result := &p.ConnectResult{User: "proxy-user", Data: p.Raw(`"grpc"`)}
+		if _, ok := ctx.Value(connectHeadersKey{}).(http.Header); ok {
+			result.Data = p.Raw(`"http"`)
+		}
+		switch string(r.Data) {
+		case `"labeled"`:
+			result.Labels = map[string]string{"region": "apac", "tier": "standard"}
+		case `"unlabeled"`:
+		default:
+			return &p.ConnectResponse{Error: denied()}, nil
+		}
+		return &p.ConnectResponse{Result: result}, nil
+	}
 	if r.Name != "proxy-compat" {
 		// Defer to the server's usual anonymous connection policy.
 		return &p.ConnectResponse{}, nil

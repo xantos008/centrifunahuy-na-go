@@ -144,3 +144,5 @@ The pinned Centrifugo OSS reference image in §1 was run locally against the mem
 ## Connection labels on 2026-12-01
 
 The public PRO v6.10.3 contract for PRO-11.01 and PRO-11.04 gives connection labels a string-to-string shape, fixes them at connect time, and includes them on subscribe callbacks independently of connection metadata. [Authentication docs at 69da714](https://github.com/centrifugal/centrifugal.dev/blob/69da71466274f741bfe924bbf4a62a9124ec5776/docs/pro/client_authentication.md#client-labels)
+
+For PRO-11.03, the connect proxy supplies the same string map in `result.labels` when it authenticates a tokenless connection. A client presenting a connection JWT bypasses the connect proxy. [Connect proxy response at 69da714](https://github.com/centrifugal/centrifugal.dev/blob/69da71466274f741bfe924bbf4a62a9124ec5776/docs/pro/client_authentication.md#from-the-connect-proxy-response)

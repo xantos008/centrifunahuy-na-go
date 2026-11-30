@@ -465,6 +465,7 @@ func (h *Handler) OnClientConnecting(
 			return centrifuge.ConnectReply{}, err
 		}
 		credentials = connectReply.Credentials
+		labels = connectReply.Labels
 		if connectReply.Subscriptions != nil {
 			subscriptions = connectReply.Subscriptions
 		}

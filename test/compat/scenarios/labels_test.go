@@ -13,7 +13,7 @@ import (
 	h "github.com/xantos008/centrifunahuy-na-go/test/compat/harness"
 )
 
-// CS-LABEL-01 checks PRO-11.01 and the subscribe callback in PRO-11.04.
+// CS-LABEL-01 checks PRO-11.01, PRO-11.03, and the subscribe callback in PRO-11.04.
 func TestCS_LABEL_01(t *testing.T) {
 	h.Profiles(t, "m", "r")
 	if h.Mode() == "record" {
@@ -36,19 +36,36 @@ func TestCS_LABEL_01(t *testing.T) {
 
 	s := &h.Session{T: t, Target: h.SUT()}
 	var observations h.Transcript
+	clients := make(map[string]bool)
 	const user = "proxy-user"
 	firstLabels := map[string]string{"region": "eu", "role": "reader"}
 	secondLabels := map[string]string{"region": "us"}
-	open := func(labels map[string]string) (*h.WS, string) {
+	proxyTransport := `"http"`
+	if h.Profile() == "r" {
+		proxyTransport = `"grpc"`
+	}
+	open := func(request, wantData string) (*h.WS, string) {
 		t.Helper()
-		ws := connect(s, h.HS256(h.Claims{Sub: user, Exp: h.ExpIn(time.Minute), Labels: labels}))
+		ws := s.Dial()
+		ws.Send(fmt.Sprintf(`{"id":1,"connect":%s}`, request))
+		ws.Recv(1)
 		var reply protocol.Reply
 		ws.Last(&reply)
-		client := reply.GetConnect().GetClient()
-		if reply.Id != 1 || reply.Error != nil || client == "" {
+		result := reply.GetConnect()
+		client := result.GetClient()
+		if reply.Id != 1 || reply.Error != nil || client == "" || string(result.GetData()) != wantData {
 			t.Fatalf("unexpected connect result: %v", &reply)
 		}
+		if clients[client] {
+			t.Fatalf("same-user connections must have distinct client IDs, got %q twice", client)
+		}
+		clients[client] = true
 		return ws, client
+	}
+	openJWT := func(labels map[string]string) (*h.WS, string) {
+		t.Helper()
+		token := h.HS256(h.Claims{Sub: user, Exp: h.ExpIn(time.Minute), Labels: labels})
+		return open(fmt.Sprintf(`{"token":%q,"name":"proxy-labels","data":"labeled"}`, token), "")
 	}
 	observe := func(ws *h.WS, client string, id uint32, step string) {
 		t.Helper()
@@ -73,11 +90,10 @@ func TestCS_LABEL_01(t *testing.T) {
 		observations.Events = append(observations.Events, h.Event{Kind: "subscribe_callback", Text: step, Body: data})
 	}
 
-	first, firstID := open(firstLabels)
-	second, secondID := open(secondLabels)
-	if firstID == secondID {
-		t.Fatal("same-user connections must have distinct client IDs")
-	}
+	first, firstID := openJWT(firstLabels)
+	second, secondID := openJWT(secondLabels)
+	proxied, proxiedID := open(`{"name":"proxy-labels","data":"labeled"}`, proxyTransport)
+	proxiedUnlabeled, proxiedUnlabeledID := open(`{"name":"proxy-labels","data":"unlabeled"}`, proxyTransport)
 	observe(first, firstID, 2, "first")
 	observe(second, secondID, 2, "second")
 
@@ -99,8 +115,10 @@ func TestCS_LABEL_01(t *testing.T) {
 		observe(second, secondID, 3, "other-after-refresh")
 	}
 
-	unlabeled, unlabeledID := open(nil)
+	unlabeled, unlabeledID := openJWT(nil)
 	observe(unlabeled, unlabeledID, 2, "unlabeled")
+	observe(proxied, proxiedID, 2, "proxied")
+	observe(proxiedUnlabeled, proxiedUnlabeledID, 2, "proxied-unlabeled")
 
 	got, err := h.Normalize(observations)
 	if err != nil {

@@ -1,6 +1,12 @@
+// Modified by the Cedrazeka authors, 2026. See NOTICE.
+
 package proxyproto
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	"github.com/xantos008/centrifunahuy-na-go/internal/pro/labels"
+)
 
 type ResponseDecoder interface {
 	DecodeConnectResponse(data []byte) (*ConnectResponse, error)
@@ -18,6 +24,26 @@ type ResponseDecoder interface {
 var _ ResponseDecoder = (*JSONDecoder)(nil)
 
 type JSONDecoder struct{}
+
+// UnmarshalJSON keeps a null HTTP label value from becoming an empty string.
+func (r *ConnectResult) UnmarshalJSON(data []byte) error {
+	type fields ConnectResult
+	wire := struct {
+		*fields
+		Labels json.RawMessage `json:"labels"`
+	}{fields: (*fields)(r)}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	if wire.Labels != nil {
+		decoded, err := labels.FromJSON(wire.Labels)
+		if err != nil {
+			return err
+		}
+		r.Labels = decoded
+	}
+	return nil
+}
 
 func (e *JSONDecoder) DecodeConnectResponse(data []byte) (*ConnectResponse, error) {
 	var resp ConnectResponse

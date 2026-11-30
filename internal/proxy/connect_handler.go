@@ -126,6 +126,7 @@ func (h *ConnectHandler) Handle() ConnectingHandlerFunc {
 		}
 
 		reply := centrifuge.ConnectReply{
+			Labels: result.Labels,
 			Credentials: &centrifuge.Credentials{
 				UserID:   result.User,
 				ExpireAt: result.ExpireAt,

@@ -19,7 +19,7 @@ func FuzzConnectLabelValue(f *testing.F) {
 
 		var want *string
 		valueErr := json.Unmarshal(raw, &want)
-		got, err := FromClaims([]byte(`{"labels":{"tenant":` + value + `}}`))
+		got, err := FromJSON([]byte(`{"tenant":` + value + `}`))
 		if valueErr != nil || want == nil {
 			if err == nil {
 				t.Fatalf("expected a decoding error for %q", value)
