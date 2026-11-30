@@ -64,6 +64,7 @@ Rules (ADR-0002, user requirement E):
 | `api/proto/cedrazeka/{api,proxy,unistream}.proto` | **new derived files**: copies of the upstream schemas (PRV-07) with the package and service renamed; header states origin and modification | 1.5 | ADR-0022 |
 | `go.mod`, `go.sum`, `THIRD_PARTY_LICENSES`, `.github/dependabot.yml`, `misc/snapshot/{go.mod,go.sum}` | modified: `misc/snapshot` tidied against the root module (it did not build upstream, and IDEs kept rewriting it); 17 of the 18 dependabot updates of 2026-11-15 (PR #2; pgx v5.13.0 fixes GHSA-w9rp-vfrh-q8vv, x/crypto v0.59.0 clears GO-2026-5932 from govulncheck). quic-go stays at v0.64.1 and dependabot ignores `>= 0.65.0` until webtransport-go supports its new `HTTPStreamer` | post-1.10 | ADR-0029 |
 | `Makefile` (compat targets) | modified: `PROFILE` / `COMPAT_PROFILES` (`m r` since 2.2), new `compat-build` and `compat-all`; `compat-record` requires an explicit `COMPAT_RECORD` list | 2.1, 2.2 | ADR-0028, phase-2 plan |
+| `internal/jwtverify/{token_verifier,token_verifier_jwt}.go`, `internal/client/{client,handler}.go`, `internal/proxy/{client,subscribe_handler}.go`, `internal/tools/test_helpers.go` | Read direct JWT labels after token validation, attach them through the library's connect reply and expose them to the subscribe callback. The test client implements the labels accessor. | 4.1 | PRO-11.01, PRO-11.04, ADR-0029 |
 
 ## 4. Attribution files to create at import
 

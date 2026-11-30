@@ -15,7 +15,7 @@ Phase 3 reached `main` through [PR #9](https://github.com/xantos008/centrifunahu
 
 ## First implementation slice
 
-Start with direct JWT labels and a single observable callback. In [OnClientConnecting](../../internal/client/handler.go), the token verifier returns the authenticated connection claims. Capture the labels there, keep them for the connection lifetime and read them when building a subscribe callback. The [proxy schema](../../internal/proxyproto/proxy.proto) already defines the labels field. Test two connections for the same user with different labels, refresh one, and verify the backend still sees each connection's original labels. Repeat with an unlabeled token against the existing OSS callback expectation.
+The token verifier reads direct JWT labels after its signature and registered-claim checks. The connect handler attaches them with `centrifuge.ConnectReply.Labels`. The subscribe handler uses the library's immutable `Client.Labels()` for both callback transports. CS-LABEL-01 checks concurrent connections for one user, a client refresh on the memory profile and an unlabeled connection. The existing HTTP request-body test checks that the unlabeled subscribe request omits the field. [Usage](../operations/connection-labels.md) · [Expected callback transcript](../../test/compat/testdata/expected/CS-LABEL-01.json)
 
 Then extend coverage to connect proxy results, claim mapping and the remaining callbacks. Record proposed label limits under [KD-24](../compatibility/known-differences.md) and the evidence gap under [PRO-OQ-15](../research/open-questions.md) before choosing defaults. The [source register](../research/source-register.md) identifies the pinned authentication and proxy documentation.
 

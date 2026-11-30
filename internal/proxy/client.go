@@ -1,3 +1,5 @@
+// Modified by the Cedrazeka authors, 2026. See NOTICE.
+
 package proxy
 
 import (
@@ -9,6 +11,7 @@ import (
 type Client interface {
 	ID() string
 	UserID() string
+	Labels() map[string]string
 	Context() context.Context
 	Transport() centrifuge.TransportInfo
 	Unsubscribe(ch string, unsubscribe ...centrifuge.Unsubscribe)

@@ -1,3 +1,5 @@
+// Modified by the Cedrazeka authors, 2026. See NOTICE.
+
 package jwtverify
 
 import (
@@ -28,6 +30,8 @@ type ConnectToken struct {
 	// for connection inspection. Never sent in a client protocol and accessible
 	// from a backend-side only.
 	Meta json.RawMessage
+	// Labels are attached to the connection at connect time.
+	Labels map[string]string
 	// Subs is a map of channels to subscribe server-side with options.
 	Subs map[string]centrifuge.SubscribeOptions
 }

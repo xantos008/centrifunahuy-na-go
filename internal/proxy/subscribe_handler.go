@@ -93,6 +93,7 @@ func (h *SubscribeHandler) Handle() SubscribeHandlerFunc {
 			Encoding:  getEncoding(p.UseBase64()),
 
 			User:    client.UserID(),
+			Labels:  client.Labels(),
 			Channel: e.Channel,
 			Token:   e.Token,
 		}

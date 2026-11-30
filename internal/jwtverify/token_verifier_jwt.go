@@ -18,6 +18,7 @@ import (
 
 	"github.com/xantos008/centrifunahuy-na-go/internal/config"
 	"github.com/xantos008/centrifunahuy-na-go/internal/jwks"
+	"github.com/xantos008/centrifunahuy-na-go/internal/pro/labels"
 	"github.com/xantos008/centrifunahuy-na-go/internal/subsource"
 	"github.com/xantos008/centrifunahuy-na-go/internal/tools"
 
@@ -728,11 +729,16 @@ func (verifier *VerifierJWT) VerifyConnectToken(t string, skipVerify bool) (Conn
 		info = claims.Info
 	}
 
+	connectionLabels, err := labels.FromClaims(token.Claims())
+	if err != nil {
+		return ConnectToken{}, fmt.Errorf("%w: %v", ErrInvalidToken, err)
+	}
 	ct := ConnectToken{
 		Info:     info,
 		Subs:     subs,
 		ExpireAt: expireAt,
 		Meta:     claims.Meta,
+		Labels:   connectionLabels,
 	}
 	if verifier.userIDClaim != "" {
 		value := gjson.GetBytes(token.Claims(), verifier.userIDClaim)

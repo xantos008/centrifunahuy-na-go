@@ -405,6 +405,7 @@ func (h *Handler) OnClientConnecting(
 ) (centrifuge.ConnectReply, error) {
 	var (
 		credentials *centrifuge.Credentials
+		labels      map[string]string
 		data        []byte
 		newCtx      context.Context
 	)
@@ -447,6 +448,7 @@ func (h *Handler) OnClientConnecting(
 		}
 
 		subscriptions = token.Subs
+		labels = token.Labels
 
 		if token.Meta != nil {
 			storage[clientstorage.KeyMeta] = token.Meta
@@ -620,6 +622,7 @@ func (h *Handler) OnClientConnecting(
 	finalReply := centrifuge.ConnectReply{
 		Storage:           storage,
 		Credentials:       credentials,
+		Labels:            labels,
 		Subscriptions:     subscriptions,
 		Data:              data,
 		ClientSideRefresh: !refreshProxyEnabled,

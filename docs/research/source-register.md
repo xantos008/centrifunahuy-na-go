@@ -140,3 +140,7 @@ These are recorded as the sources we will use; their content was **not** verifie
 ## Reference observations on 2026-11-23
 
 The pinned Centrifugo OSS reference image in §1 was run locally against the memory profile. CS-RPC-01 exercises OSS-SUB-12 and CS-TRANS-01 exercises the POST paths of OSS-TRANS-11 and OSS-TRANS-12 and the corresponding push framing in OSS-TRANS-09. See the [scenario catalogue](../testing/compatibility-suite.md) for scope.
+
+## Connection labels on 2026-12-01
+
+The public PRO v6.10.3 contract for PRO-11.01 and PRO-11.04 gives connection labels a string-to-string shape, fixes them at connect time, and includes them on subscribe callbacks independently of connection metadata. [Authentication docs at 69da714](https://github.com/centrifugal/centrifugal.dev/blob/69da71466274f741bfe924bbf4a62a9124ec5776/docs/pro/client_authentication.md#client-labels)

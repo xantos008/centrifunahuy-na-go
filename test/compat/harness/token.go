@@ -17,12 +17,13 @@ import (
 
 // Claims is the subset of connection/subscription JWT claims the scenarios use.
 type Claims struct {
-	Sub      string   `json:"sub"`
-	Exp      int64    `json:"exp,omitempty"`
-	Channel  string   `json:"channel,omitempty"`
-	Channels []string `json:"channels,omitempty"`
-	Info     *Info    `json:"info,omitempty"`
-	Meta     *Info    `json:"meta,omitempty"`
+	Sub      string            `json:"sub"`
+	Exp      int64             `json:"exp,omitempty"`
+	Channel  string            `json:"channel,omitempty"`
+	Channels []string          `json:"channels,omitempty"`
+	Info     *Info             `json:"info,omitempty"`
+	Meta     *Info             `json:"meta,omitempty"`
+	Labels   map[string]string `json:"labels,omitempty"`
 }
 
 // Info is connection info attached to presence and publications.

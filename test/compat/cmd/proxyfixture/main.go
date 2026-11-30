@@ -78,6 +78,16 @@ func (fixture) Subscribe(ctx context.Context, r *p.SubscribeRequest) (*p.Subscri
 	if !strings.HasPrefix(r.Channel, "proxied:allowed-") {
 		return &p.SubscribeResponse{Error: denied()}, nil
 	}
+	if strings.HasPrefix(r.Channel, "proxied:allowed-labels-") {
+		data, err := json.Marshal(struct {
+			Client string            `json:"client"`
+			Labels map[string]string `json:"labels"`
+		}{Client: r.Client, Labels: r.Labels})
+		if err != nil {
+			return nil, err
+		}
+		return &p.SubscribeResponse{Result: &p.SubscribeResult{Data: p.Raw(data)}}, nil
+	}
 	return &p.SubscribeResponse{Result: &p.SubscribeResult{
 		Info: p.Raw(`{"source":"subscribe"}`), Data: r.Data,
 	}}, nil
