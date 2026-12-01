@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
-	"os"
 	"testing"
 
 	h "github.com/xantos008/centrifunahuy-na-go/test/compat/harness"
@@ -28,8 +27,8 @@ func TestCS_CHANNEL_STATE_01(t *testing.T) {
 	if h.Mode() == "record" {
 		t.Skip("sut-only scenario")
 	}
-	nodeA := &h.Session{T: t, Target: channelStateTarget("sut-state", "COMPAT_SUT_STATE_URL", "http://127.0.0.1:28004")}
-	nodeB := &h.Session{T: t, Target: channelStateTarget("sut-state-b", "COMPAT_SUT_STATE_B_URL", "http://127.0.0.1:28104")}
+	nodeA := &h.Session{T: t, Target: alternateTarget("sut-state", "COMPAT_SUT_STATE_URL", "http://127.0.0.1:28004")}
+	nodeB := &h.Session{T: t, Target: alternateTarget("sut-state-b", "COMPAT_SUT_STATE_B_URL", "http://127.0.0.1:28104")}
 	for _, s := range []*h.Session{nodeA, nodeB} {
 		if err := h.WaitReady(s.Target, h.Deadline); err != nil {
 			t.Fatal(err)
@@ -94,13 +93,6 @@ func TestCS_CHANNEL_STATE_01(t *testing.T) {
 	if quiet := observeChannelState(nodeA, channel, 3, 1000); len(quiet.Attempts) != 3 {
 		t.Fatalf("successful retry emitted further callbacks: %+v", quiet.Attempts)
 	}
-}
-
-func channelStateTarget(name, env, fallback string) h.Target {
-	if value := os.Getenv(env); value != "" {
-		return h.Target{Name: name, BaseURL: value}
-	}
-	return h.Target{Name: name, BaseURL: fallback}
 }
 
 func observeChannelState(s *h.Session, channel string, after, waitMS int) observedChannelState {

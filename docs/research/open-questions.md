@@ -156,7 +156,7 @@ Source annex: [pro-feature-inventory.md](pro-feature-inventory.md) §5 (IDs ther
 - **PRO-OQ-15:** The public docs specify a string map but do not give maximum key/value sizes or a label count. The upstream limits remain unknown. Cedrazeka exposes each cap as an opt-in setting under [KD-24](../compatibility/known-differences.md).
 - **PRO-OQ-16:** Push device ID format. It "embeds timestamp and provider" but the format is not public. We need our own format; compatibility is impossible to verify without black-box tests.
 - **PRO-OQ-17:** Push `rate_limit.key` variable syntax. The docs say `device.id` and `device.user`; is it template syntax?
-- **PRO-OQ-18:** The `connections` method: does it have limits or a max result size? Is it exposed in the GRPC API proto?
+- **PRO-OQ-18:** The v6.10.3 gRPC schema exposes `Connections`. The pinned public docs do not specify maximum result size, inspection CEL bindings or evaluation budgets. Cedrazeka implements `user`, `labels` and `meta` with bounded scans. Upstream limits and the full set of bindings remain unverified. [Settings](../operations/connections.md)
 - **PRO-OQ-19:** Channel state events: payload batching size, retry caps, queue bound sizes, the GRPC message schema (proxy.proto is OSS public; `NotifyChannelState` confirmed at OSS v6.10.3; see [Cedrazeka bounds](../operations/publication-hooks.md)).
 - **PRO-OQ-20:** Release notes mention other keys with no docs:
   - `client.queue_initial_cap` (RN v6.10.0)

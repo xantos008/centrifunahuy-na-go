@@ -531,7 +531,7 @@ func (a *App) setupHandlers() error {
 
 	a.clientHandler = client.NewHandler(node, cfgContainer, a.tokenVerifier, a.subTokenVerifier, a.proxyMap)
 
-	a.survey = survey.NewCaller(node)
+	a.survey = survey.NewCaller(node, cfg.Connections.Enabled)
 
 	useAPIOpentelemetry := cfg.OpenTelemetry.Enabled && cfg.OpenTelemetry.API
 	useConsumingOpentelemetry := cfg.OpenTelemetry.Enabled && cfg.OpenTelemetry.Consuming
@@ -565,18 +565,21 @@ func (a *App) setupHandlers() error {
 	if err != nil {
 		return a.fatal(err, "error setting up extensions")
 	}
-
-	err = a.clientHandler.Setup()
-	if err != nil {
-		return a.fatal(err, "error setting up client handler")
-	}
-	a.clientHandler.SetupCacheEmpty(a.serviceCtx)
 	if cfg.RPC.Ping.Enabled {
 		log.Info().Str("method", cfg.RPC.Ping.Method).Msg("RPC ping extension enabled")
 		a.clientHandler.SetRPCExtension(cfg.RPC.Ping.Method, func(c client.Client, e centrifuge.RPCEvent) (centrifuge.RPCReply, error) {
 			return centrifuge.RPCReply{}, nil
 		})
 	}
+	if err := a.configureUserStatus(); err != nil {
+		return a.fatal(err, "error configuring user status")
+	}
+
+	err = a.clientHandler.Setup()
+	if err != nil {
+		return a.fatal(err, "error setting up client handler")
+	}
+	a.clientHandler.SetupCacheEmpty(a.serviceCtx)
 	return nil
 }
 

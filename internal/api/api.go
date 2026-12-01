@@ -14,6 +14,7 @@ import (
 	"github.com/xantos008/centrifunahuy-na-go/internal/config"
 	"github.com/xantos008/centrifunahuy-na-go/internal/configtypes"
 	"github.com/xantos008/centrifunahuy-na-go/internal/metrics"
+	"github.com/xantos008/centrifunahuy-na-go/internal/pro/labels"
 	"github.com/xantos008/centrifunahuy-na-go/internal/subsource"
 
 	"github.com/centrifugal/centrifuge"
@@ -27,15 +28,17 @@ type RPCHandler func(ctx context.Context, params Raw) (Raw, error)
 
 // Executor can run API methods.
 type Executor struct {
-	node         *centrifuge.Node
-	cfgContainer *config.Container
-	config       ExecutorConfig
-	rpcExtension map[string]RPCHandler
-	surveyCaller SurveyCaller
+	node            *centrifuge.Node
+	cfgContainer    *config.Container
+	config          ExecutorConfig
+	rpcExtension    map[string]RPCHandler
+	surveyCaller    SurveyCaller
+	userStatusStore UserStatusStore
 }
 
 // SurveyCaller can do surveys.
 type SurveyCaller interface {
+	Connections(context.Context, *ConnectionsRequest) (map[string]*ConnectionInfo, error)
 	Channels(ctx context.Context, cmd *ChannelsRequest) (map[string]*ChannelInfo, error)
 }
 
@@ -123,6 +126,22 @@ func (h *Executor) processCmd(ctx context.Context, cmd *Command, i int, replies 
 		method = "channels"
 		res := h.Channels(ctx, cmd.Channels)
 		replies[i].Channels, replies[i].Error = res.Result, res.Error
+	} else if cmd.Connections != nil && h.connectionsEnabled() {
+		method = "connections"
+		res := h.Connections(ctx, cmd.Connections)
+		replies[i].Connections, replies[i].Error = res.Result, res.Error
+	} else if cmd.UpdateUserStatus != nil && h.userStatusStore != nil {
+		method = "update_user_status"
+		res := h.UpdateUserStatus(ctx, cmd.UpdateUserStatus)
+		replies[i].UpdateUserStatus, replies[i].Error = res.Result, res.Error
+	} else if cmd.GetUserStatus != nil && h.userStatusStore != nil {
+		method = "get_user_status"
+		res := h.GetUserStatus(ctx, cmd.GetUserStatus)
+		replies[i].GetUserStatus, replies[i].Error = res.Result, res.Error
+	} else if cmd.DeleteUserStatus != nil && h.userStatusStore != nil {
+		method = "delete_user_status"
+		res := h.DeleteUserStatus(ctx, cmd.DeleteUserStatus)
+		replies[i].DeleteUserStatus, replies[i].Error = res.Result, res.Error
 	} else if cmd.MapPublish != nil {
 		method = "map_publish"
 		res := h.MapPublish(ctx, cmd.MapPublish)
@@ -406,6 +425,11 @@ func (h *Executor) Subscribe(_ context.Context, cmd *SubscribeRequest) *Subscrib
 	defer metrics.ObserveAPICommand(time.Now(), h.config.Protocol, "subscribe")
 
 	resp := &SubscribeResponse{}
+	if cmd.AllUsers {
+		defer func() {
+			h.auditAllUsers("subscribe", cmd.User == "", cmd.LabelFilter != nil, cmd.Client != "", cmd.Session != "", resp.Error)
+		}()
+	}
 
 	user := cmd.User
 	channel := cmd.Channel
@@ -478,10 +502,18 @@ func (h *Executor) Subscribe(_ context.Context, cmd *SubscribeRequest) *Subscrib
 		info = decoded
 	}
 
+	labelFilter, _, err := labels.CompileFilter(cmd.LabelFilter)
+	if err != nil {
+		resp.Error = ErrorBadRequest
+		return resp
+	}
+
 	err = h.node.Subscribe(user, channel,
 		centrifuge.WithSubscribeData(data),
 		centrifuge.WithSubscribeClient(cmd.Client),
 		centrifuge.WithSubscribeSession(cmd.Session),
+		centrifuge.WithSubscribeLabelFilter(labelFilter),
+		centrifuge.WithSubscribeAllUsers(cmd.AllUsers),
 		centrifuge.WithChannelInfo(info),
 		centrifuge.WithExpireAt(cmd.ExpireAt),
 		centrifuge.WithEmitJoinLeave(joinLeave),
@@ -509,6 +541,11 @@ func (h *Executor) Unsubscribe(_ context.Context, cmd *UnsubscribeRequest) *Unsu
 	defer metrics.ObserveAPICommand(time.Now(), h.config.Protocol, "unsubscribe")
 
 	resp := &UnsubscribeResponse{}
+	if cmd.AllUsers {
+		defer func() {
+			h.auditAllUsers("unsubscribe", cmd.User == "", cmd.LabelFilter != nil, cmd.Client != "", cmd.Session != "", resp.Error)
+		}()
+	}
 
 	user := cmd.User
 	channel := cmd.Channel
@@ -529,7 +566,18 @@ func (h *Executor) Unsubscribe(_ context.Context, cmd *UnsubscribeRequest) *Unsu
 		return resp
 	}
 
-	err = h.node.Unsubscribe(user, channel, centrifuge.WithUnsubscribeClient(cmd.Client), centrifuge.WithUnsubscribeSession(cmd.Session))
+	labelFilter, _, err := labels.CompileFilter(cmd.LabelFilter)
+	if err != nil {
+		resp.Error = ErrorBadRequest
+		return resp
+	}
+
+	err = h.node.Unsubscribe(user, channel,
+		centrifuge.WithUnsubscribeClient(cmd.Client),
+		centrifuge.WithUnsubscribeSession(cmd.Session),
+		centrifuge.WithUnsubscribeLabelFilter(labelFilter),
+		centrifuge.WithUnsubscribeAllUsers(cmd.AllUsers),
+	)
 	if err != nil {
 		log.Error().Err(err).Str("channel", channel).Str("user", user).Msg("error unsubscribing user from channel")
 		resp.Error = toAPIErr(err)
@@ -545,6 +593,11 @@ func (h *Executor) Disconnect(_ context.Context, cmd *DisconnectRequest) *Discon
 	defer metrics.ObserveAPICommand(time.Now(), h.config.Protocol, "disconnect")
 
 	resp := &DisconnectResponse{}
+	if cmd.AllUsers {
+		defer func() {
+			h.auditAllUsers("disconnect", cmd.User == "", cmd.LabelFilter != nil, cmd.Client != "", cmd.Session != "", resp.Error)
+		}()
+	}
 
 	user := cmd.User
 
@@ -556,11 +609,19 @@ func (h *Executor) Disconnect(_ context.Context, cmd *DisconnectRequest) *Discon
 		}
 	}
 
-	err := h.node.Disconnect(
+	labelFilter, _, err := labels.CompileFilter(cmd.LabelFilter)
+	if err != nil {
+		resp.Error = ErrorBadRequest
+		return resp
+	}
+
+	err = h.node.Disconnect(
 		user,
 		centrifuge.WithCustomDisconnect(disconnect),
 		centrifuge.WithDisconnectClient(cmd.Client),
 		centrifuge.WithDisconnectSession(cmd.Session),
+		centrifuge.WithDisconnectLabelFilter(labelFilter),
+		centrifuge.WithDisconnectAllUsers(cmd.AllUsers),
 		centrifuge.WithDisconnectClientWhitelist(cmd.Whitelist))
 	if err != nil {
 		log.Error().Err(err).Str("user", user).Msg("error disconnecting user")
@@ -576,12 +637,25 @@ func (h *Executor) Refresh(_ context.Context, cmd *RefreshRequest) *RefreshRespo
 	defer metrics.ObserveAPICommand(time.Now(), h.config.Protocol, "refresh")
 
 	resp := &RefreshResponse{}
+	if cmd.AllUsers {
+		defer func() {
+			h.auditAllUsers("refresh", cmd.User == "", cmd.LabelFilter != nil, cmd.Client != "", cmd.Session != "", resp.Error)
+		}()
+	}
 	user := cmd.User
 
-	err := h.node.Refresh(
+	labelFilter, _, err := labels.CompileFilter(cmd.LabelFilter)
+	if err != nil {
+		resp.Error = ErrorBadRequest
+		return resp
+	}
+
+	err = h.node.Refresh(
 		user,
 		centrifuge.WithRefreshClient(cmd.Client),
 		centrifuge.WithRefreshSession(cmd.Session),
+		centrifuge.WithRefreshLabelFilter(labelFilter),
+		centrifuge.WithRefreshAllUsers(cmd.AllUsers),
 		centrifuge.WithRefreshExpired(cmd.Expired),
 		centrifuge.WithRefreshExpireAt(cmd.ExpireAt),
 		centrifuge.WithRefreshInfo(cmd.Info),
@@ -593,6 +667,20 @@ func (h *Executor) Refresh(_ context.Context, cmd *RefreshRequest) *RefreshRespo
 	}
 	resp.Result = &RefreshResult{}
 	return resp
+}
+
+func (h *Executor) auditAllUsers(method string, fleetWide, hasLabelFilter, hasClient, hasSession bool, apiError *Error) {
+	log.Info().
+		Str("component", "server_api_audit").
+		Str("method", method).
+		Str("protocol", h.config.Protocol).
+		Bool("all_users", true).
+		Bool("fleet_wide", fleetWide).
+		Bool("has_label_filter", hasLabelFilter).
+		Bool("has_client", hasClient).
+		Bool("has_session", hasSession).
+		Uint32("error_code", apiError.GetCode()).
+		Msg("server API all_users request")
 }
 
 // Presence returns response with presence information for channel.

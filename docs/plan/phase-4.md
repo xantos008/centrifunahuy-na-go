@@ -49,6 +49,12 @@ Step 4.3 acceptance is complete on the local phase branch. The supported match m
 
 Broker stream and map delivery use the pinned library's server tags filters. Cedrazeka additionally enforces the rule on direct gRPC stream writes, including token refresh. CS-SERVER-TAGS-FILTER-01 through -03 exercise live delivery, both recovery modes, map catch-up, delta negotiation, client history and both direct stream directions. CS-CHANNEL-STATE-01 observes two nodes, cancellation of a pending vacancy and a retried backend event. TestAppCacheEmpty observes the cache hook on actual WebSockets, including disconnect 3004. Redis store tests exercise node loss, fencing, retries and bounded retention. Step 4.4 acceptance is complete on the local phase branch. [Operator settings](../operations/publication-hooks.md)
 
+## Step 4.5 progress
+
+CS-CONNECTION-TARGETS-01 observes actual WebSocket recipients on two Redis-backed nodes for subscribe, unsubscribe, refresh and disconnect. Queries combine user, immutable labels and bounded CEL, with JWT summaries checked on live sessions. The owner selected opt-in inspection under `connections.enabled`. CS-API-03 preserves the disabled HTTP and gRPC behavior against the OSS reference.
+
+CS-USER-STATUS-01 and -02 cover online renewal, activity, deletion, TTL, and optional state across client RPC, legacy HTTP, modern HTTP and gRPC. Redis tests exercise two independent application shards and batch operations across distinct slots on a three-primary Redis Cluster. Step 4.5 acceptance is complete on the local phase branch. Step 4.6 covers blocking and revocation. [Connection settings](../operations/connections.md) · [User status settings](../operations/user-status.md)
+
 ## Phase exit
 
 Record results per row and keep open questions visible. Run the new PRO scenarios against Cedrazeka, with each expectation tied to its public source. Run the existing OSS differential and golden suites with default behavior and check their transcripts. Include the authorization matrix, CEL fuzz and exhaustion results, and multi-node propagation evidence in the single phase PR. [Compatibility suite](../testing/compatibility-suite.md)

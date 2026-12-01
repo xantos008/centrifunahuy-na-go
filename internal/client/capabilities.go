@@ -6,6 +6,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/xantos008/centrifunahuy-na-go/internal/apiproto"
+	"github.com/xantos008/centrifunahuy-na-go/internal/jwtverify"
 	"github.com/xantos008/centrifunahuy-na-go/internal/pro/capability"
 	"github.com/xantos008/centrifunahuy-na-go/internal/pro/streamfilter"
 	"github.com/xantos008/centrifunahuy-na-go/internal/subsource"
@@ -22,6 +24,7 @@ type subscriptionGrant struct {
 	source    uint8
 	allow     capability.Mask
 	expireAt  int64
+	token     *apiproto.SubscriptionTokenInfo
 }
 
 func connectionCaps(c Client) *capability.Set {
@@ -60,7 +63,7 @@ func forgetSubscription(c Client, channel string) {
 	delete(grants, channel)
 }
 
-func refreshSubscriptionGrant(c Client, channel string, before *subscriptionGrant, mask capability.Mask, expireAt int64) {
+func (h *Handler) refreshSubscriptionGrant(c Client, channel string, before *subscriptionGrant, token jwtverify.SubscribeToken) {
 	if before == nil || before.source != subsource.SubscriptionToken {
 		return
 	}
@@ -68,8 +71,9 @@ func refreshSubscriptionGrant(c Client, channel string, before *subscriptionGran
 	defer release(storage)
 	grants, _ := storage[subscriptionCapsKey].(map[string]*subscriptionGrant)
 	if before == grants[channel] {
-		before.allow = mask
-		before.expireAt = expireAt
+		before.allow = token.Allow
+		before.expireAt = token.Options.ExpireAt
+		before.token = h.inspectedSubscriptionToken(token.Identity)
 	}
 }
 

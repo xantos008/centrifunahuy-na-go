@@ -272,3 +272,8 @@ For the channel state store tests, start a disposable Redis container bound to l
 Each phase in the [feature matrix](../compatibility/feature-matrix.md#implementation-order) names the CS-* groups that must be green on all applicable engine profiles. A matrix row moves to `verified` only when its scenarios are green in `make compat` (diff mode).
 
 When running an additional local Compose stack, set `COMPAT_COMPOSE_FILE` and `COMPOSE_PROJECT_NAME` to the file and project used for startup. Point the HTTP and gRPC overrides at that stack's published ports. Before a lifecycle action such as restart, the harness checks the side's node A HTTP address against the published Compose binding. This check also applies when a scenario controls a backend or node B.
+
+
+### Phase 4.5 connection targeting and user status
+
+On the Redis profile, two dedicated Cedrazeka nodes share a prefix and enable connection inspection and user status. CS-CONNECTION-TARGETS-01 checks observed WebSocket recipients, anonymous and unrelated clients, CEL and label selection, and signed token summaries. CS-USER-STATUS-01 observes client activity, disabled RPC, online renewal, expiry and deletion from opposite nodes. CS-USER-STATUS-02 checks optional state through gRPC and both HTTP API forms. These three scenarios assert the public PRO contract directly in diff and golden modes. CS-API-03 continues to check the disabled HTTP and gRPC routes against the OSS reference on memory.

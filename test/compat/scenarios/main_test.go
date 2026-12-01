@@ -47,3 +47,10 @@ func readProtocolReply(ws *harness.WS) *protocol.Reply {
 	ws.Last(&reply)
 	return &reply
 }
+
+func alternateTarget(name, env, fallback string) harness.Target {
+	if value := os.Getenv(env); value != "" {
+		return harness.Target{Name: name, BaseURL: value}
+	}
+	return harness.Target{Name: name, BaseURL: fallback}
+}

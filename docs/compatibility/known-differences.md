@@ -61,3 +61,4 @@ Status values:
 | KD-32 | Analytics field suppression / PII controls beyond `export_users`/`export_channels` | SPEC requirement; not documented upstream |
 | KD-33 | Multi-tenancy | Upstream has no first-class tenant, only patterns. v1 is deployment-per-tenant. New PRO storage carries a constant `scope` (EXT-05) so full multi-tenancy stays possible (DEC-02, ADR-0014) |
 | KD-34 | Server-controlled tags on personal gRPC proxy streams (EXT-19) | The owner requested hot refresh and enforcement on both direct stream directions. The pinned direct writer bypasses hub filtering. [ADR-0035](../architecture/adr/0035-direct-stream-tags-filter.md) |
+| KD-35 | Connection inspection opt-in | The owner chose `connections.enabled` (default false) to preserve OSS HTTP 404 and gRPC Unimplemented. Enable it on each node for the PRO listing. Cedrazeka bounds scans and response size. [Settings](../operations/connections.md) |

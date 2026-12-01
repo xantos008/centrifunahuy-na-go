@@ -62,7 +62,7 @@ func TestChannelsAPI(t *testing.T) {
 	cfgContainer, err := config.NewContainer(cfg)
 	require.NoError(t, err)
 
-	api := NewExecutor(node, cfgContainer, survey.NewCaller(node), ExecutorConfig{Protocol: "test", UseOpenTelemetry: false})
+	api := NewExecutor(node, cfgContainer, survey.NewCaller(node, false), ExecutorConfig{Protocol: "test", UseOpenTelemetry: false})
 	resp := api.Channels(context.Background(), &ChannelsRequest{Pattern: "test*"})
 	require.Nil(t, resp.Error)
 

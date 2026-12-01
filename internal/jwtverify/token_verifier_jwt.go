@@ -967,6 +967,7 @@ func (verifier *VerifierJWT) VerifyConnectToken(t string, skipVerify bool) (Conn
 		}
 	}
 	ct := ConnectToken{
+		Identity:   tokenIdentity(claims.RegisteredClaims),
 		Info:       info,
 		Subs:       subs,
 		ExpireAt:   expireAt,
@@ -982,6 +983,14 @@ func (verifier *VerifierJWT) VerifyConnectToken(t string, skipVerify bool) (Conn
 		ct.UserID = claims.RegisteredClaims.Subject
 	}
 	return ct, nil
+}
+
+func tokenIdentity(claims jwt.RegisteredClaims) TokenIdentity {
+	id := TokenIdentity{UID: claims.ID}
+	if claims.IssuedAt != nil {
+		id.IssuedAt = claims.IssuedAt.Unix()
+	}
+	return id
 }
 
 func (verifier *VerifierJWT) VerifySubscribeToken(t string, skipVerify bool) (SubscribeToken, error) {
@@ -1086,10 +1095,11 @@ func (verifier *VerifierJWT) VerifySubscribeToken(t string, skipVerify bool) (Su
 		return SubscribeToken{}, err
 	}
 	st := SubscribeToken{
-		UserID:  claims.RegisteredClaims.Subject,
-		Channel: claims.Channel,
-		Client:  claims.Client,
-		Allow:   allow,
+		Identity: tokenIdentity(claims.RegisteredClaims),
+		UserID:   claims.RegisteredClaims.Subject,
+		Channel:  claims.Channel,
+		Client:   claims.Client,
+		Allow:    allow,
 		Options: centrifuge.SubscribeOptions{
 			ServerTagsFilter:  filter,
 			ExpireAt:          expireAt,

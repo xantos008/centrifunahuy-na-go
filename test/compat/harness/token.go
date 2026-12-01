@@ -19,6 +19,8 @@ import (
 type Claims struct {
 	Sub              string            `json:"sub"`
 	Exp              int64             `json:"exp,omitempty"`
+	JTI              string            `json:"jti,omitempty"`
+	IAT              int64             `json:"iat,omitempty"`
 	Channel          string            `json:"channel,omitempty"`
 	Channels         []string          `json:"channels,omitempty"`
 	Info             *Info             `json:"info,omitempty"`

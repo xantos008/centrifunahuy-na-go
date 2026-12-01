@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/xantos008/centrifunahuy-na-go/internal/apiproto"
 	"github.com/xantos008/centrifunahuy-na-go/internal/clientcontext"
 	"github.com/xantos008/centrifunahuy-na-go/internal/clientstorage"
 	"github.com/xantos008/centrifunahuy-na-go/internal/config"
@@ -103,6 +104,7 @@ type Handler struct {
 	subTokenVerifier *jwtverify.VerifierJWT
 	proxyMap         *ProxyMap
 	rpcExtension     map[string]RPCExtensionFunc
+	onlineStatus     *onlineStatus
 
 	trackSigMu              sync.RWMutex
 	trackSigVerifier        *trackSignatureVerifier
@@ -242,6 +244,9 @@ func (h *Handler) Setup() error {
 	concurrency := cfg.Client.Concurrency
 
 	h.node.OnConnect(func(client *centrifuge.Client) {
+		if h.onlineStatus != nil {
+			h.onlineStatus.watch(client)
+		}
 
 		var semaphore chan struct{}
 		if concurrency > 1 {
@@ -462,6 +467,9 @@ func (h *Handler) OnClientConnecting(
 			credentials.ExpireAt = 0
 		}
 
+		if cfg.Connections.Enabled {
+			storage[identityStorageKey] = token.Identity
+		}
 		subscriptions = token.Subs
 		labels = token.Labels
 		caps = token.Caps
@@ -656,6 +664,9 @@ func (h *Handler) OnClientConnecting(
 		}
 	}
 
+	if cfg.Connections.Enabled && (e.Name != "" || e.Version != "") {
+		storage[connectionAppKey] = clientApp{e.Name, e.Version}
+	}
 	finalReply := centrifuge.ConnectReply{
 		Storage:           storage,
 		Credentials:       credentials,
@@ -756,8 +767,16 @@ func (h *Handler) OnRefresh(c Client, e centrifuge.RefreshEvent, refreshProxyHan
 	if !connectionCaps(c).Equal(token.Caps) {
 		return centrifuge.RefreshReply{}, RefreshExtra{}, centrifuge.DisconnectInsufficientState
 	}
-	if token.Meta != nil {
-		setStorageMeta(c, token.Meta)
+	inspect := h.cfgContainer.ConfigRef().Connections.Enabled
+	if inspect || token.Meta != nil {
+		storage, release := c.AcquireStorage()
+		if inspect {
+			storage[identityStorageKey] = token.Identity
+		}
+		if token.Meta != nil && storage[keyFixedMeta] != true {
+			storage[clientstorage.KeyMeta] = token.Meta
+		}
+		release(storage)
 	}
 	return centrifuge.RefreshReply{
 		ExpireAt: token.ExpireAt,
@@ -843,7 +862,7 @@ func (h *Handler) onSubRefresh(c Client, subRefreshProxyHandler proxy.SubRefresh
 				return centrifuge.SubRefreshReply{}, SubRefreshExtra{}, centrifuge.ErrorBadRequest
 			}
 		}
-		refreshSubscriptionGrant(c, e.Channel, before, token.Allow, token.Options.ExpireAt)
+		h.refreshSubscriptionGrant(c, e.Channel, before, token)
 	}
 	return centrifuge.SubRefreshReply{
 		ServerTagsFilter: token.Options.ServerTagsFilter,
@@ -934,6 +953,7 @@ func (h *Handler) OnSubscribe(c Client, e centrifuge.SubscribeEvent, subscribePr
 	// forceSubscribed here because all checks are passed when they are called but
 	// connection is not yet subscribed in Centrifuge registry.
 	var subAllow capability.Mask
+	var subIdentity *apiproto.SubscriptionTokenInfo
 	historyAllowed := func() bool { return subAllow&capability.Hst != 0 || h.hasAccessToHistory(c, e.Channel, chOpts, true) }
 	presenceAllowed := func() bool { return subAllow&capability.Prs != 0 || h.hasAccessToPresence(c, e.Channel, chOpts, true) }
 
@@ -972,6 +992,7 @@ func (h *Handler) OnSubscribe(c Client, e centrifuge.SubscribeEvent, subscribePr
 			return centrifuge.SubscribeReply{}, SubscribeExtra{}, centrifuge.DisconnectInvalidToken
 		}
 		options = token.Options
+		subIdentity = h.inspectedSubscriptionToken(token.Identity)
 		subAllow = token.Allow
 		allowed = true
 		options.Source = subsource.SubscriptionToken
@@ -1047,7 +1068,7 @@ func (h *Handler) OnSubscribe(c Client, e centrifuge.SubscribeEvent, subscribePr
 	}
 
 	if options.Source == subsource.SubscriptionToken {
-		trackSubscription(c, e.Channel, &subscriptionGrant{source: options.Source, allow: subAllow, expireAt: options.ExpireAt})
+		trackSubscription(c, e.Channel, &subscriptionGrant{source: options.Source, allow: subAllow, expireAt: options.ExpireAt, token: subIdentity})
 	}
 	applyNamespaceSubscribeOptions(&options, chOpts, e.Channel, e.Type)
 

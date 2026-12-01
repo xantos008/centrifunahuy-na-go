@@ -15,7 +15,14 @@ type Verifier interface {
 	VerifySubscribeToken(token string, skipVerify bool) (SubscribeToken, error)
 }
 
+// TokenIdentity contains only the registered claims used for session inspection.
+type TokenIdentity struct {
+	UID      string
+	IssuedAt int64
+}
+
 type ConnectToken struct {
+	Identity TokenIdentity
 	// UserID tells an ID of connecting user.
 	UserID string
 	// ExpireAt allows setting time in future when connection must be validated.
@@ -44,6 +51,7 @@ type ConnectToken struct {
 }
 
 type SubscribeToken struct {
+	Identity TokenIdentity
 	// UserID tells an ID of subscribing user.
 	UserID string
 	// Channel client wants to subscribe. Will be compared with channel in

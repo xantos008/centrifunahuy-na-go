@@ -267,6 +267,94 @@ func (s *grpcAPIService) Channels(ctx context.Context, req *ChannelsRequest) (*C
 	return resp, nil
 }
 
+// Connections ...
+func (s *grpcAPIService) Connections(ctx context.Context, req *ConnectionsRequest) (*ConnectionsResponse, error) {
+	if !s.api.connectionsEnabled() {
+		return s.UnimplementedCentrifugoApiServer.Connections(ctx, req)
+	}
+	resp := s.api.Connections(ctx, req)
+	if s.config.UseOpenTelemetry && resp.Error != nil {
+		span := trace.SpanFromContext(ctx)
+		span.SetStatus(codes.Error, resp.Error.Error())
+	}
+	if resp.Error != nil && s.useTransportErrorMode(ctx) {
+		metrics.IncAPIError(s.api.config.Protocol, "connections", resp.Error.Code)
+		statusCode := MapErrorToGRPCCode(resp.Error)
+		transportError, _ := status.New(statusCode, resp.Error.Message).WithDetails(resp.Error)
+		return nil, transportError.Err()
+	}
+	if resp.Error != nil {
+		metrics.IncAPIError(s.api.config.Protocol, "connections", resp.Error.Code)
+	}
+	return resp, nil
+}
+
+// UpdateUserStatus ...
+func (s *grpcAPIService) UpdateUserStatus(ctx context.Context, req *UpdateUserStatusRequest) (*UpdateUserStatusResponse, error) {
+	if s.api.userStatusStore == nil {
+		return s.UnimplementedCentrifugoApiServer.UpdateUserStatus(ctx, req)
+	}
+	resp := s.api.UpdateUserStatus(ctx, req)
+	if s.config.UseOpenTelemetry && resp.Error != nil {
+		span := trace.SpanFromContext(ctx)
+		span.SetStatus(codes.Error, resp.Error.Error())
+	}
+	if resp.Error != nil && s.useTransportErrorMode(ctx) {
+		metrics.IncAPIError(s.api.config.Protocol, "update_user_status", resp.Error.Code)
+		statusCode := MapErrorToGRPCCode(resp.Error)
+		transportError, _ := status.New(statusCode, resp.Error.Message).WithDetails(resp.Error)
+		return nil, transportError.Err()
+	}
+	if resp.Error != nil {
+		metrics.IncAPIError(s.api.config.Protocol, "update_user_status", resp.Error.Code)
+	}
+	return resp, nil
+}
+
+// GetUserStatus ...
+func (s *grpcAPIService) GetUserStatus(ctx context.Context, req *GetUserStatusRequest) (*GetUserStatusResponse, error) {
+	if s.api.userStatusStore == nil {
+		return s.UnimplementedCentrifugoApiServer.GetUserStatus(ctx, req)
+	}
+	resp := s.api.GetUserStatus(ctx, req)
+	if s.config.UseOpenTelemetry && resp.Error != nil {
+		span := trace.SpanFromContext(ctx)
+		span.SetStatus(codes.Error, resp.Error.Error())
+	}
+	if resp.Error != nil && s.useTransportErrorMode(ctx) {
+		metrics.IncAPIError(s.api.config.Protocol, "get_user_status", resp.Error.Code)
+		statusCode := MapErrorToGRPCCode(resp.Error)
+		transportError, _ := status.New(statusCode, resp.Error.Message).WithDetails(resp.Error)
+		return nil, transportError.Err()
+	}
+	if resp.Error != nil {
+		metrics.IncAPIError(s.api.config.Protocol, "get_user_status", resp.Error.Code)
+	}
+	return resp, nil
+}
+
+// DeleteUserStatus ...
+func (s *grpcAPIService) DeleteUserStatus(ctx context.Context, req *DeleteUserStatusRequest) (*DeleteUserStatusResponse, error) {
+	if s.api.userStatusStore == nil {
+		return s.UnimplementedCentrifugoApiServer.DeleteUserStatus(ctx, req)
+	}
+	resp := s.api.DeleteUserStatus(ctx, req)
+	if s.config.UseOpenTelemetry && resp.Error != nil {
+		span := trace.SpanFromContext(ctx)
+		span.SetStatus(codes.Error, resp.Error.Error())
+	}
+	if resp.Error != nil && s.useTransportErrorMode(ctx) {
+		metrics.IncAPIError(s.api.config.Protocol, "delete_user_status", resp.Error.Code)
+		statusCode := MapErrorToGRPCCode(resp.Error)
+		transportError, _ := status.New(statusCode, resp.Error.Message).WithDetails(resp.Error)
+		return nil, transportError.Err()
+	}
+	if resp.Error != nil {
+		metrics.IncAPIError(s.api.config.Protocol, "delete_user_status", resp.Error.Code)
+	}
+	return resp, nil
+}
+
 // MapPublish ...
 func (s *grpcAPIService) MapPublish(ctx context.Context, req *MapPublishRequest) (*MapPublishResponse, error) {
 	resp := s.api.MapPublish(ctx, req)

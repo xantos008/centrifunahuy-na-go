@@ -54,11 +54,14 @@ type Config struct {
 	// cross-node communication in multi-node clusters.
 	Controller configtypes.Controller `mapstructure:"controller" json:"controller" envconfig:"controller" toml:"controller" yaml:"controller" doc:"Configures the controller used for cross-node communication in multi-node clusters."`
 
+	UserStatus configtypes.UserStatus `mapstructure:"user_status" json:"user_status" envconfig:"user_status" toml:"user_status" yaml:"user_status" doc:"Configures Redis-backed user activity and online status."`
+
 	// SharedPoll contains configuration for shared poll subscriptions.
 	SharedPoll configtypes.SharedPoll `mapstructure:"shared_poll" json:"shared_poll" envconfig:"shared_poll" toml:"shared_poll" yaml:"shared_poll" doc:"Configures shared poll subscriptions."`
 
 	// Client contains real-time client connection related configuration.
-	Client configtypes.Client `mapstructure:"client" json:"client" envconfig:"client" toml:"client" yaml:"client" doc:"Configures real-time client connections: auth, tokens, allowed origins, limits, proxies, and the insecure mode."`
+	Client      configtypes.Client      `mapstructure:"client" json:"client" envconfig:"client" toml:"client" yaml:"client" doc:"Configures real-time client connections: auth, tokens, allowed origins, limits, proxies, and the insecure mode."`
+	Connections configtypes.Connections `mapstructure:"connections" json:"connections" envconfig:"connections" toml:"connections" yaml:"connections" doc:"Configures the server API connection listing."`
 	// Channel contains real-time channel related configuration.
 	Channel configtypes.Channel `mapstructure:"channel" json:"channel" envconfig:"channel" toml:"channel" yaml:"channel" doc:"Configures channels and namespaces: separators, default options, and per-namespace behavior."`
 	// RPC is a configuration for client RPC calls.
@@ -128,8 +131,9 @@ type Config struct {
 	// namespaceOptions holds the channel options of each namespace by name,
 	// "" for channels without namespace, with defaults applied. Set when the
 	// config is prepared for a Container, see ChannelOptionsRef.
-	namespaceOptions map[string]*configtypes.ChannelOptions
-	channelPatterns  *channelpattern.Router
+	namespaceOptions     map[string]*configtypes.ChannelOptions
+	channelPatterns      *channelpattern.Router
+	userStatusStateRegex *regexp.Regexp
 }
 
 type Meta struct {

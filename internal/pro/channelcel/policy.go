@@ -39,6 +39,22 @@ var environment = sync.OnceValues(func() (*cel.Env, error) {
 type Program struct{ policy cel.Program }
 
 func Compile(expression string) (*Program, error) {
+	return compile(expression, environment)
+}
+
+// CompileConnection builds a listing predicate in its own variable environment.
+func CompileConnection(expression string) (*Program, error) {
+	return compile(expression, connectionEnvironment)
+}
+
+var connectionEnvironment = sync.OnceValues(func() (*cel.Env, error) {
+	return cel.NewEnv(cel.Variable("user", cel.StringType),
+		cel.Variable("labels", cel.MapType(cel.StringType, cel.StringType)),
+		cel.Variable("meta", cel.MapType(cel.StringType, cel.DynType)),
+		cel.CrossTypeNumericComparisons(true))
+})
+
+func compile(expression string, environment func() (*cel.Env, error)) (*Program, error) {
 	if expression == "" {
 		return nil, nil
 	}
@@ -65,6 +81,16 @@ func Compile(expression string) (*Program, error) {
 }
 
 func (p *Program) Allows(parent context.Context, user, channel string, subscribed bool, raw []byte, vars, labels map[string]string) bool {
+	return p.evaluate(parent, raw, map[string]any{
+		"user": user, "labels": labels, "channel": channel, "subscribed": subscribed, "vars": vars,
+	})
+}
+
+func (p *Program) MatchesConnection(parent context.Context, user string, labels map[string]string, raw []byte) bool {
+	return p.evaluate(parent, raw, map[string]any{"user": user, "labels": labels})
+}
+
+func (p *Program) evaluate(parent context.Context, raw []byte, activation map[string]any) bool {
 	if p == nil || parent.Err() != nil || len(raw) > maxMetadataBytes {
 		return false
 	}
@@ -85,9 +111,8 @@ func (p *Program) Allows(parent context.Context, user, channel string, subscribe
 			return false
 		}
 	}
-	result, _, err := p.policy.ContextEval(ctx, map[string]any{
-		"user": user, "channel": channel, "subscribed": subscribed, "vars": vars, "labels": labels, "meta": meta,
-	})
+	activation["meta"] = meta
+	result, _, err := p.policy.ContextEval(ctx, activation)
 	return err == nil && result == types.True && ctx.Err() == nil && time.Now().Before(deadline)
 }
 

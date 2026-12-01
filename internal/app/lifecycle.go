@@ -843,7 +843,13 @@ func reloadConfig(
 	newCfg config.Config, cfgContainer *config.Container, proxyMap *client.ProxyMap,
 	tokenVerifier *jwtverify.VerifierJWT, subTokenVerifier *jwtverify.VerifierJWT,
 ) (err error) {
+	if cfgContainer.ConfigRef().Connections.Enabled != newCfg.Connections.Enabled {
+		return errors.New("connections.enabled changed and requires a restart")
+	}
 	if err := checkChannelStateReload(cfgContainer.ConfigRef(), &newCfg); err != nil {
+		return err
+	}
+	if err := checkUserStatusReload(cfgContainer.ConfigRef(), &newCfg); err != nil {
 		return err
 	}
 	if err := checkProxiesBuilt(newCfg, proxyMap); err != nil {

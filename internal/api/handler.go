@@ -42,7 +42,7 @@ func NewHandler(n *centrifuge.Node, apiExecutor *Executor, c Config) *Handler {
 }
 
 func (s *Handler) Routes() map[string]http.HandlerFunc {
-	return map[string]http.HandlerFunc{
+	routes := map[string]http.HandlerFunc{
 		"/batch":               s.handleBatch,
 		"/publish":             s.handlePublish,
 		"/broadcast":           s.handleBroadcast,
@@ -65,6 +65,15 @@ func (s *Handler) Routes() map[string]http.HandlerFunc {
 		"/map_clear":           s.handleMapClear,
 		"/shared_poll_publish": s.handleSharedPollPublish,
 	}
+	if s.api.connectionsEnabled() {
+		routes["/connections"] = s.handleConnections
+	}
+	if s.api.userStatusStore != nil {
+		routes["/update_user_status"] = s.handleUpdateUserStatus
+		routes["/get_user_status"] = s.handleGetUserStatus
+		routes["/delete_user_status"] = s.handleDeleteUserStatus
+	}
+	return routes
 }
 
 func (s *Handler) handleReadDataError(r *http.Request, w http.ResponseWriter, err error) {
