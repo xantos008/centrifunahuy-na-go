@@ -35,6 +35,15 @@ func (c Config) Validate() error {
 	if err := validateTokens(c); err != nil {
 		return err
 	}
+	if c.Client.LabelLimits.MaxCount < 0 {
+		return errors.New("client.label_limits.max_count must be non-negative")
+	}
+	if c.Client.LabelLimits.MaxKeyBytes < 0 {
+		return errors.New("client.label_limits.max_key_bytes must be non-negative")
+	}
+	if c.Client.LabelLimits.MaxValueBytes < 0 {
+		return errors.New("client.label_limits.max_value_bytes must be non-negative")
+	}
 
 	if c.Client.Proxy.Connect.Enabled {
 		if err := validateProxy("default", c.Client.Proxy.Connect.Proxy); err != nil {

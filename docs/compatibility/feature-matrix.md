@@ -442,7 +442,7 @@ Our own capabilities (category EXTENSION). Each is off by default or invisible t
 | EXT-07 | EXTENSION | Admin OIDC hardening (state, nonce, CSRF, session expiry) | n/a | — | — | admin endpoints | — | CSRF/session | OIDC security suite | not started | KD-21 | PRO-OQ-11 |
 | EXT-08 | EXTENSION | Durable append-only audit sink, request IDs | n/a | — | TBD | — | PG | integrity | integration | not started | KD-22 | |
 | EXT-09 | EXTENSION | CEL cost limit, deadline, expression length cap | n/a | — | TBD | — | — | DoS, fail closed | fuzz, exhaustion | not started | KD-23 | |
-| EXT-10 | EXTENSION | Label count and size caps | n/a | — | TBD | — | — | DoS | limits | not started | KD-24 | PRO-OQ-15 |
+| EXT-10 | EXTENSION | Label count and size caps | n/a | — | `client.label_limits.{max_count,max_key_bytes,max_value_bytes}` | connection admission | — | DoS | unit + integration | implemented | KD-24 | Zero disables each limit. CS-LABEL-06 checks the final JWT and connect proxy labels on HTTP and gRPC. PRO-OQ-15 tracks the upstream evidence gap. |
 | EXT-11 | EXTENSION | Startup WARN when the gRPC API is exposed without a key | n/a | — | — | — | — | auth | unit | not started | KD-25 | |
 | EXT-12 | EXTENSION | Admin extension API: pagination, export, partial-result fields for snapshots and connections | n/a | — | — | `/admin/x/v1/*` | — | RBAC, audit | e2e | not started | ADR-0025, SPEC §13.4 | |
 | EXT-13 | EXTENSION | Trace redaction of tokens and secrets in frames | n/a | — | — | — | — | secret leakage (CLAUDE.md, mandatory) | unit | not started | SPEC §13.4 PRO-02 | |

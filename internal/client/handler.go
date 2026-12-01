@@ -479,6 +479,16 @@ func (h *Handler) OnClientConnecting(
 		}
 	}
 
+	// Check the merged labels before single-connection enforcement can disconnect a peer.
+	if err := cfg.Client.LabelLimits.Check(labels); err != nil {
+		if e.Token != "" {
+			log.Info().Err(err).Str("client", e.ClientID).Msg("connection JWT exceeds label limits")
+			return centrifuge.ConnectReply{}, centrifuge.DisconnectInvalidToken
+		}
+		log.Error().Err(err).Str("client", e.ClientID).Msg("connect proxy reply exceeds label limits")
+		return centrifuge.ConnectReply{}, centrifuge.ErrorInternal
+	}
+
 	// Proceed with Credentials with empty user ID in case anonymous or insecure options on.
 	if credentials == nil && (cfg.Client.AllowAnonymousConnectWithoutToken || cfg.Client.Insecure) {
 		credentials = &centrifuge.Credentials{

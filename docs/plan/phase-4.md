@@ -23,9 +23,11 @@ Global `client.token.labels_from_claim` reads claim paths from a verified connec
 
 CS-LABEL-03 through CS-LABEL-05 cover publish, RPC, both map writes and both server-driven refreshes over gRPC on Redis and HTTP on PostgreSQL. HTTP request-body tests cover labels with metadata forwarding both enabled and disabled. Streaming tests check the initial `SubscribeRequest` on both gRPC stream types.
 
-Global `client.token.meta_from_claim` (beta) merges typed JWT claims with the direct metadata object at connection time. CS-META-01 observes the merged object on the opt-in subscribe callback, checks the opt-out publish callback, and covers JWT refresh and reconnect on memory. Configurable label limits remain in step 4.1. [Callback transcript](../../test/compat/testdata/expected/CS-META-01.json)
+Global `client.token.meta_from_claim` (beta) merges typed JWT claims with the direct metadata object at connection time. CS-META-01 observes the merged object on the opt-in subscribe callback, checks the opt-out publish callback, and covers JWT refresh and reconnect on memory. [Callback transcript](../../test/compat/testdata/expected/CS-META-01.json)
 
-Record proposed label limits under [KD-24](../compatibility/known-differences.md) and the evidence gap under [PRO-OQ-15](../research/open-questions.md) before choosing defaults. The [source register](../research/source-register.md) identifies the pinned authentication and proxy documentation.
+EXT-10 checks the final connection labels from JWTs and connect proxies. CS-LABEL-06 exercises the configured boundaries over HTTP and gRPC. Each cap defaults to zero (disabled) to preserve existing connection admission. The public upstream thresholds remain unknown. [Usage](../operations/connection-labels.md#optional-label-limits) · [KD-24](../compatibility/known-differences.md) · [PRO-OQ-15](../research/open-questions.md)
+
+Step 4.1 acceptance is complete on the local phase branch. Step 4.2 covers provider-specific mappings and server API authentication. Phase 4 integration and publication remain pending.
 
 ## Phase exit
 

@@ -153,7 +153,7 @@ Source annex: [pro-feature-inventory.md](pro-feature-inventory.md) §5 (IDs ther
 - **PRO-OQ-12:** The `info` API fields for PRO CPU/RSS process stats.
 - **PRO-OQ-13:** Status of `update_push_status`. It is marked experimental with no promotion note. Treat it as experimental.
 - **PRO-OQ-14:** Client JWKS provider cache behavior: refresh interval, TTL, behavior when the endpoint is unavailable, allowed algorithms. Only the server API JWKS behavior is documented.
-- **PRO-OQ-15:** Label key/value validation and size limits, and the max number of labels.
+- **PRO-OQ-15:** The public docs specify a string map but do not give maximum key/value sizes or a label count. The upstream limits remain unknown. Cedrazeka exposes each cap as an opt-in setting under [KD-24](../compatibility/known-differences.md).
 - **PRO-OQ-16:** Push device ID format. It "embeds timestamp and provider" but the format is not public. We need our own format; compatibility is impossible to verify without black-box tests.
 - **PRO-OQ-17:** Push `rate_limit.key` variable syntax. The docs say `device.id` and `device.user`; is it template syntax?
 - **PRO-OQ-18:** The `connections` method: does it have limits or a max result size? Is it exposed in the GRPC API proto?

@@ -1,0 +1,41 @@
+{
+  "sources": [
+    "docs/operations/connection-labels.md#optional-label-limits",
+    "docs/compatibility/known-differences.md"
+  ],
+  "note": "The scenario checks the fixture's HTTP or gRPC marker on a successful tokenless connect before observing the labels in the subscribe callback.",
+  "profiles": {
+    "m": {
+      "events": [
+        {"kind": "ws_close", "text": "jwt-count: invalid token", "code": 3500},
+        {"kind": "ws_close", "text": "jwt-key-bytes: invalid token", "code": 3500},
+        {"kind": "ws_close", "text": "jwt-value-bytes: invalid token", "code": 3500},
+        {"kind": "subscribe_callback", "text": "jwt-boundary", "body": {"client": "<client:1>", "labels": {"k1": "ok", "k2": "ok", "k3": "ok", "k4": "ok", "k5": "ok", "k6": "ok", "k7": "ok", "éééééééé": "éééééééééééééééééééééééé"}}},
+        {"kind": "ws_close", "text": "mapped-count: invalid token", "code": 3500},
+        {"kind": "ws_close", "text": "mapped-value-bytes: invalid token", "code": 3500},
+        {"kind": "subscribe_callback", "text": "mapped-boundary", "body": {"client": "<client:2>", "labels": {"k1": "ok", "k2": "ok", "k3": "ok", "k4": "ok", "k5": "ok", "k6": "ok", "k7": "ok", "region": "éééééééééééééééééééééééé"}}},
+        {"kind": "ws_recv", "text": "proxy-count", "body": {"error": {"code": 100, "message": "internal server error", "temporary": true}, "id": 1}},
+        {"kind": "ws_recv", "text": "proxy-key-bytes", "body": {"error": {"code": 100, "message": "internal server error", "temporary": true}, "id": 1}},
+        {"kind": "ws_recv", "text": "proxy-value-bytes", "body": {"error": {"code": 100, "message": "internal server error", "temporary": true}, "id": 1}},
+        {"kind": "subscribe_callback", "text": "proxy-boundary", "body": {"client": "<client:3>", "labels": {"k1": "ok", "k2": "ok", "k3": "ok", "k4": "ok", "k5": "ok", "k6": "ok", "k7": "ok", "éééééééé": "éééééééééééééééééééééééé"}}},
+        {"kind": "subscribe_callback", "text": "default-unlimited", "body": {"client": "<client:4>", "labels": {"extra": "ok", "k1": "ok", "k2": "ok", "k3": "ok", "k4": "ok", "k5": "ok", "k6": "ok", "k7": "ok", "ééééééééx": "ééééééééééééééééééééééééx"}}}
+      ]
+    },
+    "r": {
+      "events": [
+        {"kind": "ws_close", "text": "jwt-count: invalid token", "code": 3500},
+        {"kind": "ws_close", "text": "jwt-key-bytes: invalid token", "code": 3500},
+        {"kind": "ws_close", "text": "jwt-value-bytes: invalid token", "code": 3500},
+        {"kind": "subscribe_callback", "text": "jwt-boundary", "body": {"client": "<client:1>", "labels": {"k1": "ok", "k2": "ok", "k3": "ok", "k4": "ok", "k5": "ok", "k6": "ok", "k7": "ok", "éééééééé": "éééééééééééééééééééééééé"}}},
+        {"kind": "ws_close", "text": "mapped-count: invalid token", "code": 3500},
+        {"kind": "ws_close", "text": "mapped-value-bytes: invalid token", "code": 3500},
+        {"kind": "subscribe_callback", "text": "mapped-boundary", "body": {"client": "<client:2>", "labels": {"k1": "ok", "k2": "ok", "k3": "ok", "k4": "ok", "k5": "ok", "k6": "ok", "k7": "ok", "region": "éééééééééééééééééééééééé"}}},
+        {"kind": "ws_recv", "text": "proxy-count", "body": {"error": {"code": 100, "message": "internal server error", "temporary": true}, "id": 1}},
+        {"kind": "ws_recv", "text": "proxy-key-bytes", "body": {"error": {"code": 100, "message": "internal server error", "temporary": true}, "id": 1}},
+        {"kind": "ws_recv", "text": "proxy-value-bytes", "body": {"error": {"code": 100, "message": "internal server error", "temporary": true}, "id": 1}},
+        {"kind": "subscribe_callback", "text": "proxy-boundary", "body": {"client": "<client:3>", "labels": {"k1": "ok", "k2": "ok", "k3": "ok", "k4": "ok", "k5": "ok", "k6": "ok", "k7": "ok", "éééééééé": "éééééééééééééééééééééééé"}}},
+        {"kind": "subscribe_callback", "text": "default-unlimited", "body": {"client": "<client:4>", "labels": {"extra": "ok", "k1": "ok", "k2": "ok", "k3": "ok", "k4": "ok", "k5": "ok", "k6": "ok", "k7": "ok", "ééééééééx": "ééééééééééééééééééééééééx"}}}
+      ]
+    }
+  }
+}

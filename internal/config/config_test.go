@@ -65,6 +65,83 @@ func TestConfigTOML(t *testing.T) {
 	checkConfig(t, conf)
 }
 
+func TestConfigLabelLimitsFiles(t *testing.T) {
+	tests := []struct {
+		extension string
+		body      string
+	}{
+		{"json", `{"client":{"label_limits":{"max_count":3,"max_key_bytes":24,"max_value_bytes":128}}}`},
+		{"yaml", `client:
+  label_limits:
+    max_count: 3
+    max_key_bytes: 24
+    max_value_bytes: 128
+`},
+		{"toml", `[client.label_limits]
+max_count = 3
+max_key_bytes = 24
+max_value_bytes = 128
+`},
+	}
+	expected := configtypes.LabelLimits{MaxCount: 3, MaxKeyBytes: 24, MaxValueBytes: 128}
+	for _, tt := range tests {
+		t.Run(tt.extension, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config."+tt.extension)
+			require.NoError(t, os.WriteFile(path, []byte(tt.body), 0o600))
+			conf, meta := getConfig(t, path)
+			require.Empty(t, meta.UnknownKeys)
+			require.Equal(t, expected, conf.Client.LabelLimits)
+			require.NoError(t, conf.Validate())
+		})
+	}
+}
+
+func TestConfigLabelLimitsEnv(t *testing.T) {
+	t.Run("compatibility mode", func(t *testing.T) {
+		t.Setenv("CENTRIFUGO_CLIENT_LABEL_LIMITS_MAX_COUNT", "3")
+		t.Setenv("CENTRIFUGO_CLIENT_LABEL_LIMITS_MAX_KEY_BYTES", "24")
+		t.Setenv("CENTRIFUGO_CLIENT_LABEL_LIMITS_MAX_VALUE_BYTES", "128")
+		conf, meta := getConfig(t, "")
+		require.Empty(t, meta.UnknownEnvs)
+		require.Equal(t, configtypes.LabelLimits{MaxCount: 3, MaxKeyBytes: 24, MaxValueBytes: 128}, conf.Client.LabelLimits)
+		require.NoError(t, conf.Validate())
+	})
+	t.Run("default mode", func(t *testing.T) {
+		mode := brand.Current()
+		brand.Set(brand.ModeDefault)
+		t.Cleanup(func() { brand.Set(mode) })
+
+		t.Setenv("CEDRAZEKA_CLIENT_LABEL_LIMITS_MAX_COUNT", "3")
+		t.Setenv("CEDRAZEKA_CLIENT_LABEL_LIMITS_MAX_KEY_BYTES", "24")
+		t.Setenv("CEDRAZEKA_CLIENT_LABEL_LIMITS_MAX_VALUE_BYTES", "128")
+		conf, meta := getConfig(t, "")
+		require.Empty(t, meta.UnknownEnvs)
+		require.Equal(t, configtypes.LabelLimits{MaxCount: 3, MaxKeyBytes: 24, MaxValueBytes: 128}, conf.Client.LabelLimits)
+		require.NoError(t, conf.Validate())
+	})
+}
+
+func TestConfigLabelLimitsValidation(t *testing.T) {
+	conf, _ := getConfig(t, "")
+	require.Zero(t, conf.Client.LabelLimits)
+	require.NoError(t, conf.Validate())
+	tests := []struct {
+		field  string
+		limits configtypes.LabelLimits
+	}{
+		{"max_count", configtypes.LabelLimits{MaxCount: -1}},
+		{"max_key_bytes", configtypes.LabelLimits{MaxKeyBytes: -1}},
+		{"max_value_bytes", configtypes.LabelLimits{MaxValueBytes: -1}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.field, func(t *testing.T) {
+			invalid := conf
+			invalid.Client.LabelLimits = tt.limits
+			require.ErrorContains(t, invalid.Validate(), "client.label_limits."+tt.field+" must be non-negative")
+		})
+	}
+}
+
 func TestConfigClaimMappingFiles(t *testing.T) {
 	tests := []struct {
 		extension string

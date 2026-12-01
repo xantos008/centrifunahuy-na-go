@@ -48,7 +48,7 @@ Status values:
 | KD-21 | Admin OIDC | PKCE, discovery, per-request token check | Also: state, nonce, CSRF tokens on mutations, explicit session expiry (PRO-OQ-11) | proposed |
 | KD-22 | Audit log | Process log line `component=admin_audit`; server API calls are not audited | Same log line, plus an optional durable append-only sink and request IDs | proposed (extension, off by default) |
 | KD-23 | CEL | Resource limits undocumented | Cost limit, deadline, expression length cap; fail closed | proposed |
-| KD-24 | Labels | Size limits undocumented (PRO-OQ-15) | Documented caps on count and key/value length | proposed |
+| KD-24 | Labels | Size limits undocumented (PRO-OQ-15) | Optional `client.label_limits` caps on final count and decoded key/value byte lengths. Each defaults to zero (disabled) per the project owner. | implemented (EXT-10) |
 | KD-25 | gRPC server API | No auth by default | Same default (compatibility), plus a startup WARN when exposed without a key | proposed |
 | KD-26 | gRPC server reflection | Describes `centrifugal.centrifugo.api.CentrifugoApi` | In default mode the API service is `cedrazeka.api.v1.Api`, but reflection still describes only the upstream name; `grpcurl` by our name needs `api/proto/cedrazeka/api.proto` | accepted (limitation; ADR-0022), revisit in phase 9 |
 

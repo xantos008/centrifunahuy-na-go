@@ -357,6 +357,36 @@ func TestClientConnectWithValidTokenHMAC(t *testing.T) {
 	require.Equal(t, int64(0), reply.Credentials.ExpireAt)
 }
 
+func TestConnectionLabelLimitsReload(t *testing.T) {
+	node := tools.NodeWithMemoryEngine()
+	t.Cleanup(func() { _ = node.Shutdown(context.Background()) })
+	cfg := config.DefaultConfig()
+	container, err := config.NewContainer(cfg)
+	require.NoError(t, err)
+	handler := NewHandler(node, container, hmacJWTVerifier(t, container), nil, &ProxyMap{})
+	token, err := getTokenBuilder(nil, "secret").Build(`{"sub":"user","labels":{"region":"eu","tier":"standard"}}`)
+	require.NoError(t, err)
+	event := centrifuge.ConnectEvent{Token: token.String()}
+	established, err := handler.OnClientConnecting(context.Background(), event, nil, false)
+	require.NoError(t, err)
+
+	cfg.Client.LabelLimits.MaxCount = 1
+	require.NoError(t, container.Reload(cfg))
+	refused, err := handler.OnClientConnecting(context.Background(), event, nil, false)
+	require.ErrorIs(t, err, centrifuge.DisconnectInvalidToken)
+	require.Empty(t, refused)
+	client := &tools.TestClientMock{UserIDFunc: func() string { return "user" }}
+	_, _, err = handler.OnRefresh(client, centrifuge.RefreshEvent{Token: token.String()}, nil)
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{"region": "eu", "tier": "standard"}, established.Labels)
+
+	cfg.Client.LabelLimits.MaxCount = 2
+	require.NoError(t, container.Reload(cfg))
+	reconnected, err := handler.OnClientConnecting(context.Background(), event, nil, false)
+	require.NoError(t, err)
+	require.Equal(t, established.Labels, reconnected.Labels)
+}
+
 func TestClientConnectWithProxy(t *testing.T) {
 	node := tools.NodeWithMemoryEngine()
 	defer func() { _ = node.Shutdown(context.Background()) }()

@@ -31,13 +31,19 @@ func (fixture) Connect(ctx context.Context, r *p.ConnectRequest) (*p.ConnectResp
 	if r.Name == "proxy-metadata" {
 		return metadataConnect(ctx, r)
 	}
-	if r.Name == "proxy-labels" {
+	if r.Name == "proxy-labels" || r.Name == "proxy-label-limits" {
 		if r.Client == "" || r.Transport != "websocket" || r.Protocol != "json" || r.Encoding != "json" {
 			return &p.ConnectResponse{Error: denied()}, nil
 		}
 		result := &p.ConnectResult{User: "proxy-user", Data: p.Raw(`"grpc"`)}
 		if _, ok := ctx.Value(connectHeadersKey{}).(http.Header); ok {
 			result.Data = p.Raw(`"http"`)
+		}
+		if r.Name == "proxy-label-limits" {
+			if err := json.Unmarshal(r.Data, &result.Labels); err != nil {
+				return &p.ConnectResponse{Error: denied()}, nil
+			}
+			return &p.ConnectResponse{Result: result}, nil
 		}
 		switch string(r.Data) {
 		case `"labeled"`:

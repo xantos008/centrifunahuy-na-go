@@ -307,7 +307,7 @@ services:
     profiles: [r, rs, rc, rsh, n, p]
   sut-default:
     # Same binary in default mode (Cedrazeka names), for CS-NAME-01/02
-    # and the JWT claim mapping scenarios CS-LABEL-02 and CS-META-01.
+    # and the connection claim scenarios CS-LABEL-02/06 and CS-META-01.
     # Not on p*: the PG table prefix is cf in both modes, so it would join
     # the sut cluster through the PG controller as a third node.
     <<: *sut
@@ -316,6 +316,9 @@ services:
     # The branding probe must not claim messages intended for the compared node.
     environment:
       CEDRAZEKA_CONSUMERS: "[]"
+      CEDRAZEKA_CLIENT_LABEL_LIMITS_MAX_COUNT: "8"
+      CEDRAZEKA_CLIENT_LABEL_LIMITS_MAX_KEY_BYTES: "16"
+      CEDRAZEKA_CLIENT_LABEL_LIMITS_MAX_VALUE_BYTES: "48"
       CEDRAZEKA_CLIENT_TOKEN_LABELS_FROM_CLAIM: >-
         [
           {"key":"region","value":"deployment.region"},

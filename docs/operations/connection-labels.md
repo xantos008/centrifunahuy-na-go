@@ -40,6 +40,16 @@ HTTP and gRPC backends receive the connection’s labels in the top-level `label
 
 Labels belong to each connection. Two devices using the same user ID can carry different labels. Refresh keeps the original labels. To apply a changed tier or region, reconnect with updated labels from the configured authentication source.
 
+## Optional label limits
+
+Cedrazeka can enforce independent limits on each new connection. All three default to zero (disabled). A positive limit includes its boundary. Negative values fail configuration validation. For example, to allow up to 16 labels with keys up to 64 bytes and values up to 256 bytes.
+
+```json
+{"client":{"label_limits":{"max_count":16,"max_key_bytes":64,"max_value_bytes":256}}}
+```
+
+The check uses UTF-8 bytes after decoding and the final string map after claim mapping. A direct label replaced by a mapped claim counts once. For arrays and objects mapped into labels, the size applies to the resulting JSON text. A rejected connection keeps no partial set of labels. A JWT over a configured limit gets the invalid-token disconnect. An oversized connect-proxy result returns the internal-server-error response and logs the exceeded limit without its contents. A reload applies to subsequent connections, including reconnects. Existing connections keep their labels.
+
 ## Mapping claims to connection metadata (beta)
 
 Use `client.token.meta_from_claim` when a backend needs a JSON value such as a permissions array. The list uses the same key and dotted-path syntax as `labels_from_claim`.

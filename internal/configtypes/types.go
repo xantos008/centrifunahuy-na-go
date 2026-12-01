@@ -429,6 +429,7 @@ type Client struct {
 	// Centrifugo will use this configuration for subscription tokens only. Configuration in Token is then only
 	// used for connection tokens.
 	SubscriptionToken SubscriptionToken `mapstructure:"subscription_token" json:"subscription_token" envconfig:"subscription_token" yaml:"subscription_token" toml:"subscription_token" doc:"Separate JWT token verification configuration for subscription tokens. When enabled, connection tokens still use the main token configuration."`
+	LabelLimits       LabelLimits       `mapstructure:"label_limits" json:"label_limits" envconfig:"label_limits" yaml:"label_limits" toml:"label_limits" doc:"Limits applied to connection labels from JWTs and connect proxies."`
 	// AllowAnonymousConnectWithoutToken allows to connect to Centrifugo without a token. In this case connection will
 	// be accepted but client will be anonymous (i.e. will have empty user ID).
 	AllowAnonymousConnectWithoutToken bool `mapstructure:"allow_anonymous_connect_without_token" json:"allow_anonymous_connect_without_token" envconfig:"allow_anonymous_connect_without_token" yaml:"allow_anonymous_connect_without_token" toml:"allow_anonymous_connect_without_token" doc:"Allows clients to connect without a token. Such connections will be anonymous (empty user ID)."`
