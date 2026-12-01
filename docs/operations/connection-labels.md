@@ -26,7 +26,9 @@ To derive labels from claims already issued by your identity provider, configure
 
 With direct labels `{"region":"eu","tier":"standard"}` and the claim `{"deployment":{"region":"us"}}`, the result is `{"region":"us","tier":"standard"}`. Each matching path overrides the direct label with the same key. Missing paths preserve the direct value, if present. A matched JSON null produces an empty string. Numbers and booleans become strings, and arrays and objects retain their JSON text.
 
-Mapping keys start with an ASCII letter or underscore and may also contain digits after the first character. Use dots for nested fields, numeric segments for array indexes, and a backslash for a literal dot or reserved operator in a field name. JSON configuration requires doubling the backslash. Non-empty mappings under `client.subscription_token` fail configuration validation.
+Mapping keys start with an ASCII letter or underscore and may also contain digits after the first character. Use dots for nested fields, numeric segments for array indexes, and a backslash for a literal dot or reserved operator in a field name. JSON configuration requires doubling the backslash. In multi-provider mode, put these mappings on the selected connection provider. [Multiple JWKS providers](jwks-providers.md)
+
+Non-empty mappings under `client.subscription_token` fail configuration validation.
 
 For a tokenless connection authenticated by the connect proxy, the backend supplies the labels in its response. The HTTP response below and the corresponding gRPC `ConnectResult` attach the same labels as the JWT above.
 

@@ -29,6 +29,10 @@ EXT-10 checks the final connection labels from JWTs and connect proxies. CS-LABE
 
 Step 4.1 acceptance is complete on the local phase branch. Step 4.2 covers provider-specific mappings and server API authentication. Phase 4 integration and publication remain pending.
 
+## Step 4.2 progress
+
+Client multi-JWKS and provider-specific mappings are implemented on the phase branch. Verifier tests exercise overlapping audiences, key isolation, rotation, unavailable endpoints and concurrent reload. TestAppJWKSProviders exercises connection and subscription verification over WebSocket and checks the identity delivered to the HTTP callback. Shared fetch tests cover TLS, redirect policy, decoded response size and opt-in private-address blocking. Server API bearer authentication remains open. [Operator settings](../operations/jwks-providers.md)
+
 ## Phase exit
 
 Record results per row and keep open questions visible. Run the new PRO scenarios against Cedrazeka, with each expectation tied to its public source. Run the existing OSS differential and golden suites with default behavior and check their transcripts. Include the authorization matrix, CEL fuzz and exhaustion results, and multi-node propagation evidence in the single phase PR. [Compatibility suite](../testing/compatibility-suite.md)

@@ -119,6 +119,7 @@ Each scenario lists the engine profiles it runs on: `M` memory, `R` Redis, `N` N
 ### CS-AUTH: connection authentication (OSS-AUTH-*)
 - ★ CS-AUTH-01: valid HS256 token; RS256, ES256, EdDSA with configured public keys. M
 - ★ CS-AUTH-02: expired token → 109; bad signature → 3500 (verify code table); `alg=none` rejected; alg confusion (RS key, HS token). M
+- TestAppJWKSProviders uses local TLS issuers, independent connection and subscription configurations and a WebSocket client. It checks signed subscription acceptance and the mapped identity observed by the HTTP subscribe callback. This is native Go integration evidence for PRO-10.02.
 - CS-AUTH-03: `aud`/`iss` checks; `nbf` handling (INFRA-CONFLICT-10); JWKS from a local static server. M
 - CS-AUTH-04: refresh flow (`expires` → refresh command); `info` and `channels` claims. M
 - CS-AUTH-05: connect proxy (HTTP backend fake, identical for both targets). M

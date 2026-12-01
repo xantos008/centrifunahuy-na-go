@@ -60,7 +60,11 @@ type VerifierConfig struct {
 	// JWKSPublicEndpoint is a public url used to validate connection and subscription
 	// tokens generated using rotating RSA public keys. Zero value means that JSON Web Key Sets
 	// extension won't be used.
-	JWKSPublicEndpoint string
+	JWKSPublicEndpoint  string
+	JWKSBlockPrivateIPs bool
+
+	// JWKS configures independent issuer and audience routes for the beta provider mode.
+	JWKS configtypes.JWKSConfig
 
 	// Audience when set will enable audience token check. See
 	// https://datatracker.ietf.org/doc/html/rfc7519#section-4.1.3.
@@ -101,6 +105,12 @@ func (c VerifierConfig) Validate() error {
 	}
 	if c.Issuer != "" && c.IssuerRegex != "" {
 		return errors.New("can not use both token_issuer and token_issuer_regex, configure only one of them")
+	}
+	if c.JWKS.Enabled && c.JWKSPublicEndpoint != "" {
+		return errors.New("jwks.enabled and jwks_public_endpoint are mutually exclusive")
+	}
+	if err := c.JWKS.Validate(); err != nil {
+		return err
 	}
 	if c.JWKSPublicEndpoint != "" {
 		if err := validateJWKSEndpointSafety(c.JWKSPublicEndpoint, c.IssuerRegex, c.AudienceRegex); err != nil {
@@ -145,8 +155,13 @@ func NewTokenVerifierJWT(config VerifierConfig, cfgContainer *config.Container) 
 		metaFromClaim:   slices.Clone(config.MetaFromClaim),
 	}
 
-	if config.JWKSPublicEndpoint != "" {
-		mng, err := jwks.NewManager(config.JWKSPublicEndpoint)
+	if config.JWKS.Enabled {
+		verifier.providers, err = newProviderRoutes(config.JWKS, config.JWKSBlockPrivateIPs)
+		if err != nil {
+			return nil, err
+		}
+	} else if config.JWKSPublicEndpoint != "" {
+		mng, err := jwks.NewManager(config.JWKSPublicEndpoint, jwks.WithPrivateIPBlock(config.JWKSBlockPrivateIPs))
 		if err != nil {
 			return nil, fmt.Errorf("error creating JWK manager: %w", err)
 		}
@@ -175,6 +190,7 @@ func NewTokenVerifierJWT(config VerifierConfig, cfgContainer *config.Container) 
 type VerifierJWT struct {
 	mu                              sync.RWMutex
 	jwksManager                     *jwksManager
+	providers                       providerRoutes
 	algorithms                      *algorithms
 	previousHMACAlgorithms          *algorithms
 	hmacPreviousSecretKeyValidUntil int64
@@ -186,7 +202,7 @@ type VerifierJWT struct {
 	userIDClaim                     string
 	metaFromClaim                   configtypes.StringKeyValues
 	labelsFromClaim                 configtypes.StringKeyValues
-	closeOnce                       sync.Once
+	closed                          bool
 }
 
 var (
@@ -512,11 +528,35 @@ func signatureError(err error) error {
 	return fmt.Errorf("%w: %v", ErrInvalidToken, err)
 }
 
-// verifySignatureByJWK verifies a token against the JWKS manager. The caller
-// must hold verifier.mu (at least RLock); it does not lock, to avoid recursive
-// RLock.
-func (verifier *VerifierJWT) verifySignatureByJWK(token *jwt.Token, tokenVars map[string]any) error {
-	return verifier.jwksManager.verify(token, tokenVars)
+// authenticate selects one trust source and verifies the claims under the caller’s read lock.
+func (verifier *VerifierJWT) authenticate(token *jwt.Token, claims jwt.RegisteredClaims, skipVerify bool) (*jwksProvider, error) {
+	tokenVars := make(map[string]any)
+	if err := verifier.extractTokenVars(claims, tokenVars); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidToken, err)
+	}
+	var provider *jwksProvider
+	var err error
+	switch {
+	case verifier.providers != nil:
+		provider = verifier.providers.match(claims)
+		if provider == nil {
+			return nil, fmt.Errorf("%w: no matching JWKS provider", ErrInvalidToken)
+		}
+		// Provider mode authenticates only with the selected provider's keys.
+		err = provider.keys.verify(token, nil)
+	case skipVerify:
+	case verifier.jwksManager != nil:
+		err = verifier.jwksManager.verify(token, tokenVars)
+	default:
+		err = verifier.verifySignature(token)
+	}
+	if err != nil {
+		return nil, signatureError(err)
+	}
+	if err := verifier.validateClaims(claims); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidToken, err)
+	}
+	return provider, nil
 }
 
 // extractTokenVars extracts named group matches from issuer/audience regex into tokenVars.
@@ -649,27 +689,9 @@ func (verifier *VerifierJWT) VerifyConnectToken(t string, skipVerify bool) (Conn
 	verifier.mu.RLock()
 	defer verifier.mu.RUnlock()
 
-	tokenVars := map[string]any{}
-
-	// Extract token vars before signature verification — needed to construct JWKS URL.
-	if err = verifier.extractTokenVars(claims.RegisteredClaims, tokenVars); err != nil {
-		return ConnectToken{}, fmt.Errorf("%w: %v", ErrInvalidToken, err)
-	}
-
-	if !skipVerify {
-		if verifier.jwksManager != nil {
-			err = verifier.verifySignatureByJWK(token, tokenVars)
-		} else {
-			err = verifier.verifySignature(token)
-		}
-		if err != nil {
-			return ConnectToken{}, signatureError(err)
-		}
-	}
-
-	// Validate claims after signature verification.
-	if err = verifier.validateClaims(claims.RegisteredClaims); err != nil {
-		return ConnectToken{}, fmt.Errorf("%w: %v", ErrInvalidToken, err)
+	provider, err := verifier.authenticate(token, claims.RegisteredClaims, skipVerify)
+	if err != nil {
+		return ConnectToken{}, err
 	}
 
 	if claims.Channel != "" {
@@ -799,11 +821,15 @@ func (verifier *VerifierJWT) VerifyConnectToken(t string, skipVerify bool) (Conn
 
 	payload := token.Claims()
 	labelsClaim, metaClaim := directConnectionClaims(payload)
-	connectionMeta, err := mappedConnectionMeta(payload, metaClaim, verifier.metaFromClaim)
+	metaMappings, labelMappings := verifier.metaFromClaim, verifier.labelsFromClaim
+	if provider != nil {
+		metaMappings, labelMappings = provider.meta, provider.labels
+	}
+	connectionMeta, err := mappedConnectionMeta(payload, metaClaim, metaMappings)
 	if err != nil {
 		return ConnectToken{}, fmt.Errorf("%w: %v", ErrInvalidToken, err)
 	}
-	connectionLabels, err := labelsFromClaims(payload, labelsClaim, verifier.labelsFromClaim)
+	connectionLabels, err := labelsFromClaims(payload, labelsClaim, labelMappings)
 	if err != nil {
 		return ConnectToken{}, fmt.Errorf("%w: %v", ErrInvalidToken, err)
 	}
@@ -840,27 +866,9 @@ func (verifier *VerifierJWT) VerifySubscribeToken(t string, skipVerify bool) (Su
 	verifier.mu.RLock()
 	defer verifier.mu.RUnlock()
 
-	tokenVars := map[string]any{}
-
-	// Extract token vars before signature verification — needed to construct JWKS URL.
-	if err = verifier.extractTokenVars(claims.RegisteredClaims, tokenVars); err != nil {
-		return SubscribeToken{}, fmt.Errorf("%w: %v", ErrInvalidToken, err)
-	}
-
-	if !skipVerify {
-		if verifier.jwksManager != nil {
-			err = verifier.verifySignatureByJWK(token, tokenVars)
-		} else {
-			err = verifier.verifySignature(token)
-		}
-		if err != nil {
-			return SubscribeToken{}, signatureError(err)
-		}
-	}
-
-	// Validate claims after signature verification.
-	if err = verifier.validateClaims(claims.RegisteredClaims); err != nil {
-		return SubscribeToken{}, fmt.Errorf("%w: %v", ErrInvalidToken, err)
+	_, err = verifier.authenticate(token, claims.RegisteredClaims, skipVerify)
+	if err != nil {
+		return SubscribeToken{}, err
 	}
 
 	now := time.Now()
@@ -965,13 +973,25 @@ func (verifier *VerifierJWT) VerifySubscribeToken(t string, skipVerify bool) (Su
 // Calling discard instead closes what was built. Exactly one of them must be
 // called.
 func (verifier *VerifierJWT) PrepareReload(config VerifierConfig) (apply func(), discard func(), err error) {
+	verifier.mu.RLock()
+	closed := verifier.closed
+	verifier.mu.RUnlock()
+	if closed {
+		return nil, nil, errors.New("token verifier is closed")
+	}
 	next, err := NewTokenVerifierJWT(config, verifier.cfgContainer)
 	if err != nil {
 		return nil, nil, err
 	}
 	apply = func() {
 		verifier.mu.Lock()
-		prevJWKSManager := verifier.jwksManager
+		if verifier.closed {
+			verifier.mu.Unlock()
+			_ = next.Close()
+			return
+		}
+		prevJWKSManager, prevProviders := verifier.jwksManager, verifier.providers
+		verifier.providers = next.providers
 		verifier.jwksManager = next.jwksManager
 		verifier.algorithms = next.algorithms
 		verifier.previousHMACAlgorithms = next.previousHMACAlgorithms
@@ -985,23 +1005,24 @@ func (verifier *VerifierJWT) PrepareReload(config VerifierConfig) (apply func(),
 		verifier.metaFromClaim = next.metaFromClaim
 		verifier.mu.Unlock()
 		_ = closeJWKSManager(prevJWKSManager)
+		prevProviders.close()
 	}
 	discard = func() {
-		_ = closeJWKSManager(next.jwksManager)
+		_ = next.Close()
 	}
 	return apply, discard, nil
 }
 
-// Close stops the JWKS manager. Calls after the first do nothing.
+// Close releases the active key managers once and prevents further reloads.
 func (verifier *VerifierJWT) Close() error {
-	var err error
-	verifier.closeOnce.Do(func() {
-		verifier.mu.RLock()
-		m := verifier.jwksManager
-		verifier.mu.RUnlock()
-		err = closeJWKSManager(m)
-	})
-	return err
+	verifier.mu.Lock()
+	defer verifier.mu.Unlock()
+	if verifier.closed {
+		return nil
+	}
+	verifier.closed = true
+	verifier.providers.close()
+	return closeJWKSManager(verifier.jwksManager)
 }
 
 // closeJWKSManager closes the JWKS manager m.

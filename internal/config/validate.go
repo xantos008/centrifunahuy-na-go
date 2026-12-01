@@ -555,13 +555,18 @@ func validateProxy(name string, p configtypes.Proxy) error {
 // we could support extracting from nested objects using dot syntax, like "centrifugo.user". But for now
 // not using this feature to keep things simple until necessary.
 var customClaimRe = regexp.MustCompile("^[a-zA-Z_]+$")
-var claimMappingKeyRe = regexp.MustCompile("^[A-Za-z_][A-Za-z0-9_]*$")
 
 func validateTokens(cfg Config) error {
 	if err := validateTokenClaimMapping("labels_from_claim", cfg.Client.Token.LabelsFromClaim, cfg.Client.SubscriptionToken.LabelsFromClaim); err != nil {
 		return err
 	}
 	if err := validateTokenClaimMapping("meta_from_claim", cfg.Client.Token.MetaFromClaim, cfg.Client.SubscriptionToken.MetaFromClaim); err != nil {
+		return err
+	}
+	if err := validateTokenJWKS("client.token", cfg.Client.Token, false); err != nil {
+		return err
+	}
+	if err := validateTokenJWKS("client.subscription_token", cfg.Client.SubscriptionToken.Token, true); err != nil {
 		return err
 	}
 	if cfg.Client.Token.UserIDClaim != "" {
@@ -581,35 +586,28 @@ func validateTokenClaimMapping(option string, connection, subscription configtyp
 	if len(subscription) > 0 {
 		return fmt.Errorf("client.subscription_token.%s is only supported for connection tokens (client.token.%s)", option, option)
 	}
-	for i, mapping := range connection {
-		if !claimMappingKeyRe.MatchString(mapping.Key) {
-			return fmt.Errorf("client.token.%s[%d].key must match %s", option, i, claimMappingKeyRe)
-		}
-		if err := validateClaimPath(mapping.Value); err != nil {
-			return fmt.Errorf("client.token.%s[%d].value: %w", option, i, err)
-		}
-	}
-	return nil
+	return connection.ValidateClaimMapping("client.token." + option)
 }
 
-// validateClaimPath permits dotted lookup paths with escaped literal characters.
-func validateClaimPath(path string) error {
-	if path == "" {
-		return errors.New("claim path cannot be empty")
+func validateTokenJWKS(path string, token configtypes.Token, subscription bool) error {
+	if !token.JWKS.Enabled {
+		return nil
 	}
-	escaped := false
-	for _, char := range path {
-		if escaped {
-			escaped = false
-			continue
+	if token.JWKSPublicEndpoint != "" {
+		return fmt.Errorf("%s.jwks.enabled and %s.jwks_public_endpoint are mutually exclusive", path, path)
+	}
+	if subscription {
+		for i, provider := range token.JWKS.Providers {
+			if len(provider.MetaFromClaim) > 0 {
+				return fmt.Errorf("%s.jwks.providers[%d].meta_from_claim is only supported for connection tokens", path, i)
+			}
+			if len(provider.LabelsFromClaim) > 0 {
+				return fmt.Errorf("%s.jwks.providers[%d].labels_from_claim is only supported for connection tokens", path, i)
+			}
 		}
-		if char == '\\' {
-			escaped = true
-			continue
-		}
-		if strings.ContainsRune("|{}#@*?!()[]", char) {
-			return fmt.Errorf("claim path contains unescaped %q", char)
-		}
+	}
+	if err := token.JWKS.Validate(); err != nil {
+		return fmt.Errorf("%s.jwks.%w", path, err)
 	}
 	return nil
 }

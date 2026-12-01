@@ -70,6 +70,7 @@ Rules (ADR-0002, user requirement E):
 | `internal/proxy/{publish,rpc,refresh,sub_refresh,map_publish,map_remove,subscribe_stream}_handler.go`, `internal/proxy/{request_golden,subscribe_sites}_test.go` | Forward connection labels to application proxy requests and the initial streaming subscribe request. Verify label and metadata serialization on the wire. | 4.1 | PRO-11.04, ADR-0029 |
 | `internal/config/{config_test,validate}.go`, `internal/configtypes/types.go`, `internal/confighelpers/jwt.go`, `internal/jwtverify/{token_verifier,token_verifier_jwt,token_verifier_jwt_race_test}.go`, `internal/client/{handler,handler_test}.go` | Merge verified JSON claim values into connect-time metadata under the beta mapping option. Preserve the existing direct-metadata refresh policy for other connections. | 4.1 | PRO-10.01, ADR-0029 |
 | `internal/config/{config_test,validate}.go`, `internal/configtypes/types.go`, `internal/client/{handler,handler_test}.go` | Apply optional count and UTF-8 byte limits when a new connection presents its final labels. Load and validate the limit settings. | 4.1 | EXT-10, KD-24, ADR-0029 |
+| `internal/config/{envconfig/envconfig,validate}.go`, `internal/configtypes/{stringkeyvalue,types}.go`, `internal/confighelpers/{jwt,jwt_test}.go`, `internal/jwks/{manager,options}.go`, `internal/jwtverify/token_verifier_jwt.go` | Load client JWKS provider routes, verify against the selected keys and apply shared fetch restrictions to client verifiers. | 4.2 | PRO-10.02, EXT-06, KD-20 |
 
 ## 4. Attribution files to create at import
 

@@ -107,7 +107,7 @@ Source annex: [oss-infra-research.md](oss-infra-research.md) §7.
 - **OQ-HIST-03** Exact interaction of `recovery_max_publication_limit` with cache mode, and with `history_size` larger than the limit.
   - *Observed on ref v6.10.3 (black box, CS-HIST-04 / CS-REC-04, 2026-11-16), memory and Redis:* with `history_size` 10 and a limit of 8, a gap of exactly 8 is recovered and a gap of 9 is not (`recovered` unset, no publications). The per-namespace limit (2) takes precedence over the global one in the same way. Client history is capped at `history_max_publication_limit` for any `limit` above it, including `-1`. Cache mode (`history_size` 1) always returns the single latest publication, whatever position the client sends; with the limit at 8 the cache case cannot hit it.
 - **OQ-AUTH-01** Clock-skew leeway for `exp`/`nbf`. The docs are silent and no leeway was observed in the verifier call.
-- **OQ-AUTH-02** JWKS SSRF protections beyond the template allowlist (redirect following, response size limit, private-IP blocking). Not documented. Per CLAUDE.md we must add them regardless and record that as a known difference.
+- **OQ-AUTH-02** JWKS SSRF protections beyond the template allowlist (redirect following, response size limit, private-IP blocking). Not documented. Cedrazeka client fetch controls are implemented and covered by fetch tests (KD-20).
 - **OQ-AUTH-03** Behavior when both `exp` and `expire_at` are absent but `sub_refresh`/refresh proxies are enabled.
 - **OQ-PROXY-01** When is `SubscribeRequest.token` filled? (INFRA-CONFLICT-07)
 - **OQ-PROXY-02** Semantics of `ConnectResult.profile` (proto field 12). Likely PRO. Not documented.
@@ -152,7 +152,7 @@ Source annex: [pro-feature-inventory.md](pro-feature-inventory.md) §5 (IDs ther
   - viewer access to tracing and config
 - **PRO-OQ-12:** The `info` API fields for PRO CPU/RSS process stats.
 - **PRO-OQ-13:** Status of `update_push_status`. It is marked experimental with no promotion note. Treat it as experimental.
-- **PRO-OQ-14:** Client JWKS provider cache behavior: refresh interval, TTL, behavior when the endpoint is unavailable, allowed algorithms. Only the server API JWKS behavior is documented.
+- **PRO-OQ-14:** Client JWKS provider cache behavior: refresh interval, TTL, behavior when the endpoint is unavailable, allowed algorithms. Only the server API JWKS behavior is documented. Cedrazeka provider caches follow the OSS client fetch policy, with an independent cache per provider. See [operator settings](../operations/jwks-providers.md).
 - **PRO-OQ-15:** The public docs specify a string map but do not give maximum key/value sizes or a label count. The upstream limits remain unknown. Cedrazeka exposes each cap as an opt-in setting under [KD-24](../compatibility/known-differences.md).
 - **PRO-OQ-16:** Push device ID format. It "embeds timestamp and provider" but the format is not public. We need our own format; compatibility is impossible to verify without black-box tests.
 - **PRO-OQ-17:** Push `rate_limit.key` variable syntax. The docs say `device.id` and `device.user`; is it template syntax?
