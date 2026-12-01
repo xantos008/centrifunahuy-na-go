@@ -132,7 +132,8 @@
   "channel": {
     "proxy": {
       "subscribe": {
-        "endpoint": "grpc://proxyfixture:8081"
+        "endpoint": "grpc://proxyfixture:8081",
+        "timeout": "4s"
       },
       "publish": {
         "endpoint": "grpc://proxyfixture:8081"

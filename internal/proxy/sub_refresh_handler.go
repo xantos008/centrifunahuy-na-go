@@ -96,6 +96,7 @@ func (h *SubRefreshHandler) Handle() SubRefreshHandlerFunc {
 			Encoding:  getEncoding(p.UseBase64()),
 
 			User:    client.UserID(),
+			Labels:  client.Labels(),
 			Channel: e.Channel,
 		}
 		if p.IncludeMeta() && pcd.Meta != nil {
@@ -156,8 +157,9 @@ func (h *SubRefreshHandler) Handle() SubRefreshHandlerFunc {
 		extra := SubRefreshExtra{}
 
 		return centrifuge.SubRefreshReply{
-			ExpireAt: result.ExpireAt,
-			Info:     info,
+			ExpireAt:         result.ExpireAt,
+			Info:             info,
+			ServerTagsFilter: proxyproto.FilterNodeFromProto(result.ServerTagsFilter),
 		}, extra, nil
 	}
 }

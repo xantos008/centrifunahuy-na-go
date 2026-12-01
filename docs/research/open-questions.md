@@ -107,7 +107,7 @@ Source annex: [oss-infra-research.md](oss-infra-research.md) §7.
 - **OQ-HIST-03** Exact interaction of `recovery_max_publication_limit` with cache mode, and with `history_size` larger than the limit.
   - *Observed on ref v6.10.3 (black box, CS-HIST-04 / CS-REC-04, 2026-11-16), memory and Redis:* with `history_size` 10 and a limit of 8, a gap of exactly 8 is recovered and a gap of 9 is not (`recovered` unset, no publications). The per-namespace limit (2) takes precedence over the global one in the same way. Client history is capped at `history_max_publication_limit` for any `limit` above it, including `-1`. Cache mode (`history_size` 1) always returns the single latest publication, whatever position the client sends; with the limit at 8 the cache case cannot hit it.
 - **OQ-AUTH-01** Clock-skew leeway for `exp`/`nbf`. The docs are silent and no leeway was observed in the verifier call.
-- **OQ-AUTH-02** JWKS SSRF protections beyond the template allowlist (redirect following, response size limit, private-IP blocking). Not documented. Per CLAUDE.md we must add them regardless and record that as a known difference.
+- **OQ-AUTH-02** JWKS SSRF protections beyond the template allowlist (redirect following, response size limit, private-IP blocking). Not documented. Cedrazeka client and server API fetch controls are implemented and covered by fetch tests (KD-20).
 - **OQ-AUTH-03** Behavior when both `exp` and `expire_at` are absent but `sub_refresh`/refresh proxies are enabled.
 - **OQ-PROXY-01** When is `SubscribeRequest.token` filled? (INFRA-CONFLICT-07)
 - **OQ-PROXY-02** Semantics of `ConnectResult.profile` (proto field 12). Likely PRO. Not documented.
@@ -152,18 +152,21 @@ Source annex: [pro-feature-inventory.md](pro-feature-inventory.md) §5 (IDs ther
   - viewer access to tracing and config
 - **PRO-OQ-12:** The `info` API fields for PRO CPU/RSS process stats.
 - **PRO-OQ-13:** Status of `update_push_status`. It is marked experimental with no promotion note. Treat it as experimental.
-- **PRO-OQ-14:** Client JWKS provider cache behavior: refresh interval, TTL, behavior when the endpoint is unavailable, allowed algorithms. Only the server API JWKS behavior is documented.
-- **PRO-OQ-15:** Label key/value validation and size limits, and the max number of labels.
+- **PRO-OQ-14:** Client JWKS provider cache behavior: refresh interval, TTL, behavior when the endpoint is unavailable, allowed algorithms. Only the server API JWKS behavior is documented. Cedrazeka provider caches follow the OSS client fetch policy, with an independent cache per provider. See [operator settings](../operations/jwks-providers.md).
+- **PRO-OQ-15:** The public docs specify a string map but do not give maximum key/value sizes or a label count. The upstream limits remain unknown. Cedrazeka exposes each cap as an opt-in setting under [KD-24](../compatibility/known-differences.md).
 - **PRO-OQ-16:** Push device ID format. It "embeds timestamp and provider" but the format is not public. We need our own format; compatibility is impossible to verify without black-box tests.
 - **PRO-OQ-17:** Push `rate_limit.key` variable syntax. The docs say `device.id` and `device.user`; is it template syntax?
-- **PRO-OQ-18:** The `connections` method: does it have limits or a max result size? Is it exposed in the GRPC API proto?
-- **PRO-OQ-19:** Channel state events: payload batching size, retry caps, queue bound sizes, the GRPC message schema (proxy.proto is OSS public; verify `NotifyChannelState` is present at OSS v6.10.3).
+- **PRO-OQ-18:** The v6.10.3 gRPC schema exposes `Connections`. The pinned public docs do not specify maximum result size, inspection CEL bindings or evaluation budgets. Cedrazeka implements `user`, `labels` and `meta` with bounded scans. Upstream limits and the full set of bindings remain unverified. [Settings](../operations/connections.md)
+- **PRO-OQ-19:** Channel state events: payload batching size, retry caps, queue bound sizes, the GRPC message schema (proxy.proto is OSS public; `NotifyChannelState` confirmed at OSS v6.10.3; see [Cedrazeka bounds](../operations/publication-hooks.md)).
 - **PRO-OQ-20:** Release notes mention other keys with no docs:
   - `client.queue_initial_cap` (RN v6.10.0)
   - removed undocumented top-level push `cache` (RN v6.10.0)
   - `emulated_headers` (OSS, RN v6.9.0)
   - Should we support these?
 - **PRO-OQ-21:** Rate-limit metric naming. `centrifugo_rate_limit_hits_over_limit` (distributed limiter) and `centrifugo_rate_limit_client_over_limit_count` both exist. Confirm the labels of the former (none are documented).
-- **PRO-OQ-22:** Conflict for channel state events prerequisites. The old page (channel_state_events) says the redis engine is required; event_hooks.md also allows a separate redis presence manager. Proposed: use event_hooks.md (newer).
+- **PRO-OQ-22:** Conflict for channel state events prerequisites. The old page (channel_state_events) says the redis engine is required; event_hooks.md also allows a separate redis presence manager. Step 4.4 uses the effective Redis presence manager described in the pinned event_hooks.md.
 - **PRO-OQ-23:** Dictionary compression (PRO-30) and the `profile` JWT/proxy field are unreleased. Confirm they are excluded from scope.
 - **PRO-OQ-24:** Minimum versions marked "≤6.0.0" predate the scanned range. Do we need the v5.x release notes for history, or is "≤6.0.0" enough?
+- **PRO-OQ-25:** The pinned capability explorer mentions `doublestar`. The v6.10.3 capabilities contract lists exact, wildcard and regex. Does the released server accept the fourth mode, and what are its path semantics? Cedrazeka rejects unknown match modes pending confirmation. [Capabilities contract](https://github.com/centrifugal/centrifugal.dev/blob/69da71466274f741bfe924bbf4a62a9124ec5776/docs/pro/capabilities.md)
+- **PRO-OQ-26:** The channel options list mentions `state_events`. The pinned preview example enables both transitions with `state_proxy_enabled` alone. The filtering semantics of a nonempty `state_events` list remain unconfirmed. Cedrazeka implements the demonstrated two-event contract. [Event hooks](https://github.com/centrifugal/centrifugal.dev/blob/69da71466274f741bfe924bbf4a62a9124ec5776/docs/pro/event_hooks.md)
+- **PRO-OQ-27 (resolved for Cedrazeka).** The pinned access guide requires an invalidation subject and the proto comment assigns the empty string to anonymous users. The owner chose to reject omitted and empty subjects across transports. Both forms decode to the same gRPC value. [KD-36](../compatibility/known-differences.md)

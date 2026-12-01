@@ -12,6 +12,8 @@ import (
 
 	"github.com/xantos008/centrifunahuy-na-go/internal/configtypes"
 	"github.com/xantos008/centrifunahuy-na-go/internal/metrics"
+	"github.com/xantos008/centrifunahuy-na-go/internal/pro/capability"
+	"github.com/xantos008/centrifunahuy-na-go/internal/pro/streamfilter"
 	"github.com/xantos008/centrifunahuy-na-go/internal/proxyproto"
 	"github.com/xantos008/centrifunahuy-na-go/internal/subsource"
 
@@ -104,6 +106,7 @@ func (h *SubscribeStreamHandler) Handle() SubscribeStreamHandlerFunc {
 			Encoding:  getEncoding(p.config.BinaryEncoding),
 
 			User:    client.UserID(),
+			Labels:  client.Labels(),
 			Channel: e.Channel,
 			Token:   e.Token,
 		}
@@ -118,6 +121,7 @@ func (h *SubscribeStreamHandler) Handle() SubscribeStreamHandlerFunc {
 
 		subscriptionReady := make(chan struct{})
 		var subscriptionReadyOnce sync.Once
+		streamCanceled := make(chan struct{})
 
 		// streamMu and streamClosed keep a closed stream away from the client: once
 		// the cancel func returned below was called (by OnUnsubscribe), the
@@ -126,6 +130,7 @@ func (h *SubscribeStreamHandler) Handle() SubscribeStreamHandlerFunc {
 		// which Centrifuge starts only after the previous one's OnUnsubscribe.
 		var streamMu sync.Mutex
 		streamClosed := false
+		var publicationFilter *streamfilter.State
 
 		subscribeRep, publishFunc, cancelFunc, err := p.SubscribeStream(
 			client.Context(),
@@ -135,8 +140,8 @@ func (h *SubscribeStreamHandler) Handle() SubscribeStreamHandlerFunc {
 				subscriptionReadyOnce.Do(func() {
 					select {
 					case <-subscriptionReady:
+					case <-streamCanceled:
 					case <-client.Context().Done():
-						return
 					}
 				})
 				select {
@@ -167,10 +172,12 @@ func (h *SubscribeStreamHandler) Handle() SubscribeStreamHandlerFunc {
 					})
 					return
 				}
-				_ = client.WritePublication(e.Channel, &centrifuge.Publication{
-					Data: pub.Data,
-					Tags: pub.Tags,
-				}, centrifuge.StreamPosition{})
+				publicationFilter.Deliver(pub.Tags, func() {
+					_ = client.WritePublication(e.Channel, &centrifuge.Publication{
+						Data: pub.Data,
+						Tags: pub.Tags,
+					}, centrifuge.StreamPosition{})
+				})
 				streamMu.Unlock()
 			},
 		)
@@ -195,13 +202,20 @@ func (h *SubscribeStreamHandler) Handle() SubscribeStreamHandlerFunc {
 		summary.Observe(duration)
 		histogram.Observe(duration)
 
+		cancelStream := sync.OnceFunc(func() {
+			streamMu.Lock()
+			streamClosed = true
+			close(streamCanceled)
+			streamMu.Unlock()
+			cancelFunc()
+		})
 		if subscribeRep.Disconnect != nil {
 			//proxyCallErrorCount.WithLabelValues(proxyName, "subscribe", "disconnect_"+strconv.FormatUint(uint64(subscribeRep.Disconnect.Code), 10)).Inc()
 			// SubscribeStream returned successfully here, so it has opened the stream
 			// and spawned its reader goroutine. Every rejection/error return below
 			// must cancel it or the stream context and goroutine leak until the
 			// client disconnects.
-			cancelFunc()
+			cancelStream()
 			return centrifuge.SubscribeReply{}, nil, nil, &centrifuge.Disconnect{
 				Code:   subscribeRep.Disconnect.Code,
 				Reason: subscribeRep.Disconnect.Reason,
@@ -209,7 +223,7 @@ func (h *SubscribeStreamHandler) Handle() SubscribeStreamHandlerFunc {
 		}
 		if subscribeRep.Error != nil {
 			//proxyCallErrorCount.WithLabelValues(proxyName, "subscribe", "error_"+strconv.FormatUint(uint64(subscribeRep.Error.Code), 10)).Inc()
-			cancelFunc()
+			cancelStream()
 			return centrifuge.SubscribeReply{}, nil, nil, &centrifuge.Error{
 				Code:    subscribeRep.Error.Code,
 				Message: subscribeRep.Error.Message,
@@ -223,13 +237,14 @@ func (h *SubscribeStreamHandler) Handle() SubscribeStreamHandlerFunc {
 		var info []byte
 		var data []byte
 		var expireAt int64
+		var allow capability.Mask
 
 		if subscribeRep.Result != nil {
 			if subscribeRep.Result.B64Info != "" {
 				decodedInfo, err := base64.StdEncoding.DecodeString(subscribeRep.Result.B64Info)
 				if err != nil {
 					log.Error().Err(err).Str("client", client.ID()).Msg("error decoding base64 info")
-					cancelFunc()
+					cancelStream()
 					return centrifuge.SubscribeReply{}, nil, nil, centrifuge.ErrorInternal
 				}
 				info = decodedInfo
@@ -240,7 +255,7 @@ func (h *SubscribeStreamHandler) Handle() SubscribeStreamHandlerFunc {
 				decodedData, err := base64.StdEncoding.DecodeString(subscribeRep.Result.B64Data)
 				if err != nil {
 					log.Error().Err(err).Str("client", client.ID()).Msg("error decoding base64 data")
-					cancelFunc()
+					cancelStream()
 					return centrifuge.SubscribeReply{}, nil, nil, centrifuge.ErrorInternal
 				}
 				data = decodedData
@@ -249,6 +264,7 @@ func (h *SubscribeStreamHandler) Handle() SubscribeStreamHandlerFunc {
 			}
 
 			result := subscribeRep.Result
+			allow = capability.Grants(result.Allow)
 
 			if result.Override != nil && result.Override.Presence != nil {
 				presence = result.Override.Presence.Value
@@ -263,6 +279,20 @@ func (h *SubscribeStreamHandler) Handle() SubscribeStreamHandlerFunc {
 			expireAt = result.ExpireAt
 		}
 
+		serverFilter := proxyproto.FilterNodeFromProto(subscribeRep.GetResult().GetServerTagsFilter())
+		// Direct streaming writes bypass the library's publication filters.
+		filters, err := streamfilter.New(serverFilter)
+		if err != nil {
+			log.Error().Err(err).Str("client", client.ID()).Str("channel", e.Channel).Msg("invalid server tags filter from stream proxy")
+			cancelStream()
+			return centrifuge.SubscribeReply{}, nil, nil, centrifuge.ErrorInternal
+		}
+		// The reader waits for SubscriptionReady before reading publicationFilter.
+		publicationFilter = filters
+		if pcd.SubscribeExtra != nil {
+			pcd.SubscribeExtra.Allow = allow
+			pcd.SubscribeExtra.StreamFilter = filters
+		}
 		return centrifuge.SubscribeReply{
 			Options: centrifuge.SubscribeOptions{
 				ExpireAt:          expireAt,
@@ -275,15 +305,11 @@ func (h *SubscribeStreamHandler) Handle() SubscribeStreamHandlerFunc {
 				Data:              data,
 				Source:            subsource.StreamProxy,
 				HistoryMetaTTL:    0, // Not used for subscribe stream proxy.
+				ServerTagsFilter:  serverFilter,
 			},
 			ClientSideRefresh: true,
 			SubscriptionReady: subscriptionReady,
-		}, publishFunc, func() {
-			streamMu.Lock()
-			streamClosed = true
-			streamMu.Unlock()
-			cancelFunc()
-		}, nil
+		}, publishFunc, cancelStream, nil
 	}
 }
 
@@ -377,13 +403,11 @@ func (p *SubscribeStreamProxy) SubscribeStream(
 		return nil, nil, nil, err
 	}
 
-	go readStream(ctx, cancel, stream, pubFunc)
-
-	if resp.SubscribeResponse == nil {
-		// The reader goroutine was already spawned above, so cancel before
-		// returning an error or it (and the derived context) leaks.
+	subscribe := resp.GetSubscribeResponse()
+	if subscribe == nil {
 		cancel()
 		return nil, nil, nil, errors.New("no subscribe response in first message from stream proxy")
 	}
-	return resp.SubscribeResponse, publishFunc, cancel, nil
+	go readStream(ctx, cancel, stream, pubFunc)
+	return subscribe, publishFunc, cancel, nil
 }

@@ -3,9 +3,13 @@
 package middleware
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"strings"
 
+	"github.com/xantos008/centrifunahuy-na-go/internal/jwks"
+	"github.com/xantos008/centrifunahuy-na-go/internal/jwtutils"
 	"github.com/xantos008/centrifunahuy-na-go/internal/tools"
 
 	"github.com/rs/zerolog/log"
@@ -53,6 +57,41 @@ func (a *APIKeyAuth) Middleware(h http.Handler) http.Handler {
 		}
 		if !authValid {
 			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
+}
+
+// APIBearerAuth verifies bearer tokens and falls back to API key
+// authentication only on requests without a Bearer credential.
+type APIBearerAuth struct {
+	key    string
+	verify func(context.Context, string) error
+}
+
+func NewAPIBearerAuth(key string, verify func(context.Context, string) error) *APIBearerAuth {
+	return &APIBearerAuth{key: key, verify: verify}
+}
+
+func (a *APIBearerAuth) Middleware(h http.Handler) http.Handler {
+	keyAuth := NewAPIKeyAuth(a.key).Middleware(h)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		token, present := jwtutils.BearerToken(r.Header.Values("Authorization"))
+		if !present && a.key != "" {
+			keyAuth.ServeHTTP(w, r)
+			return
+		}
+		if token == "" || a.verify == nil {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if err := a.verify(r.Context(), token); err != nil {
+			if errors.Is(err, jwks.ErrUnavailable) {
+				w.WriteHeader(http.StatusServiceUnavailable)
+			} else {
+				w.WriteHeader(http.StatusUnauthorized)
+			}
 			return
 		}
 		h.ServeHTTP(w, r)

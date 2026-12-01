@@ -1,0 +1,24 @@
+{
+  "sources": [
+    "https://github.com/centrifugal/centrifugal.dev/blob/69da71466274f741bfe924bbf4a62a9124ec5776/docs/pro/client_authentication.md#outgoing-proxy-requests-always-carry-labels"
+  ],
+  "note": "The fixture returns the decoded callback labels and client ID in a publication tag. A callback with no labels is represented by JSON null.",
+  "profiles": {
+    "p": {
+      "events": [
+        {"kind": "map_publish_callback", "text": "labeled", "body": {"backend": "http", "client": "<client:1>", "labels": {"region": "eu", "tier": "standard"}}},
+        {"kind": "map_remove_callback", "text": "labeled", "body": {"backend": "http", "client": "<client:1>", "labels": {"region": "eu", "tier": "standard"}}},
+        {"kind": "map_publish_callback", "text": "unlabeled", "body": {"backend": "http", "client": "<client:2>", "labels": null}},
+        {"kind": "map_remove_callback", "text": "unlabeled", "body": {"backend": "http", "client": "<client:2>", "labels": null}}
+      ]
+    },
+    "r": {
+      "events": [
+        {"kind": "map_publish_callback", "text": "labeled", "body": {"backend": "grpc", "client": "<client:1>", "labels": {"region": "eu", "tier": "standard"}}},
+        {"kind": "map_remove_callback", "text": "labeled", "body": {"backend": "grpc", "client": "<client:1>", "labels": {"region": "eu", "tier": "standard"}}},
+        {"kind": "map_publish_callback", "text": "unlabeled", "body": {"backend": "grpc", "client": "<client:2>", "labels": null}},
+        {"kind": "map_remove_callback", "text": "unlabeled", "body": {"backend": "grpc", "client": "<client:2>", "labels": null}}
+      ]
+    }
+  }
+}

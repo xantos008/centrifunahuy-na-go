@@ -1,0 +1,9 @@
+# ADR-0034 Redis presence and channel state events
+
+Implemented on the phase 4 branch, 2026-12-01. Feature PRO-16.01 (preview).
+
+The preview hook needs a global first arrival and a delayed last departure, including after a server exits unexpectedly. Read-after-write presence counts on separate connections can miss transitions under concurrent subscriptions. The pinned library exposes its presence manager interface and delegates client recovery to the node. [Pinned public contract](https://github.com/centrifugal/centrifugal.dev/blob/69da71466274f741bfe924bbf4a62a9124ec5776/docs/pro/event_hooks.md) · [Library interface](https://github.com/centrifugal/centrifuge/blob/ae446d43faf0/presence.go)
+
+For namespaces opting into state events, Cedrazeka stores presence records, membership deadlines, pending vacancies and a bounded Redis event stream in the same partition. A Lua operation updates membership and its event together. Redis time establishes deadlines across nodes. Returning during the vacancy delay continues the existing occupancy period. Workers claim batches under a partition lease. Acknowledgement checks the lease before removing the delivered IDs. Queues retain recent events under overload. A failed delivery backs off, and another worker can retry after a node exits. Applications must tolerate repeated events when a response is lost.
+
+Enable or disable the feature during a planned rolling restart with clients drained for the affected namespaces. Changing shard count, partition count or key prefix can strand queued notifications and split presence during migration. The existing presence implementation handles other channels. Rollback routes the opted-in channels to their prior store after draining, and clients rebuild presence as they reconnect. No state-event data is copied into the existing presence keys.

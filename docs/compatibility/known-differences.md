@@ -44,11 +44,11 @@ Status values:
 
 | # | Item | Upstream (documented) | Ours | Status |
 |---|---|---|---|---|
-| KD-20 | JWKS fetch (client and server API) | Template/regex safety check for dynamic JWKS (OSS 6.7.0); other protections undocumented (OQ-AUTH-02) | Also: no cross-host redirects, response size cap, timeouts, optional private-IP block | proposed |
+| KD-20 | JWKS fetch (client and server API) | Template/regex safety check for dynamic JWKS (OSS 6.7.0); other protections undocumented (OQ-AUTH-02) | Client and server API JWKS use same-origin redirects, a 1 MiB decoded cap, a one-second timeout and optional dial-time private-address blocking. New client providers and server API verifiers require fixed HTTPS endpoints. | implemented |
 | KD-21 | Admin OIDC | PKCE, discovery, per-request token check | Also: state, nonce, CSRF tokens on mutations, explicit session expiry (PRO-OQ-11) | proposed |
 | KD-22 | Audit log | Process log line `component=admin_audit`; server API calls are not audited | Same log line, plus an optional durable append-only sink and request IDs | proposed (extension, off by default) |
-| KD-23 | CEL | Resource limits undocumented | Cost limit, deadline, expression length cap; fail closed | proposed |
-| KD-24 | Labels | Size limits undocumented (PRO-OQ-15) | Documented caps on count and key/value length | proposed |
+| KD-23 | CEL | Resource limits undocumented | 10,000 cost units, 10 ms deadline, 4,096 expression bytes, 64 KiB JSON metadata and nesting depth 64. Evaluation failures grant no access. | implemented |
+| KD-24 | Labels | Size limits undocumented (PRO-OQ-15) | Optional `client.label_limits` caps on final count and decoded key/value byte lengths. Each defaults to zero (disabled) per the project owner. | implemented (EXT-10) |
 | KD-25 | gRPC server API | No auth by default | Same default (compatibility), plus a startup WARN when exposed without a key | proposed |
 | KD-26 | gRPC server reflection | Describes `centrifugal.centrifugo.api.CentrifugoApi` | In default mode the API service is `cedrazeka.api.v1.Api`, but reflection still describes only the upstream name; `grpcurl` by our name needs `api/proto/cedrazeka/api.proto` | accepted (limitation; ADR-0022), revisit in phase 9 |
 
@@ -60,3 +60,6 @@ Status values:
 | KD-31 | Snapshot coverage fields (`nodes_responded`, `nodes_known`, partial flag) | SPEC requires them; not documented upstream |
 | KD-32 | Analytics field suppression / PII controls beyond `export_users`/`export_channels` | SPEC requirement; not documented upstream |
 | KD-33 | Multi-tenancy | Upstream has no first-class tenant, only patterns. v1 is deployment-per-tenant. New PRO storage carries a constant `scope` (EXT-05) so full multi-tenancy stays possible (DEC-02, ADR-0014) |
+| KD-34 | Server-controlled tags on personal gRPC proxy streams (EXT-19) | The owner requested hot refresh and enforcement on both direct stream directions. The pinned direct writer bypasses hub filtering. [ADR-0035](../architecture/adr/0035-direct-stream-tags-filter.md) |
+| KD-35 | Connection inspection opt-in | The owner chose `connections.enabled` (default false) to preserve OSS HTTP 404 and gRPC Unimplemented. Enable it on each node for the PRO listing. Cedrazeka bounds scans and response size. [Settings](../operations/connections.md) |
+| KD-36 | Access revocation opt-in and invalidation subject | Each feature requires an explicit opt-in or a persistent storage selection. The owner requires a nonempty `invalidate_user_tokens.user` across transports. Empty and omitted subjects both return error 107, protecting anonymous sessions. [Settings](../operations/access-revocation.md) |

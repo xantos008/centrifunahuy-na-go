@@ -166,6 +166,10 @@ func (a *App) configureEngines() error {
 		}
 	}
 
+	presenceManager, err := a.configureChannelState(presenceManager)
+	if err != nil {
+		return err
+	}
 	node.SetBroker(broker)
 	node.SetPresenceManager(presenceManager)
 	return nil

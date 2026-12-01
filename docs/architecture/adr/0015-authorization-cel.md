@@ -18,9 +18,9 @@
   8. insecure;
   9. CEL.
   It is table-tested against the channel_permissions doc.
-- **Capabilities**: union of grants and never deny. Matchers are exact, wildcard (gobwas-glob-compatible semantics; verify) and regex (unanchored, per docs).
+- **Capabilities**: union of grants and never deny. Matchers are exact, wildcard (whole-channel flat `*` and `?`) and regex (unanchored Go RE2).
 - **Channel patterns**: segment trie with static-over-variable precedence and backtracking. Conflicts are rejected at load. ASCII only.
-- **CEL**: `github.com/google/cel-go` (Apache-2.0).
+- **CEL**: `cel.dev/cel-go` (Apache-2.0).
   - Compile at config load; cache the programs.
   - Limits: `CostLimit`, an interrupt check frequency with a context deadline, and an expression length cap.
   - Fail closed.

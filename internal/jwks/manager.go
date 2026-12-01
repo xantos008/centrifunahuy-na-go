@@ -1,3 +1,5 @@
+// Modified by the Cedrazeka authors, 2026. See NOTICE.
+
 package jwks
 
 import (
@@ -9,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"strings"
 	"sync"
 	"time"
 
@@ -22,6 +25,8 @@ const (
 	_defaultRetries            = 2
 	_defaultTimeout            = 1 * time.Second
 	_defaultMaxIdleConnPerHost = 255
+	_maxResponseBytes          = 1 << 20
+	_maxRedirects              = 10
 	// _defaultTTL is how long fetched keys are kept: a key removed from the
 	// JWKS endpoint - retired, or compromised - stops being accepted at most
 	// this long after. A fetch per TTL is cheap; an endpoint which can't be
@@ -61,18 +66,23 @@ var (
 	ErrUnavailable = errors.New("jwks: endpoint unavailable")
 
 	errUnexpectedStatusCode = errors.New("jwks: unexpected status code")
+	errResponseTooLarge     = errors.New("jwks: response exceeds 1 MiB")
+	errRedirectOrigin       = errors.New("jwks: redirect must stay on the original origin without userinfo")
+	errRedirectLimit        = errors.New("jwks: stopped after 10 redirects")
 	errUnmarshal            = errors.New("jwks: unmarshal error")
 	errConvert              = errors.New("jwks: convert error")
 )
 
 // Manager fetches and returns JWK from public source.
 type Manager struct {
-	url      *fasttemplate.Template
-	cache    Cache
-	client   *http.Client
-	useCache bool
-	retries  uint
-	group    singleflight.Group
+	url             *fasttemplate.Template
+	cache           Cache
+	client          *http.Client
+	transport       http.Transport // Used by the default client.
+	blockPrivateIPs bool
+	useCache        bool
+	retries         uint
+	group           singleflight.Group
 
 	staleRetryInterval time.Duration
 	refetchInterval    time.Duration
@@ -81,13 +91,28 @@ type Manager struct {
 	fetchedAt map[string]time.Time // Resolved JWKS URL -> last successful fetch.
 }
 
-func defaultHTTPClient() *http.Client {
-	return &http.Client{
-		Transport: &http.Transport{
-			MaxIdleConnsPerHost: _defaultMaxIdleConnPerHost,
-		},
-		Timeout: _defaultTimeout,
+func checkRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= _maxRedirects {
+		return errRedirectLimit
 	}
+	from, to := via[0].URL, req.URL
+	// Escape non-ASCII bytes so case folding only applies to ASCII hostnames.
+	if to.User != nil || to.Opaque != "" || from.Scheme != to.Scheme ||
+		!strings.EqualFold(url.PathEscape(from.Hostname()), url.PathEscape(to.Hostname())) ||
+		originPort(from) != originPort(to) {
+		return errRedirectOrigin
+	}
+	return nil
+}
+
+func originPort(u *url.URL) string {
+	if port := u.Port(); port != "" {
+		return strings.TrimLeft(port, "0")
+	}
+	if u.Scheme == "https" {
+		return "443"
+	}
+	return "80"
 }
 
 // NewManager returns a new instance of Manager.
@@ -104,10 +129,9 @@ func NewManager(rawURL string, opts ...Option) (*Manager, error) {
 	mng := &Manager{
 		url: urlTemplate,
 
-		cache:    NewTTLCache(_defaultTTL),
-		client:   defaultHTTPClient(),
-		useCache: true,
-		retries:  _defaultRetries,
+		transport: http.Transport{MaxIdleConnsPerHost: _defaultMaxIdleConnPerHost},
+		useCache:  true,
+		retries:   _defaultRetries,
 
 		staleRetryInterval: _defaultStaleRetryInterval,
 		refetchInterval:    _defaultRefetchInterval,
@@ -121,6 +145,31 @@ func NewManager(rawURL string, opts ...Option) (*Manager, error) {
 	if mng.retries == 0 {
 		return nil, ErrInvalidNumRetries
 	}
+
+	if mng.blockPrivateIPs {
+		if mng.client != nil {
+			return nil, errors.New("jwks: private IP blocking requires the managed HTTP transport")
+		}
+		mng.transport.DialContext = guardedDialer().DialContext
+	}
+	if mng.cache == nil {
+		mng.cache = NewTTLCache(_defaultTTL)
+	}
+	client := http.Client{Transport: &mng.transport, Timeout: _defaultTimeout}
+	if mng.client != nil {
+		client = *mng.client
+	}
+	customCheckRedirect := client.CheckRedirect
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if err := checkRedirect(req, via); err != nil || customCheckRedirect == nil {
+			return err
+		}
+		if err := customCheckRedirect(req, via); err != nil {
+			return err
+		}
+		return checkRedirect(req, via)
+	}
+	mng.client = &client
 
 	return mng, nil
 }
@@ -241,6 +290,13 @@ func cacheKey(resolvedURL, kid string) string {
 func (m *Manager) loadData(req *http.Request) ([]byte, error) {
 	resp, err := m.client.Do(req) //nolint:gosec // URL is from server configuration, not user input.
 	if err != nil {
+		// net/http wraps redirect errors with the raw Location header.
+		switch {
+		case errors.Is(err, errRedirectOrigin):
+			return nil, errRedirectOrigin
+		case errors.Is(err, errRedirectLimit):
+			return nil, errRedirectLimit
+		}
 		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
@@ -248,7 +304,16 @@ func (m *Manager) loadData(req *http.Request) ([]byte, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("%w: %d", errUnexpectedStatusCode, resp.StatusCode)
 	}
-	return io.ReadAll(resp.Body)
+	if resp.ContentLength > _maxResponseBytes {
+		return nil, errResponseTooLarge
+	}
+	// The transport decodes gzip before this read and clears ContentLength.
+	// Read one extra byte to distinguish an exact fit from a truncated body.
+	data, err := io.ReadAll(io.LimitReader(resp.Body, _maxResponseBytes+1))
+	if len(data) > _maxResponseBytes {
+		return nil, errResponseTooLarge
+	}
+	return data, err
 }
 
 // resolveURL applies tokenVars to the URL template and rejects results with
@@ -262,7 +327,8 @@ func (m *Manager) resolveURL(tokenVars map[string]any) (string, error) {
 		return "", fmt.Errorf("error parsing JWKS URL: %w", err)
 	}
 	if u.Path != "" {
-		if cleanPath := path.Clean(u.Path); cleanPath != u.Path {
+		cleanPath := path.Clean(u.Path)
+		if cleanPath != u.Path && (cleanPath == "/" || cleanPath+"/" != u.Path) {
 			log.Info().Str("path", u.Path).Str("clean_path", cleanPath).
 				Msg("JWKS URL path contains traversal sequences, request rejected")
 			return "", fmt.Errorf("JWKS URL path contains traversal sequences: %q", u.Path)

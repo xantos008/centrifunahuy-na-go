@@ -15,6 +15,7 @@ import (
 	"github.com/xantos008/centrifunahuy-na-go/internal/brand"
 	"github.com/xantos008/centrifunahuy-na-go/internal/config/envconfig"
 	"github.com/xantos008/centrifunahuy-na-go/internal/configtypes"
+	"github.com/xantos008/centrifunahuy-na-go/internal/pro/channelpattern"
 
 	"github.com/go-viper/mapstructure/v2"
 	"github.com/hashicorp/go-envparse"
@@ -53,11 +54,18 @@ type Config struct {
 	// cross-node communication in multi-node clusters.
 	Controller configtypes.Controller `mapstructure:"controller" json:"controller" envconfig:"controller" toml:"controller" yaml:"controller" doc:"Configures the controller used for cross-node communication in multi-node clusters."`
 
+	UserStatus           configtypes.UserStatus `mapstructure:"user_status" json:"user_status" envconfig:"user_status" toml:"user_status" yaml:"user_status" doc:"Configures Redis-backed user activity and online status."`
+	UserBlock            configtypes.Revocation `mapstructure:"user_block" json:"user_block" envconfig:"user_block" toml:"user_block" yaml:"user_block" doc:"Configures user blocking."`
+	TokenRevoke          configtypes.Revocation `mapstructure:"token_revoke" json:"token_revoke" envconfig:"token_revoke" toml:"token_revoke" yaml:"token_revoke" doc:"Configures revocation of tokens by their unique ID."`
+	UserTokensInvalidate configtypes.Revocation `mapstructure:"user_tokens_invalidate" json:"user_tokens_invalidate" envconfig:"user_tokens_invalidate" toml:"user_tokens_invalidate" yaml:"user_tokens_invalidate" doc:"Configures invalidation of a user's tokens by issue time."`
+	Database             configtypes.Database   `mapstructure:"database" json:"database" envconfig:"database" toml:"database" yaml:"database" doc:"Configures the shared database for persistent features."`
+
 	// SharedPoll contains configuration for shared poll subscriptions.
 	SharedPoll configtypes.SharedPoll `mapstructure:"shared_poll" json:"shared_poll" envconfig:"shared_poll" toml:"shared_poll" yaml:"shared_poll" doc:"Configures shared poll subscriptions."`
 
 	// Client contains real-time client connection related configuration.
-	Client configtypes.Client `mapstructure:"client" json:"client" envconfig:"client" toml:"client" yaml:"client" doc:"Configures real-time client connections: auth, tokens, allowed origins, limits, proxies, and the insecure mode."`
+	Client      configtypes.Client      `mapstructure:"client" json:"client" envconfig:"client" toml:"client" yaml:"client" doc:"Configures real-time client connections: auth, tokens, allowed origins, limits, proxies, and the insecure mode."`
+	Connections configtypes.Connections `mapstructure:"connections" json:"connections" envconfig:"connections" toml:"connections" yaml:"connections" doc:"Configures the server API connection listing."`
 	// Channel contains real-time channel related configuration.
 	Channel configtypes.Channel `mapstructure:"channel" json:"channel" envconfig:"channel" toml:"channel" yaml:"channel" doc:"Configures channels and namespaces: separators, default options, and per-namespace behavior."`
 	// RPC is a configuration for client RPC calls.
@@ -127,7 +135,9 @@ type Config struct {
 	// namespaceOptions holds the channel options of each namespace by name,
 	// "" for channels without namespace, with defaults applied. Set when the
 	// config is prepared for a Container, see ChannelOptionsRef.
-	namespaceOptions map[string]*configtypes.ChannelOptions
+	namespaceOptions     map[string]*configtypes.ChannelOptions
+	channelPatterns      *channelpattern.Router
+	userStatusStateRegex *regexp.Regexp
 }
 
 type Meta struct {
@@ -274,6 +284,9 @@ func GetConfig(cmd *cobra.Command, configFile string) (Config, Meta, error) {
 	}
 
 	meta.UnknownKeys = findUnknownKeys(v.AllSettings(), conf, "")
+	if err := rejectRevocationRedisReuse(meta.UnknownKeys); err != nil {
+		return Config{}, Meta{}, err
+	}
 	meta.UnknownEnvs = checkEnvironmentVars(knownEnvVars)
 	meta.KnownEnvVars = knownEnvVars
 

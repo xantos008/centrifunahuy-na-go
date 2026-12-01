@@ -1,0 +1,45 @@
+{
+  "client": {
+    "allowed_origins": ["*"],
+    "allow_anonymous_connect_without_token": true,
+    "ping_interval": "10m",
+    "presence_update_interval": "1s",
+    "token": {
+      "hmac_secret_key": "compat-test-hmac-secret-not-a-real-secret"
+    }
+  },
+  "http_api": {
+    "key": "compat-test-api-key"
+  },
+  "grpc_api": {
+    "enabled": true,
+    "port": 10000,
+    "key": "compat-test-api-key"
+  },
+  "connections": {
+    "enabled": true
+  },
+  "health": {
+    "enabled": true
+  },
+  "channel": {
+    "without_namespace": {
+      "allow_subscribe_for_client": true,
+      "allow_subscribe_for_anonymous": true
+    }
+  },
+  "engine": {
+    "type": "redis",
+    "redis": {
+      "address": ["redis://compat:compat-test-redis-password@redis:6379"],
+      "prefix": "compat_connections"
+    }
+  },
+  "user_status": {
+    "enabled": true,
+    "redis": {
+      "reuse_from_engine": true
+    },
+    "expire_interval": "4s"
+  }
+}

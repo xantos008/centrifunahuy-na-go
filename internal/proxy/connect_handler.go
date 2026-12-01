@@ -6,11 +6,13 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/xantos008/centrifunahuy-na-go/internal/clientstorage"
 	"github.com/xantos008/centrifunahuy-na-go/internal/config"
 	"github.com/xantos008/centrifunahuy-na-go/internal/metrics"
+	"github.com/xantos008/centrifunahuy-na-go/internal/pro/capability"
 	"github.com/xantos008/centrifunahuy-na-go/internal/proxyproto"
 	"github.com/xantos008/centrifunahuy-na-go/internal/subsource"
 
@@ -47,6 +49,7 @@ func NewConnectHandler(c ConnectHandlerConfig, cfgContainer *config.Container) *
 }
 
 type ConnectExtra struct {
+	Caps *capability.Set
 }
 
 type ConnectingHandlerFunc func(context.Context, centrifuge.ConnectEvent) (centrifuge.ConnectReply, ConnectExtra, error)
@@ -101,6 +104,13 @@ func (h *ConnectHandler) Handle() ConnectingHandlerFunc {
 			return centrifuge.ConnectReply{Credentials: nil}, ConnectExtra{}, nil
 		}
 
+		caps, err := compileProxyCapabilities(result.Caps)
+		if err != nil {
+			h.errors.Inc()
+			log.Error().Str("client", e.ClientID).Msg("invalid connect proxy capabilities")
+			return centrifuge.ConnectReply{}, ConnectExtra{}, centrifuge.ErrorInternal
+		}
+
 		var info []byte
 		if result.B64Info != "" {
 			decodedInfo, err := base64.StdEncoding.DecodeString(result.B64Info)
@@ -126,6 +136,7 @@ func (h *ConnectHandler) Handle() ConnectingHandlerFunc {
 		}
 
 		reply := centrifuge.ConnectReply{
+			Labels: result.Labels,
 			Credentials: &centrifuge.Credentials{
 				UserID:   result.User,
 				ExpireAt: result.ExpireAt,
@@ -236,6 +247,7 @@ func (h *ConnectHandler) Handle() ConnectingHandlerFunc {
 					RecoveryMaxPublicationLimit: chOpts.RecoveryMaxPublicationLimit,
 					AllowedDeltaTypes:           chOpts.AllowedDeltaTypes,
 					AllowTagsFilter:             chOpts.AllowTagsFilter,
+					ServerTagsFilter:            proxyproto.FilterNodeFromProto(options.ServerTagsFilter),
 				}
 			}
 		}
@@ -246,6 +258,20 @@ func (h *ConnectHandler) Handle() ConnectingHandlerFunc {
 			}
 		}
 
-		return reply, ConnectExtra{}, nil
+		return reply, ConnectExtra{Caps: caps}, nil
 	}
+}
+
+func compileProxyCapabilities(caps []*proxyproto.ChannelsCapability) (*capability.Set, error) {
+	if len(caps) == 0 {
+		return nil, nil
+	}
+	rules := make([]capability.Rule, len(caps))
+	for i, rule := range caps {
+		if rule == nil {
+			return nil, errors.New("null capability rule")
+		}
+		rules[i] = capability.Rule{Channels: rule.Channels, Allow: rule.Allow, Match: rule.Match}
+	}
+	return capability.Compile(rules)
 }

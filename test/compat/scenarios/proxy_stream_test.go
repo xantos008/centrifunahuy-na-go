@@ -1,6 +1,7 @@
 package scenarios
 
 import (
+	"encoding/json"
 	"fmt"
 	"testing"
 	"time"
@@ -8,6 +9,73 @@ import (
 	"github.com/centrifugal/protocol"
 	h "github.com/xantos008/centrifunahuy-na-go/test/compat/harness"
 )
+
+// CS-SERVER-TAGS-FILTER-03 checks tagged publications sent directly by both
+// kinds of gRPC subscribe stream. Companion subscriptions release each batch
+// only after the client observes the preceding refresh reply.
+func TestCS_SERVER_TAGS_FILTER_03(t *testing.T) {
+	h.Profiles(t, "r")
+	if h.Mode() == "record" {
+		t.Skip("sut-only scenario")
+	}
+	for _, tc := range []struct {
+		name      string
+		namespace string
+	}{{"uni", "streamuni"}, {"bidi", "streambi"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &h.Session{T: t, Target: h.SUT()}
+			const user = "proxy-user"
+			connectionToken := h.HS256(h.Claims{Sub: user})
+			ws := connect(s, connectionToken)
+			channel := s.Ch(tc.namespace + ":filter-feed-probe")
+			controlChannel := s.Ch("streamuni:filter-control-" + tc.name + "-probe")
+			ws.Send(fmt.Sprintf(`{"id":2,"subscribe":{"channel":%q}}`, channel))
+			if reply := readProtocolReply(ws); reply.Id != 2 || reply.Error != nil || string(reply.GetSubscribe().GetData()) != `"ready"` {
+				t.Fatalf("expected filtered gRPC subscription: %v", reply)
+			}
+
+			expectDelivery := func(stage, source string) {
+				t.Helper()
+				control := connect(s, connectionToken)
+				control.Send(fmt.Sprintf(`{"id":2,"subscribe":{"channel":%q,"data":%q}}`, controlChannel, stage))
+				if reply := readProtocolReply(control); reply.Id != 2 || reply.Error != nil || string(reply.GetSubscribe().GetData()) != fmt.Sprintf("%q", stage) {
+					t.Fatalf("could not release stream fixture stage %q: %v", stage, reply)
+				}
+				control.Close()
+
+				pub := readTaggedPush(s, ws, channel)
+				if pub.Tags["source"] != source || string(pub.Data) != fmt.Sprintf("%q", stage) || pub.Offset != 0 {
+					t.Fatalf("expected only the %q publication tagged %s at offset 0: %v", stage, source, pub)
+				}
+			}
+			refresh := func(id uint32, policy json.RawMessage) {
+				t.Helper()
+				token := h.HS256(h.Claims{Sub: user, Channel: channel, Exp: h.ExpIn(time.Minute), ServerTagsFilter: policy})
+				ws.Send(fmt.Sprintf(`{"id":%d,"sub_refresh":{"channel":%q,"token":%q}}`, id, channel, token))
+				if reply := readProtocolReply(ws); reply.Id != id || reply.Error != nil || !reply.GetSubRefresh().GetExpires() {
+					t.Fatalf("expected successful sub refresh %d: %v", id, reply)
+				}
+			}
+
+			expectDelivery("initial", "engineering")
+			refresh(3, json.RawMessage(`{"key":"source","cmp":"eq","val":"sales"}`))
+			expectDelivery("replaced", "sales")
+			refresh(4, nil)
+			expectDelivery("omitted", "sales")
+
+			invalidPolicy := h.HS256(h.Claims{
+				Sub: user, Channel: channel, Exp: h.ExpIn(time.Minute),
+				ServerTagsFilter: json.RawMessage(`{"key":"source","cmp":"invalid","val":"engineering"}`),
+			})
+			ws.Send(fmt.Sprintf(`{"id":5,"sub_refresh":{"channel":%q,"token":%q}}`, channel, invalidPolicy))
+			if reply := readProtocolReply(ws); reply.Id != 5 || reply.GetError().GetCode() != 107 || reply.SubRefresh != nil {
+				t.Fatalf("expected invalid-policy sub refresh error: %v", reply)
+			}
+			expectDelivery("after-error", "sales")
+			ws.Close()
+		})
+	}
+}
 
 func TestCS_PROXY_07(t *testing.T) {
 	h.Profiles(t, "r")

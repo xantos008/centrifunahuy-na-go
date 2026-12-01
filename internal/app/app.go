@@ -27,6 +27,7 @@ import (
 	"github.com/xantos008/centrifunahuy-na-go/internal/logging"
 	"github.com/xantos008/centrifunahuy-na-go/internal/metrics"
 	"github.com/xantos008/centrifunahuy-na-go/internal/notify"
+	"github.com/xantos008/centrifunahuy-na-go/internal/pro/revocation"
 	"github.com/xantos008/centrifunahuy-na-go/internal/service"
 	"github.com/xantos008/centrifunahuy-na-go/internal/survey"
 	"github.com/xantos008/centrifunahuy-na-go/internal/telemetry"
@@ -73,8 +74,11 @@ type App struct {
 	node                 *centrifuge.Node
 	tokenVerifier        *jwtverify.VerifierJWT
 	subTokenVerifier     *jwtverify.VerifierJWT
+	httpAPIVerifier      *jwtverify.ServerAPIVerifier
+	grpcAPIVerifier      *jwtverify.ServerAPIVerifier
 	clientHandler        *client.Handler
 	survey               *survey.Caller
+	revocation           *revocation.Manager
 	httpAPIExecutor      *api.Executor
 	grpcAPIExecutor      *api.Executor
 	consumingAPIExecutor *api.Executor
@@ -512,9 +516,24 @@ func (a *App) setupHandlers() error {
 		})
 	}
 
+	a.httpAPIVerifier, err = jwtverify.NewServerAPIVerifier(cfg.HttpAPI.JWKS)
+	if err != nil {
+		return a.fatal(err, "error creating HTTP API JWKS verifier")
+	}
+	if a.httpAPIVerifier != nil {
+		a.lifecycle.OnStop("HTTP API JWKS verifier", func(context.Context) error { return a.httpAPIVerifier.Close() })
+	}
+	a.grpcAPIVerifier, err = jwtverify.NewServerAPIVerifier(cfg.GrpcAPI.JWKS)
+	if err != nil {
+		return a.fatal(err, "error creating gRPC API JWKS verifier")
+	}
+	if a.grpcAPIVerifier != nil {
+		a.lifecycle.OnStop("gRPC API JWKS verifier", func(context.Context) error { return a.grpcAPIVerifier.Close() })
+	}
+
 	a.clientHandler = client.NewHandler(node, cfgContainer, a.tokenVerifier, a.subTokenVerifier, a.proxyMap)
 
-	a.survey = survey.NewCaller(node)
+	a.survey = survey.NewCaller(node, cfg.Connections.Enabled)
 
 	useAPIOpentelemetry := cfg.OpenTelemetry.Enabled && cfg.OpenTelemetry.API
 	useConsumingOpentelemetry := cfg.OpenTelemetry.Enabled && cfg.OpenTelemetry.Consuming
@@ -548,17 +567,24 @@ func (a *App) setupHandlers() error {
 	if err != nil {
 		return a.fatal(err, "error setting up extensions")
 	}
-
-	err = a.clientHandler.Setup()
-	if err != nil {
-		return a.fatal(err, "error setting up client handler")
-	}
 	if cfg.RPC.Ping.Enabled {
 		log.Info().Str("method", cfg.RPC.Ping.Method).Msg("RPC ping extension enabled")
 		a.clientHandler.SetRPCExtension(cfg.RPC.Ping.Method, func(c client.Client, e centrifuge.RPCEvent) (centrifuge.RPCReply, error) {
 			return centrifuge.RPCReply{}, nil
 		})
 	}
+	if err := a.configureRevocation(); err != nil {
+		return a.fatal(err, "error configuring revocation")
+	}
+	if err := a.configureUserStatus(); err != nil {
+		return a.fatal(err, "error configuring user status")
+	}
+
+	err = a.clientHandler.Setup()
+	if err != nil {
+		return a.fatal(err, "error setting up client handler")
+	}
+	a.clientHandler.SetupCacheEmpty(a.serviceCtx)
 	return nil
 }
 

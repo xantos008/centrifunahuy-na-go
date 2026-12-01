@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/xantos008/centrifunahuy-na-go/internal/config"
+	"github.com/xantos008/centrifunahuy-na-go/internal/configtypes"
 
 	"github.com/stretchr/testify/require"
 )
@@ -32,7 +33,12 @@ func TestVerifierConcurrentReloadRace(t *testing.T) {
 		defer writerWg.Done()
 		configs := []VerifierConfig{
 			{HMACSecretKey: "secret"},
-			{HMACSecretKey: "secret2", HMACPreviousSecretKey: "secret"},
+			{
+				HMACSecretKey:         "secret2",
+				HMACPreviousSecretKey: "secret",
+				MetaFromClaim:         configtypes.StringKeyValues{{Key: "identity", Value: "sub"}},
+				LabelsFromClaim:       configtypes.StringKeyValues{{Key: "identity", Value: "sub"}},
+			},
 			{HMACSecretKey: "secret", Audience: "aud", Issuer: "iss"},
 		}
 		for i := 0; ; i++ {

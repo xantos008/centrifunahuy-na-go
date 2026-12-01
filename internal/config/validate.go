@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/xantos008/centrifunahuy-na-go/internal/configtypes"
+	"github.com/xantos008/centrifunahuy-na-go/internal/pro/channelcel"
+	"github.com/xantos008/centrifunahuy-na-go/internal/pro/channelpattern"
 	"github.com/xantos008/centrifunahuy-na-go/internal/tools"
 
 	"github.com/centrifugal/centrifuge"
@@ -21,6 +23,68 @@ var knownBrokers = []string{"memory", "nats", "redis", "redisnats", "postgres"}
 
 // Validate validates config and returns error if problems found.
 func (c Config) Validate() error {
+	return c.prepareValidated()
+}
+
+func (c *Config) prepareValidated() error {
+	if err := c.prepareUserStatus(); err != nil {
+		return err
+	}
+	if err := c.validateRevocation(); err != nil {
+		return err
+	}
+	if err := c.validate(); err != nil {
+		return err
+	}
+	if c.Channel.WithoutNamespace.Pattern != "" {
+		return errors.New("channel.without_namespace cannot define a pattern")
+	}
+	if err := compileChannelCEL(&c.Channel.WithoutNamespace); err != nil {
+		return fmt.Errorf("channel.without_namespace: %w", err)
+	}
+	c.channelPatterns = nil
+	if c.Channel.Patterns {
+		c.channelPatterns = new(channelpattern.Router)
+	}
+	namespaces := slices.Clone(c.Channel.Namespaces)
+	for i := range namespaces {
+		ns := &namespaces[i]
+		if err := compileChannelCEL(&ns.ChannelOptions); err != nil {
+			return fmt.Errorf("namespace %s: %w", ns.Name, err)
+		}
+		ns.Compiled.ChannelPattern = nil
+		if c.channelPatterns != nil && ns.Pattern != "" {
+			p, err := c.channelPatterns.Add(ns.Name, ns.Pattern)
+			if err != nil {
+				return fmt.Errorf("namespace %s: %w", ns.Name, err)
+			}
+			ns.Compiled.ChannelPattern = p
+		}
+	}
+	c.Channel.Namespaces = namespaces
+	return nil
+}
+
+func compileChannelCEL(opts *configtypes.ChannelOptions) error {
+	for _, field := range []struct {
+		name, source string
+		target       **channelcel.Program
+	}{
+		{"subscribe_cel", opts.SubscribeCEL, &opts.SubscribePolicy},
+		{"publish_cel", opts.PublishCEL, &opts.PublishPolicy},
+		{"history_cel", opts.HistoryCEL, &opts.HistoryPolicy},
+		{"presence_cel", opts.PresenceCEL, &opts.PresencePolicy},
+	} {
+		p, err := channelcel.Compile(field.source)
+		if err != nil {
+			return fmt.Errorf("%s: %w", field.name, err)
+		}
+		*field.target = p
+	}
+	return nil
+}
+
+func (c Config) validate() error {
 	if c.HTTP.H2CExternal && (c.HTTP.InternalPort == "" || strconv.Itoa(c.HTTP.Port) == c.HTTP.InternalPort) {
 		return fmt.Errorf("external_h2c requires custom separate internal_port to be configured")
 	}
@@ -34,6 +98,24 @@ func (c Config) Validate() error {
 
 	if err := validateTokens(c); err != nil {
 		return err
+	}
+	if c.HttpAPI.Insecure && c.HttpAPI.JWKS.Enabled {
+		return errors.New("http_api.insecure and http_api.jwks.enabled are mutually exclusive")
+	}
+	if err := c.HttpAPI.JWKS.Validate(); err != nil {
+		return fmt.Errorf("http_api.jwks.%w", err)
+	}
+	if err := c.GrpcAPI.JWKS.Validate(); err != nil {
+		return fmt.Errorf("grpc_api.jwks.%w", err)
+	}
+	if c.Client.LabelLimits.MaxCount < 0 {
+		return errors.New("client.label_limits.max_count must be non-negative")
+	}
+	if c.Client.LabelLimits.MaxKeyBytes < 0 {
+		return errors.New("client.label_limits.max_key_bytes must be non-negative")
+	}
+	if c.Client.LabelLimits.MaxValueBytes < 0 {
+		return errors.New("client.label_limits.max_value_bytes must be non-negative")
 	}
 
 	if c.Client.Proxy.Connect.Enabled {
@@ -73,6 +155,9 @@ func (c Config) Validate() error {
 		return fmt.Errorf("proxy name %s is reserved", DefaultProxyName)
 	}
 	proxyNames = append(proxyNames, DefaultProxyName) // channel options can use default proxy name.
+	if err := c.validateChannelState(); err != nil {
+		return err
+	}
 
 	if err := validateChannelOptions(c.Channel.WithoutNamespace, c.Channel.HistoryMetaTTL, proxyNames, c); err != nil {
 		return fmt.Errorf("in channel.without_namespace: %v", err)
@@ -226,6 +311,9 @@ func validateRpcNamespace(ns configtypes.RpcNamespace, rpcProxyNames []string) e
 }
 
 func validateChannelOptions(c configtypes.ChannelOptions, globalHistoryMetaTTL configtypes.Duration, proxyNames []string, cfg Config) error {
+	if c.StateProxyEnabled && !c.Presence {
+		return errors.New("state_proxy_enabled requires presence")
+	}
 	if err := validateSecondPrecisionDuration(c.HistoryTTL); err != nil {
 		return fmt.Errorf("in history_ttl: %v", err)
 	}
@@ -275,6 +363,16 @@ func validateChannelOptions(c configtypes.ChannelOptions, globalHistoryMetaTTL c
 
 	if !slices.Contains([]string{"", configtypes.PublicationDataFormatJSON, configtypes.PublicationDataFormatJSONObject, configtypes.PublicationDataFormatBinary}, c.PublicationDataFormat) {
 		return fmt.Errorf("unknown publication_data_format: \"%s\"", c.PublicationDataFormat)
+	}
+
+	cacheEmptyProxyName := CacheEmptyProxyName(c.CacheEmptyProxyName)
+	if !slices.Contains(proxyNames, cacheEmptyProxyName) {
+		return fmt.Errorf("cache empty proxy with name %q not found", cacheEmptyProxyName)
+	}
+	if c.CacheEmptyProxyEnabled {
+		if err := validateCacheEmptyProxy(cacheEmptyProxyName, cfg); err != nil {
+			return err
+		}
 	}
 
 	if c.SubscribeProxyName != "" && !slices.Contains(proxyNames, c.SubscribeProxyName) {
@@ -548,6 +646,18 @@ func validateProxy(name string, p configtypes.Proxy) error {
 var customClaimRe = regexp.MustCompile("^[a-zA-Z_]+$")
 
 func validateTokens(cfg Config) error {
+	if err := validateTokenClaimMapping("labels_from_claim", cfg.Client.Token.LabelsFromClaim, cfg.Client.SubscriptionToken.LabelsFromClaim); err != nil {
+		return err
+	}
+	if err := validateTokenClaimMapping("meta_from_claim", cfg.Client.Token.MetaFromClaim, cfg.Client.SubscriptionToken.MetaFromClaim); err != nil {
+		return err
+	}
+	if err := validateTokenJWKS("client.token", cfg.Client.Token, false); err != nil {
+		return err
+	}
+	if err := validateTokenJWKS("client.subscription_token", cfg.Client.SubscriptionToken.Token, true); err != nil {
+		return err
+	}
 	if cfg.Client.Token.UserIDClaim != "" {
 		if !customClaimRe.MatchString(cfg.Client.Token.UserIDClaim) {
 			return fmt.Errorf("invalid token custom user ID claim: %s, must match %s regular expression", cfg.Client.Token.UserIDClaim, customClaimRe.String())
@@ -557,6 +667,36 @@ func validateTokens(cfg Config) error {
 		if !customClaimRe.MatchString(cfg.Client.SubscriptionToken.UserIDClaim) {
 			return fmt.Errorf("invalid subscription token custom user ID claim: %s, must match %s regular expression", cfg.Client.SubscriptionToken.UserIDClaim, customClaimRe.String())
 		}
+	}
+	return nil
+}
+
+func validateTokenClaimMapping(option string, connection, subscription configtypes.StringKeyValues) error {
+	if len(subscription) > 0 {
+		return fmt.Errorf("client.subscription_token.%s is only supported for connection tokens (client.token.%s)", option, option)
+	}
+	return connection.ValidateClaimMapping("client.token." + option)
+}
+
+func validateTokenJWKS(path string, token configtypes.Token, subscription bool) error {
+	if !token.JWKS.Enabled {
+		return nil
+	}
+	if token.JWKSPublicEndpoint != "" {
+		return fmt.Errorf("%s.jwks.enabled and %s.jwks_public_endpoint are mutually exclusive", path, path)
+	}
+	if subscription {
+		for i, provider := range token.JWKS.Providers {
+			if len(provider.MetaFromClaim) > 0 {
+				return fmt.Errorf("%s.jwks.providers[%d].meta_from_claim is only supported for connection tokens", path, i)
+			}
+			if len(provider.LabelsFromClaim) > 0 {
+				return fmt.Errorf("%s.jwks.providers[%d].labels_from_claim is only supported for connection tokens", path, i)
+			}
+		}
+	}
+	if err := token.JWKS.Validate(); err != nil {
+		return fmt.Errorf("%s.jwks.%w", path, err)
 	}
 	return nil
 }

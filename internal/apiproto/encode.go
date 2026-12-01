@@ -1,3 +1,5 @@
+// Modified by the Cedrazeka authors, 2026. See NOTICE.
+
 package apiproto
 
 // ResultEncoder ...
@@ -15,6 +17,14 @@ type ResultEncoder interface {
 	EncodeRPC(*RPCResult) ([]byte, error)
 	EncodeRefresh(*RefreshResult) ([]byte, error)
 	EncodeChannels(*ChannelsResult) ([]byte, error)
+	EncodeConnections(*ConnectionsResult) ([]byte, error)
+	EncodeUpdateUserStatus(*UpdateUserStatusResult) ([]byte, error)
+	EncodeGetUserStatus(*GetUserStatusResult) ([]byte, error)
+	EncodeDeleteUserStatus(*DeleteUserStatusResult) ([]byte, error)
+	EncodeBlockUser(*BlockUserResult) ([]byte, error)
+	EncodeUnblockUser(*UnblockUserResult) ([]byte, error)
+	EncodeRevokeToken(*RevokeTokenResult) ([]byte, error)
+	EncodeInvalidateUserTokens(*InvalidateUserTokensResult) ([]byte, error)
 	EncodeMapPublish(*MapPublishResult) ([]byte, error)
 	EncodeMapRemove(*MapRemoveResult) ([]byte, error)
 	EncodeMapReadState(*MapReadStateResult) ([]byte, error)

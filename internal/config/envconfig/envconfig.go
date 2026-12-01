@@ -258,6 +258,9 @@ func ProcessWithoutNestedKeys(prefix string, spec interface{}, excludeKeys []str
 
 		err = processField(value, info.Field, defaultIsUsed)
 		if err != nil {
+			if isTrue(info.Tags.Get("envredact")) {
+				value = "[redacted]"
+			}
 			return nil, &ParseError{
 				KeyName:   info.Key,
 				FieldName: info.Name,

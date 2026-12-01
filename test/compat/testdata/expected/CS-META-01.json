@@ -1,0 +1,28 @@
+{
+  "sources": [
+    "https://github.com/centrifugal/centrifugal.dev/blob/69da71466274f741bfe924bbf4a62a9124ec5776/docs/pro/client_authentication.md#extracting-meta-from-jwt-claims",
+    "https://github.com/centrifugal/centrifugal.dev/blob/69da71466274f741bfe924bbf4a62a9124ec5776/src/components/auth/claims.js",
+    "https://github.com/centrifugal/centrifugal.dev/blob/69da71466274f741bfe924bbf4a62a9124ec5776/docs/pro/client_authentication.md#labels-vs-meta",
+    "https://github.com/centrifugal/centrifugal.dev/blob/69da71466274f741bfe924bbf4a62a9124ec5776/docs/pro/client_authentication.md#outgoing-proxy-requests-always-carry-labels"
+  ],
+  "note": "The fixture omits an absent Meta field from its reply and represents absent labels as JSON null. A present null claim is copied into the metadata object.",
+  "profiles": {
+    "m": {
+      "events": [
+        {"kind": "subscribe_callback", "text": "mapped", "body": {"client": "<client:1>", "labels": {"active": "false", "count": "9007199254740993", "features": "[\"beta\",\"ga\"]", "region": "eu", "role": "reader", "settings": "{\"priority\":1}"}, "meta": {"active": false, "count": 9007199254740993, "features": ["beta", "ga"], "missing": "keep", "nullable": null, "origin": {"type": "token"}, "region": "eu", "settings": {"priority": 1}}, "transport": "http"}},
+        {"kind": "publish_callback", "text": "opt-out", "body": {"client": "<client:1>", "labels": {"active": "false", "count": "9007199254740993", "features": "[\"beta\",\"ga\"]", "region": "eu", "role": "reader", "settings": "{\"priority\":1}"}, "transport": "http"}},
+        {"kind": "subscribe_callback", "text": "after-refresh", "body": {"client": "<client:1>", "labels": {"active": "false", "count": "9007199254740993", "features": "[\"beta\",\"ga\"]", "region": "eu", "role": "reader", "settings": "{\"priority\":1}"}, "meta": {"active": false, "count": 9007199254740993, "features": ["beta", "ga"], "missing": "keep", "nullable": null, "origin": {"type": "token"}, "region": "eu", "settings": {"priority": 1}}, "transport": "http"}},
+        {"kind": "subscribe_callback", "text": "replacement-connection", "body": {"client": "<client:2>", "labels": {"region": "apac"}, "meta": {"region": "apac"}, "transport": "http"}},
+        {"kind": "subscribe_callback", "text": "no-matching-paths", "body": {"client": "<client:3>", "labels": null, "meta": {}, "transport": "http"}}
+      ]
+    },
+    "r": {
+      "events": [
+        {"kind": "subscribe_callback", "text": "mapped", "body": {"client": "<client:1>", "labels": {"active": "false", "count": "9007199254740993", "features": "[\"beta\",\"ga\"]", "region": "eu", "role": "reader", "settings": "{\"priority\":1}"}, "meta": {"active": false, "count": 9007199254740993, "features": ["beta", "ga"], "missing": "keep", "nullable": null, "origin": {"type": "token"}, "region": "eu", "settings": {"priority": 1}}, "transport": "grpc"}},
+        {"kind": "publish_callback", "text": "opt-out", "body": {"client": "<client:1>", "labels": {"active": "false", "count": "9007199254740993", "features": "[\"beta\",\"ga\"]", "region": "eu", "role": "reader", "settings": "{\"priority\":1}"}, "transport": "grpc"}},
+        {"kind": "subscribe_callback", "text": "replacement-connection", "body": {"client": "<client:2>", "labels": {"region": "apac"}, "meta": {"region": "apac"}, "transport": "grpc"}},
+        {"kind": "subscribe_callback", "text": "no-matching-paths", "body": {"client": "<client:3>", "labels": null, "meta": {}, "transport": "grpc"}}
+      ]
+    }
+  }
+}

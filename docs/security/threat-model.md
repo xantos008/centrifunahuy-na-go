@@ -33,7 +33,7 @@ Method: list the trust boundaries, then STRIDE per boundary, then mitigations th
 | 1 | Spoofing: forged or replayed JWT, `alg=none`, alg confusion (HS vs RS) | Algorithm allowlist bound to key type; reject `none`; check exp/nbf (upstream maps nbf to expired, INFRA-CONFLICT-10), aud/iss when configured; revocation by `jti`/`iat` (PRO-15) | OSS-AUTH, PRO-15; auth matrix tests, JWT fuzz |
 | 1 | Tampering: malformed frames, duplicate JSON keys, invalid UTF-8 | Strict decoder (upstream since 6.10.0) → 3501; size limits before decode | OSS-PROTO-05; codec fuzz |
 | 1 | DoS: connection floods, huge frames, decompression bombs, slow readers, subscription floods, expensive history/presence calls | `connection_limit`, `connection_rate_limit`, `message_size_limit`, `decompressed_message_size_limit`, byte-bounded write queue → 3008, `channel_limit`, `client.concurrency`, history/recovery limits (300), PRO rate limits | OSS-TRANS-01, OSS-CLI-02, PRO-04; slow-consumer and bounded-memory tests |
-| 1 | Elevation: subscribing to private or user channels | Decision pipeline per channel_permissions doc, fail closed; caps grant-only; CEL fail closed | OSS-PERM, PRO-17/19; decision-table tests |
+| 1 | Elevation: subscribing to private or user channels | Decision pipeline per channel_permissions doc, fail closed; signed JWT and trusted proxy capabilities grant operations within bounded channel matchers and their connection or subscription lifetime; compiled namespace CEL checks time, cost and input bounds and grants only on boolean true (KD-23) | OSS-PERM, PRO-17/19; decision-table tests |
 | 1 | Information disclosure: cross-origin WebSocket hijacking | `allowed_origins` | OSS-ORIG-01 |
 | 1 | Server-side filter bypass | Server tags filter enforced server-side for live, recovery and cache (never rely on the client filter) | PRO-25 |
 | 2 | Spoofing: API without auth (gRPC API has **no auth by default** upstream) | Keep the default for compatibility; WARN at start when bound to a non-loopback address without a key; JWKS auth option | OSS-API-02, PRO-12, KD-25 |
@@ -43,7 +43,7 @@ Method: list the trust boundaries, then STRIDE per boundary, then mitigations th
 | 4 | Credential exposure in logs, errors or config viewer | Central redaction for DSN userinfo, keys and tokens; config viewer masks server-side | PRO-08, OBS |
 | 4 | Backend outage leading to unbounded buffering | Bounded queues; drop and count metrics (ClickHouse, channel state events); timeouts and circuit breaking | PRO-03, PRO-16 |
 | 5 | **SSRF through Web Push endpoints** (user-supplied URLs) | https only, origin allowlist, no IP literals, private/loopback/link-local refusal at dial time, no redirects (documented upstream, always on) | PRO-01.06 |
-| 5 | SSRF through JWKS URLs (templated from claims, OSS dynamic JWKS) | Upstream template safety rule, plus our hardening KD-20 (redirect, size and IP limits) | OSS-AUTH (JWKS), PRO-10 |
+| 5 | SSRF through JWKS URLs (templated from claims, OSS dynamic JWKS) | Upstream template safety rule, fixed HTTPS provider URLs, same-origin redirects and a decoded response cap. Optional dial-time IP restrictions cover client and server API JWKS (KD-20) | OSS-AUTH (JWKS), PRO-10 |
 | 5 | Provider credential theft | Load from file/env/secret manager; never logged; never sent to the UI | PRO-01 |
 | 5 | Template injection in push templating | `text/template` with a fixed variable set, no functions beyond an allowlist, size limit | PRO-01.16 |
 | 6 | Viewer mutating state; missing per-request checks | One authorization middleware, deny by default, per-action allowlist; tests enumerate every admin route | PRO-06 |
@@ -54,6 +54,12 @@ Method: list the trust boundaries, then STRIDE per boundary, then mitigations th
 | 8 | Malicious dependency or AI tool | Pinned modules (`go.sum`), govulncheck, SBOM, minimal deps; AI tools vetted and locked (docs/ai/tooling-lock.md) | OSS-OPS |
 | 8 | Tampered upstream import or upgrade diff (DEC-01) | Fetch by tag, verify the peeled commit hash against `upstream/BASE`; pristine import commit; upgrade diffs reviewed like our own code; reference image pinned by digest | ADR-0002, ADR-0029 |
 | 7 | Compatibility mode silently changes env/metric names in production | Mode only by explicit flag or env; logged at startup; CS-NAME-01 | ADR-0022 |
+
+## Channel delivery boundaries
+
+A backend-provided tag rule restricts live and recovered publications. Direct gRPC stream writes check their own per-subscription rule before queueing each publication. A successful refresh replaces that rule for subsequent writes. Client history checks remain important because a caller with independent history permission can read unfiltered history without subscribing. Tests cover filter intersection, dropped tags and a failed refresh preserving the active rule. [Publication filters](../operations/publication-hooks.md)
+
+Cache and state callbacks identify a channel and carry no subscriber credentials. A cache miss triggers at most one outstanding request per node, channel and destination. The state publisher acknowledges Redis stream IDs only while holding their partition lease. A backend may receive the same event twice if an acknowledgement is lost. Under overload the oldest queued events may be lost. [Event storage and rollout](../architecture/adr/0034-channel-state-events.md)
 
 ## Resource and abuse limits (checklist, every limit needs a config key, a metric and an error)
 

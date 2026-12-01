@@ -1,3 +1,5 @@
+// Modified by the Cedrazeka authors, 2026. See NOTICE.
+
 package configtypes
 
 import (
@@ -64,6 +66,12 @@ type Token struct {
 	IssuerRegex                         string `mapstructure:"issuer_regex" json:"issuer_regex" envconfig:"issuer_regex" yaml:"issuer_regex" toml:"issuer_regex" expose:"full" doc:"Regular expression that the JWT issuer claim (<<iss>>) must match. Alternative to issuer for more flexible matching."`
 	UserIDClaim                         string `mapstructure:"user_id_claim" json:"user_id_claim" envconfig:"user_id_claim" yaml:"user_id_claim" toml:"user_id_claim" expose:"full" doc:"JWT claim name to extract the user ID from. When empty, the standard <<sub>> claim is used."`
 	InsecureSkipJWKSEndpointSafetyCheck bool   `mapstructure:"insecure_skip_jwks_endpoint_safety_check" json:"insecure_skip_jwks_endpoint_safety_check" envconfig:"insecure_skip_jwks_endpoint_safety_check" yaml:"insecure_skip_jwks_endpoint_safety_check" toml:"insecure_skip_jwks_endpoint_safety_check" doc:"Disables the safety check that prevents using a JWKS endpoint accessible from the internet without additional protection. Use only in trusted environments."`
+	JWKSBlockPrivateIPs                 bool   `mapstructure:"jwks_block_private_ips" json:"jwks_block_private_ips" envconfig:"jwks_block_private_ips" yaml:"jwks_block_private_ips" toml:"jwks_block_private_ips" doc:"Blocks connections to private and other non-public IP addresses when fetching JWKS. Applies to single-endpoint and multi-provider verification. Disabled by default to allow private identity providers."`
+
+	JWKS JWKSConfig `mapstructure:"jwks" json:"jwks" envconfig:"jwks" yaml:"jwks" toml:"jwks" doc:"Beta multi-provider JWKS configuration. When enabled, selects a provider by JWT issuer and audience and uses only its keys."`
+
+	LabelsFromClaim StringKeyValues `mapstructure:"labels_from_claim" json:"labels_from_claim" envconfig:"labels_from_claim" yaml:"labels_from_claim" toml:"labels_from_claim" doc:"Maps connection label keys to dotted JWT claim paths. Keys must start with an ASCII letter or underscore and contain only ASCII letters, digits and underscores. Mapped values override matching keys in the labels claim. Only valid under client.token."`
+	MetaFromClaim   StringKeyValues `mapstructure:"meta_from_claim" json:"meta_from_claim" envconfig:"meta_from_claim" yaml:"meta_from_claim" toml:"meta_from_claim" doc:"Beta feature for mapping dotted JWT claim paths to top-level connection metadata keys. Keys must start with an ASCII letter or underscore and contain only ASCII letters, digits and underscores. Mapped values override matching keys in the meta claim. Only valid under client.token."`
 }
 
 // SubscriptionToken can be used to set custom configuration for subscription tokens.
@@ -318,10 +326,12 @@ type OpenTelemetry struct {
 type HttpAPI struct {
 	Disabled      bool   `mapstructure:"disabled" json:"disabled" envconfig:"disabled" yaml:"disabled" toml:"disabled" doc:"Disables the HTTP API endpoint."`
 	HandlerPrefix string `mapstructure:"handler_prefix" json:"handler_prefix" envconfig:"handler_prefix" default:"/api" yaml:"handler_prefix" toml:"handler_prefix" expose:"full" doc:"URL prefix for the HTTP API handler. Default <</api>>."`
-	Key           string `mapstructure:"key" json:"key" envconfig:"key" yaml:"key" toml:"key" doc:"API key for HTTP API authentication. When set, requests must include this key."`
+	Key           string `mapstructure:"key" json:"key" envconfig:"key" yaml:"key" toml:"key" doc:"API key for HTTP API authentication. Can be used alongside JWKS authentication."`
 	ErrorMode     string `mapstructure:"error_mode" json:"error_mode" envconfig:"error_mode" yaml:"error_mode" toml:"error_mode" expose:"full" doc:"Set to <<transport>> to return HTTP API errors as HTTP status codes, with the error in the response body. By default errors are returned inside a successful response. A request can also ask for it with the <<X-Centrifugo-Error-Mode: transport>> header."`
 	External      bool   `mapstructure:"external" json:"external" envconfig:"external" yaml:"external" toml:"external" doc:"Runs the HTTP API on the external port instead of the internal port."`
-	Insecure      bool   `mapstructure:"insecure" json:"insecure" envconfig:"insecure" yaml:"insecure" toml:"insecure" doc:"Disables API key authentication for the HTTP API. Use only in trusted network environments."`
+	Insecure      bool   `mapstructure:"insecure" json:"insecure" envconfig:"insecure" yaml:"insecure" toml:"insecure" doc:"Disables API key authentication for the HTTP API. Mutually exclusive with <<jwks.enabled>>. Use only in trusted network environments."`
+
+	JWKS APIJWKSConfig `mapstructure:"jwks" json:"jwks" envconfig:"jwks" yaml:"jwks" toml:"jwks" doc:"Configures JWT authentication for the HTTP API using signing keys from a JWKS endpoint."`
 }
 
 type GrpcAPI struct {
@@ -329,10 +339,12 @@ type GrpcAPI struct {
 	ErrorMode             string    `mapstructure:"error_mode" json:"error_mode" envconfig:"error_mode" yaml:"error_mode" toml:"error_mode" expose:"full" doc:"Set to <<transport>> to return gRPC API errors as gRPC status codes, with the Centrifugo error in the status details. By default errors are returned inside a successful response. A request can also ask for it with the <<x-centrifugo-error-mode: transport>> metadata."`
 	Address               string    `mapstructure:"address" json:"address" envconfig:"address" yaml:"address" toml:"address" expose:"full" doc:"Address (host) to bind the gRPC API server to."`
 	Port                  int       `mapstructure:"port" json:"port" envconfig:"port" default:"10000" yaml:"port" toml:"port" doc:"Port to bind the gRPC API server to. Default <<10000>>."`
-	Key                   string    `mapstructure:"key" json:"key" envconfig:"key" yaml:"key" toml:"key" doc:"API key required in gRPC metadata for authentication. If not set, the gRPC API server runs without key authentication – protect the port with mutual TLS or network rules."`
+	Key                   string    `mapstructure:"key" json:"key" envconfig:"key" yaml:"key" toml:"key" doc:"API key for gRPC API authentication via metadata. Can be used alongside JWKS authentication. When both are disabled, protect the port with mutual TLS or network rules."`
 	TLS                   TLSConfig `mapstructure:"tls" json:"tls" envconfig:"tls" yaml:"tls" toml:"tls" doc:"TLS configuration for the gRPC API server."`
 	Reflection            bool      `mapstructure:"reflection" json:"reflection" envconfig:"reflection" yaml:"reflection" toml:"reflection" doc:"Enables gRPC server reflection, allowing tools like grpcurl to discover available methods."`
 	MaxReceiveMessageSize int       `mapstructure:"max_receive_message_size" json:"max_receive_message_size" envconfig:"max_receive_message_size" yaml:"max_receive_message_size" toml:"max_receive_message_size" doc:"Maximum size of a message received by the gRPC API server, in bytes. Zero uses the gRPC default."`
+
+	JWKS APIJWKSConfig `mapstructure:"jwks" json:"jwks" envconfig:"jwks" yaml:"jwks" toml:"jwks" doc:"Configures JWT authentication for the gRPC API using signing keys from a JWKS endpoint."`
 }
 
 type Graphite struct {
@@ -424,6 +436,7 @@ type Client struct {
 	// Centrifugo will use this configuration for subscription tokens only. Configuration in Token is then only
 	// used for connection tokens.
 	SubscriptionToken SubscriptionToken `mapstructure:"subscription_token" json:"subscription_token" envconfig:"subscription_token" yaml:"subscription_token" toml:"subscription_token" doc:"Separate JWT token verification configuration for subscription tokens. When enabled, connection tokens still use the main token configuration."`
+	LabelLimits       LabelLimits       `mapstructure:"label_limits" json:"label_limits" envconfig:"label_limits" yaml:"label_limits" toml:"label_limits" doc:"Limits applied to connection labels from JWTs and connect proxies."`
 	// AllowAnonymousConnectWithoutToken allows to connect to Centrifugo without a token. In this case connection will
 	// be accepted but client will be anonymous (i.e. will have empty user ID).
 	AllowAnonymousConnectWithoutToken bool `mapstructure:"allow_anonymous_connect_without_token" json:"allow_anonymous_connect_without_token" envconfig:"allow_anonymous_connect_without_token" yaml:"allow_anonymous_connect_without_token" toml:"allow_anonymous_connect_without_token" doc:"Allows clients to connect without a token. Such connections will be anonymous (empty user ID)."`
@@ -521,9 +534,13 @@ type ChannelProxyContainer struct {
 	MapRemove Proxy `mapstructure:"map_remove" json:"map_remove" envconfig:"map_remove" yaml:"map_remove" toml:"map_remove" doc:"Default map remove proxy configuration used for channels that reference the proxy by name <<default>>."`
 	// SharedPollRefresh proxy configuration.
 	SharedPollRefresh Proxy `mapstructure:"shared_poll_refresh" json:"shared_poll_refresh" envconfig:"shared_poll_refresh" yaml:"shared_poll_refresh" toml:"shared_poll_refresh" doc:"Default shared poll refresh proxy configuration used for channels that reference the proxy by name <<default>>."`
+	// CacheEmpty proxy configuration.
+	CacheEmpty Proxy `mapstructure:"cache_empty" json:"cache_empty" envconfig:"cache_empty" yaml:"cache_empty" toml:"cache_empty" doc:"Default cache-empty proxy configuration for cache recovery misses."`
+	State      Proxy `mapstructure:"state" json:"state" envconfig:"state" yaml:"state" toml:"state" doc:"Global proxy configuration for occupied and vacated channel state events."`
 }
 
 type Channel struct {
+	Patterns bool `mapstructure:"patterns" json:"patterns" envconfig:"patterns" yaml:"patterns" toml:"patterns" doc:"Routes channels beginning with a slash to namespaces by pattern. Unmatched slash channels are unknown."`
 	// Proxy configuration for channel-related events. All types inside can be referenced by the name "default".
 	Proxy ChannelProxyContainer `mapstructure:"proxy" json:"proxy" envconfig:"proxy" toml:"proxy" yaml:"proxy" doc:"Default proxy configurations for channel-level events (subscribe, publish, sub_refresh, etc.). These are referenced by the name <<default>> in namespace configuration."`
 

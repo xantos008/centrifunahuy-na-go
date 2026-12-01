@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"sync"
 	"time"
 
 	p "github.com/xantos008/centrifunahuy-na-go/internal/proxyproto"
+	"google.golang.org/grpc/metadata"
 )
 
 // A malformed callback is a backend failure. Expiry scenarios therefore only
@@ -46,11 +48,32 @@ func (l *retryLeases) retry(key string) (bool, error) {
 	return false, errors.New("fixture temporarily unavailable")
 }
 
-func (f fixture) Refresh(_ context.Context, r *p.RefreshRequest) (*p.RefreshResponse, error) {
+func labelLeaseInfo(ctx context.Context, source, client string, labels map[string]string) (p.Raw, error) {
+	transport := "http"
+	if _, ok := metadata.FromIncomingContext(ctx); ok {
+		transport = "grpc"
+	}
+	return json.Marshal(struct {
+		Source    string            `json:"source"`
+		Client    string            `json:"client"`
+		Labels    map[string]string `json:"labels"`
+		Transport string            `json:"transport"`
+	}{Source: source, Client: client, Labels: labels, Transport: transport})
+}
+
+func (f fixture) Refresh(ctx context.Context, r *p.RefreshRequest) (*p.RefreshResponse, error) {
 	if !validRefresh(r.Client, r.Transport, r.Protocol, r.Encoding, r.Meta) {
 		return nil, errors.New("unexpected connection refresh fields")
 	}
 	switch r.User {
+	case "lease-labels":
+		info, err := labelLeaseInfo(ctx, "refresh", r.Client, r.Labels)
+		if err != nil {
+			return nil, err
+		}
+		return &p.RefreshResponse{Result: &p.RefreshResult{
+			ExpireAt: time.Now().Add(time.Minute).Unix(), Info: info,
+		}}, nil
 	case "lease-retry":
 		ok, err := f.retryLeases.retry(r.Client)
 		return &p.RefreshResponse{Result: &p.RefreshResult{
@@ -74,6 +97,15 @@ func (f fixture) Refresh(_ context.Context, r *p.RefreshRequest) (*p.RefreshResp
 func (f fixture) SubRefresh(ctx context.Context, r *p.SubRefreshRequest) (*p.SubRefreshResponse, error) {
 	if !validRefresh(r.Client, r.Transport, r.Protocol, r.Encoding, r.Meta) {
 		return nil, errors.New("unexpected subscription refresh fields")
+	}
+	if r.User == "lease-labels" && strings.HasPrefix(r.Channel, "lease:renew-labels-") {
+		info, err := labelLeaseInfo(ctx, "sub_refresh", r.Client, r.Labels)
+		if err != nil {
+			return nil, err
+		}
+		return &p.SubRefreshResponse{Result: &p.SubRefreshResult{
+			ExpireAt: time.Now().Add(time.Minute).Unix(), Info: info,
+		}}, nil
 	}
 	if r.User == "lease-retry" && strings.HasPrefix(r.Channel, "lease:retry-") {
 		ok, err := f.retryLeases.retry(r.Client + "/" + r.Channel)

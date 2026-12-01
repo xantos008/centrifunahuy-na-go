@@ -119,6 +119,9 @@ func (f fixture) RPC(ctx context.Context, r *p.RPCRequest) (*p.RPCResponse, erro
 		return markerRPC(ctx)
 	case "echo", "probe:echo":
 		return &p.RPCResponse{Result: &p.RPCResult{Data: r.Data}}, nil
+	case "probe:labels":
+		data, err := labelCallbackData(r.Client, r.Labels)
+		return &p.RPCResponse{Result: &p.RPCResult{Data: data}}, err
 	case "probe:timeout":
 		return f.rpcTimeouts.hold(ctx, r.Client, 4*time.Second)
 	case "probe:was-canceled":

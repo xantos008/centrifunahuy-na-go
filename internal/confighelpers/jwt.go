@@ -11,7 +11,22 @@ import (
 )
 
 func MakeVerifierConfig(tokenConf configtypes.Token) (jwtverify.VerifierConfig, error) {
-	cfg := jwtverify.VerifierConfig{}
+	cfg := jwtverify.VerifierConfig{
+		JWKS:                                tokenConf.JWKS,
+		JWKSPublicEndpoint:                  tokenConf.JWKSPublicEndpoint,
+		JWKSBlockPrivateIPs:                 tokenConf.JWKSBlockPrivateIPs,
+		Audience:                            tokenConf.Audience,
+		AudienceRegex:                       tokenConf.AudienceRegex,
+		LabelsFromClaim:                     tokenConf.LabelsFromClaim,
+		MetaFromClaim:                       tokenConf.MetaFromClaim,
+		Issuer:                              tokenConf.Issuer,
+		IssuerRegex:                         tokenConf.IssuerRegex,
+		InsecureSkipJWKSEndpointSafetyCheck: tokenConf.InsecureSkipJWKSEndpointSafetyCheck,
+		UserIDClaim:                         tokenConf.UserIDClaim,
+	}
+	if tokenConf.JWKS.Enabled {
+		return cfg, nil
+	}
 
 	cfg.HMACSecretKey = tokenConf.HMACSecretKey
 	cfg.HMACPreviousSecretKey = tokenConf.HMACPreviousSecretKey
@@ -42,17 +57,6 @@ func MakeVerifierConfig(tokenConf configtypes.Token) (jwtverify.VerifierConfig, 
 			return jwtverify.VerifierConfig{}, fmt.Errorf("error parsing Ed25519 public key: %w", err)
 		}
 		cfg.Ed25519PublicKey = pubKey
-	}
-
-	cfg.JWKSPublicEndpoint = tokenConf.JWKSPublicEndpoint
-	cfg.Audience = tokenConf.Audience
-	cfg.AudienceRegex = tokenConf.AudienceRegex
-	cfg.Issuer = tokenConf.Issuer
-	cfg.IssuerRegex = tokenConf.IssuerRegex
-	cfg.InsecureSkipJWKSEndpointSafetyCheck = tokenConf.InsecureSkipJWKSEndpointSafetyCheck
-
-	if tokenConf.UserIDClaim != "" {
-		cfg.UserIDClaim = tokenConf.UserIDClaim
 	}
 
 	return cfg, nil

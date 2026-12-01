@@ -19,14 +19,21 @@ type Handler func(node *centrifuge.Node, data []byte) centrifuge.SurveyReply
 type Caller struct {
 	node     *centrifuge.Node
 	handlers map[string]Handler
+	incoming chan struct{}
+	outgoing chan struct{}
 }
 
-func NewCaller(node *centrifuge.Node) *Caller {
+func NewCaller(node *centrifuge.Node, connectionsEnabled bool) *Caller {
 	c := &Caller{
 		node: node,
 		handlers: map[string]Handler{
 			"channels": respondChannelsSurvey,
 		},
+	}
+	if connectionsEnabled {
+		c.incoming = make(chan struct{}, 8)
+		c.outgoing = make(chan struct{}, 8)
+		c.handlers["connections"] = c.respondConnections
 	}
 	c.node.OnSurvey(func(event centrifuge.SurveyEvent, cb centrifuge.SurveyCallback) {
 		h, ok := c.handlers[event.Op]
@@ -38,6 +45,9 @@ func NewCaller(node *centrifuge.Node) *Caller {
 	})
 	return c
 }
+
+// Register installs a cluster operation during app setup, before Node.Run.
+func (c *Caller) Register(op string, h Handler) { c.handlers[op] = h }
 
 const (
 	InternalError  uint32 = 1

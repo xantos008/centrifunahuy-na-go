@@ -11,14 +11,17 @@ import (
 	"strings"
 	"time"
 
+	"github.com/xantos008/centrifunahuy-na-go/internal/brand"
 	p "github.com/xantos008/centrifunahuy-na-go/internal/proxyproto"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/metadata"
 )
 
 type fixture struct {
 	p.UnimplementedCentrifugoProxyServer
 	rpcTimeouts *rpcTimeouts
 	retryLeases *retryLeases
+	stateEvents *channelStateEvents
 }
 
 func denied() *p.Error {
@@ -28,6 +31,29 @@ func denied() *p.Error {
 func (fixture) Connect(ctx context.Context, r *p.ConnectRequest) (*p.ConnectResponse, error) {
 	if r.Name == "proxy-metadata" {
 		return metadataConnect(ctx, r)
+	}
+	if r.Name == "proxy-labels" || r.Name == "proxy-label-limits" {
+		if r.Client == "" || r.Transport != "websocket" || r.Protocol != "json" || r.Encoding != "json" {
+			return &p.ConnectResponse{Error: denied()}, nil
+		}
+		result := &p.ConnectResult{User: "proxy-user", Data: p.Raw(`"grpc"`)}
+		if _, ok := ctx.Value(connectHeadersKey{}).(http.Header); ok {
+			result.Data = p.Raw(`"http"`)
+		}
+		if r.Name == "proxy-label-limits" {
+			if err := json.Unmarshal(r.Data, &result.Labels); err != nil {
+				return &p.ConnectResponse{Error: denied()}, nil
+			}
+			return &p.ConnectResponse{Result: result}, nil
+		}
+		switch string(r.Data) {
+		case `"labeled"`:
+			result.Labels = map[string]string{"region": "apac", "tier": "standard"}
+		case `"unlabeled"`:
+		default:
+			return &p.ConnectResponse{Error: denied()}, nil
+		}
+		return &p.ConnectResponse{Result: result}, nil
 	}
 	if r.Name != "proxy-compat" {
 		// Defer to the server's usual anonymous connection policy.
@@ -59,7 +85,8 @@ func (fixture) Subscribe(ctx context.Context, r *p.SubscribeRequest) (*p.Subscri
 		r.Client != "" && r.Transport == "websocket" && r.Protocol == "json" && r.Encoding == "json" {
 		return &p.SubscribeResponse{Result: &p.SubscribeResult{ExpireAt: time.Now().Unix() + 2}}, nil
 	}
-	if r.User != "proxy-user" || r.Client == "" || r.Transport != "websocket" || r.Protocol != "json" ||
+	labelLease := r.User == "lease-labels" && strings.HasPrefix(r.Channel, "lease:renew-labels-")
+	if (r.User != "proxy-user" && !labelLease) || r.Client == "" || r.Transport != "websocket" || r.Protocol != "json" ||
 		r.Encoding != "json" {
 		return &p.SubscribeResponse{Error: denied()}, nil
 	}
@@ -78,9 +105,40 @@ func (fixture) Subscribe(ctx context.Context, r *p.SubscribeRequest) (*p.Subscri
 	if !strings.HasPrefix(r.Channel, "proxied:allowed-") {
 		return &p.SubscribeResponse{Error: denied()}, nil
 	}
+	if strings.HasPrefix(r.Channel, "proxied:allowed-labels-") {
+		data, err := labelCallbackData(r.Client, r.Labels)
+		if err != nil {
+			return nil, err
+		}
+		return &p.SubscribeResponse{Result: &p.SubscribeResult{Data: p.Raw(data)}}, nil
+	}
+	if strings.HasPrefix(r.Channel, "proxied:allowed-meta-") {
+		data, err := metaCallbackData(ctx, r.Client, r.Labels, r.Meta)
+		return &p.SubscribeResponse{Result: &p.SubscribeResult{Data: data}}, err
+	}
 	return &p.SubscribeResponse{Result: &p.SubscribeResult{
 		Info: p.Raw(`{"source":"subscribe"}`), Data: r.Data,
 	}}, nil
+}
+
+func labelCallbackData(client string, labels map[string]string) (p.Raw, error) {
+	return json.Marshal(struct {
+		Client string            `json:"client"`
+		Labels map[string]string `json:"labels"`
+	}{Client: client, Labels: labels})
+}
+
+func metaCallbackData(ctx context.Context, client string, labels map[string]string, meta p.Raw) (p.Raw, error) {
+	transport := "http"
+	if _, ok := metadata.FromIncomingContext(ctx); ok {
+		transport = "grpc"
+	}
+	return json.Marshal(struct {
+		Client    string            `json:"client"`
+		Labels    map[string]string `json:"labels"`
+		Meta      json.RawMessage   `json:"meta,omitempty"`
+		Transport string            `json:"transport"`
+	}{Client: client, Labels: labels, Meta: json.RawMessage(meta), Transport: transport})
 }
 
 func (fixture) Publish(ctx context.Context, r *p.PublishRequest) (*p.PublishResponse, error) {
@@ -99,6 +157,14 @@ func (fixture) Publish(ctx context.Context, r *p.PublishRequest) (*p.PublishResp
 	}
 	if !strings.HasPrefix(r.Channel, "proxywrite:") {
 		return &p.PublishResponse{Error: denied()}, nil
+	}
+	if strings.HasPrefix(r.Channel, "proxywrite:labels-") {
+		data, err := labelCallbackData(r.Client, r.Labels)
+		return &p.PublishResponse{Result: &p.PublishResult{Data: data}}, err
+	}
+	if strings.HasPrefix(r.Channel, "proxywrite:meta-") {
+		data, err := metaCallbackData(ctx, r.Client, r.Labels, r.Meta)
+		return &p.PublishResponse{Result: &p.PublishResult{Data: data}}, err
 	}
 	var action string
 	if err := json.Unmarshal(r.Data, &action); err != nil || (action != "retain" && action != "live") {
@@ -146,13 +212,16 @@ func connectHTTP(next http.HandlerFunc) http.HandlerFunc {
 }
 
 func main() {
-	f := fixture{rpcTimeouts: &rpcTimeouts{}, retryLeases: &retryLeases{}}
+	f := fixture{rpcTimeouts: &rpcTimeouts{}, retryLeases: &retryLeases{}, stateEvents: newChannelStateEvents()}
 	listener, err := net.Listen("tcp", ":8081") //nolint:gosec // The peer runs in the same private test network. Compose publishes no fixture ports.
 	if err != nil {
 		log.Fatal(err)
 	}
 	server := grpc.NewServer(grpc.StatsHandler(connectStats{}))
 	p.RegisterCentrifugoProxyServer(server, f)
+	cedrazekaProxy := p.CentrifugoProxy_ServiceDesc
+	cedrazekaProxy.ServiceName = brand.ProxyService
+	server.RegisterService(&cedrazekaProxy, f)
 	go func() { log.Fatal(server.Serve(listener)) }()
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /connect", connectHTTP(jsonHandler(f.Connect)))
@@ -167,6 +236,7 @@ func main() {
 	mux.HandleFunc("POST /named/subscribe", namedHTTP("alternate_sub", jsonHandler(f.Subscribe)))
 	mux.HandleFunc("POST /named/publish", namedHTTP("alternate_pub", jsonHandler(f.Publish)))
 	mux.HandleFunc("POST /named/rpc", namedHTTP("alternate_rpc", jsonHandler(f.RPC)))
+	mux.HandleFunc("GET /channel-state", f.stateEvents.observe)
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	httpServer := http.Server{Addr: ":8080", Handler: mux, ReadHeaderTimeout: 3 * time.Second}
 	log.Fatal(httpServer.ListenAndServe())

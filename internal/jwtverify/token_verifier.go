@@ -1,9 +1,13 @@
+// Modified by the Cedrazeka authors, 2026. See NOTICE.
+
 package jwtverify
 
 import (
 	"encoding/json"
 
 	"github.com/centrifugal/centrifuge"
+
+	"github.com/xantos008/centrifunahuy-na-go/internal/pro/capability"
 )
 
 type Verifier interface {
@@ -11,7 +15,15 @@ type Verifier interface {
 	VerifySubscribeToken(token string, skipVerify bool) (SubscribeToken, error)
 }
 
+// TokenIdentity contains only the registered claims used for session inspection and revocation.
+type TokenIdentity struct {
+	UID         string
+	IssuedAt    int64
+	HasIssuedAt bool
+}
+
 type ConnectToken struct {
+	Identity TokenIdentity
 	// UserID tells an ID of connecting user.
 	UserID string
 	// ExpireAt allows setting time in future when connection must be validated.
@@ -28,11 +40,19 @@ type ConnectToken struct {
 	// for connection inspection. Never sent in a client protocol and accessible
 	// from a backend-side only.
 	Meta json.RawMessage
+	// MappedMeta is the merged, connect-time metadata object when claim mapping
+	// is enabled. Meta retains the direct claim for the OSS refresh path.
+	MappedMeta json.RawMessage
+	// Labels are attached to the connection at connect time.
+	Labels map[string]string
+	// Caps contains the channel capabilities of the verified connection.
+	Caps *capability.Set
 	// Subs is a map of channels to subscribe server-side with options.
 	Subs map[string]centrifuge.SubscribeOptions
 }
 
 type SubscribeToken struct {
+	Identity TokenIdentity
 	// UserID tells an ID of subscribing user.
 	UserID string
 	// Channel client wants to subscribe. Will be compared with channel in
@@ -42,4 +62,6 @@ type SubscribeToken struct {
 	Client string
 	// Options for subscription.
 	Options centrifuge.SubscribeOptions
+	// Allow contains the capability grants for the verified subscription channel.
+	Allow capability.Mask
 }

@@ -1,0 +1,30 @@
+{
+  "sources": [
+    "https://github.com/centrifugal/centrifugal.dev/blob/69da71466274f741bfe924bbf4a62a9124ec5776/docs/pro/client_authentication.md#client-labels",
+    "https://github.com/centrifugal/centrifugal.dev/blob/69da71466274f741bfe924bbf4a62a9124ec5776/docs/pro/client_authentication.md#from-the-connect-proxy-response",
+    "https://github.com/centrifugal/centrifugal.dev/blob/69da71466274f741bfe924bbf4a62a9124ec5776/docs/pro/client_authentication.md#outgoing-proxy-requests-always-carry-labels"
+  ],
+  "note": "The fixture represents a callback with no labels as JSON null in its reply.",
+  "profiles": {
+    "m": {
+      "events": [
+        {"kind": "subscribe_callback", "text": "first", "body": {"client": "<client:1>", "labels": {"region": "eu", "role": "reader"}}},
+        {"kind": "subscribe_callback", "text": "second", "body": {"client": "<client:2>", "labels": {"region": "us"}}},
+        {"kind": "subscribe_callback", "text": "refreshed", "body": {"client": "<client:1>", "labels": {"region": "eu", "role": "reader"}}},
+        {"kind": "subscribe_callback", "text": "other-after-refresh", "body": {"client": "<client:2>", "labels": {"region": "us"}}},
+        {"kind": "subscribe_callback", "text": "unlabeled", "body": {"client": "<client:3>", "labels": null}},
+        {"kind": "subscribe_callback", "text": "proxied", "body": {"client": "<client:4>", "labels": {"region": "apac", "tier": "standard"}}},
+        {"kind": "subscribe_callback", "text": "proxied-unlabeled", "body": {"client": "<client:5>", "labels": null}}
+      ]
+    },
+    "r": {
+      "events": [
+        {"kind": "subscribe_callback", "text": "first", "body": {"client": "<client:1>", "labels": {"region": "eu", "role": "reader"}}},
+        {"kind": "subscribe_callback", "text": "second", "body": {"client": "<client:2>", "labels": {"region": "us"}}},
+        {"kind": "subscribe_callback", "text": "unlabeled", "body": {"client": "<client:3>", "labels": null}},
+        {"kind": "subscribe_callback", "text": "proxied", "body": {"client": "<client:4>", "labels": {"region": "apac", "tier": "standard"}}},
+        {"kind": "subscribe_callback", "text": "proxied-unlabeled", "body": {"client": "<client:5>", "labels": null}}
+      ]
+    }
+  }
+}

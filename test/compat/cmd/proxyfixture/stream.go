@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -14,6 +16,70 @@ import (
 // suffix. Its companion subscription opens after the client sees the publish
 // reply. This keeps the echo from racing that reply on the WebSocket.
 var streamReleases sync.Map
+var streamFilterStages sync.Map
+
+const (
+	streamFilterFeed    = "filter-feed-"
+	streamFilterControl = "streamuni:filter-control-"
+)
+
+type streamFilterSender interface {
+	Context() context.Context
+	Send(*p.StreamSubscribeResponse) error
+}
+
+func streamFilterProbe(key string, stream streamFilterSender) error {
+	stages := make(chan string)
+	if _, loaded := streamFilterStages.LoadOrStore(key, stages); loaded {
+		return stream.Send(streamDenied())
+	}
+	defer streamFilterStages.CompareAndDelete(key, stages)
+
+	ack := streamAck(p.Raw(`"ready"`))
+	ack.SubscribeResponse.Result.ServerTagsFilter = &p.FilterNode{Key: "source", Cmp: "eq", Val: "engineering"}
+	if err := stream.Send(ack); err != nil {
+		return err
+	}
+	for {
+		select {
+		case <-stream.Context().Done():
+			return stream.Context().Err()
+		case stage := <-stages:
+			allowed, denied := "engineering", "sales"
+			if stage != `"initial"` {
+				allowed, denied = denied, allowed
+			}
+			if err := stream.Send(streamPublication(p.Raw(`"filtered publication"`), denied)); err != nil {
+				return err
+			}
+			if err := stream.Send(streamPublication(p.Raw(stage), allowed)); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+func releaseStreamFilterStage(key string, stage string, stream streamFilterSender) error {
+	switch stage {
+	case `"initial"`, `"replaced"`, `"omitted"`, `"after-error"`:
+	default:
+		return status.Error(codes.InvalidArgument, fmt.Sprintf("unknown filter probe stage %s", stage))
+	}
+	stages, ok := streamFilterStages.Load(key)
+	if !ok {
+		return stream.Send(streamDenied())
+	}
+	select {
+	case stages.(chan string) <- stage:
+	case <-stream.Context().Done():
+		return stream.Context().Err()
+	}
+	if err := stream.Send(streamAck(p.Raw(stage))); err != nil {
+		return err
+	}
+	<-stream.Context().Done()
+	return stream.Context().Err()
+}
 
 func streamKey(r *p.SubscribeRequest, prefix string) (string, bool) {
 	key, ok := strings.CutPrefix(r.GetChannel(), prefix)
@@ -67,6 +133,12 @@ func namedLeaseStream(r *p.SubscribeRequest, stream p.CentrifugoProxy_SubscribeU
 }
 
 func (fixture) SubscribeUnidirectional(r *p.SubscribeRequest, stream p.CentrifugoProxy_SubscribeUnidirectionalServer) error {
+	if key, ok := streamKey(r, "streamuni:"+streamFilterFeed); ok {
+		return streamFilterProbe("uni-"+key, stream)
+	}
+	if key, ok := streamKey(r, streamFilterControl); ok {
+		return releaseStreamFilterStage(key, string(r.Data), stream)
+	}
 	if _, ok := streamKey(r, "namedstream:feed-"); ok {
 		return namedLeaseStream(r, stream)
 	}
@@ -93,6 +165,9 @@ func (fixture) SubscribeBidirectional(stream p.CentrifugoProxy_SubscribeBidirect
 		return err
 	}
 	r := first.GetSubscribeRequest()
+	if key, ok := streamKey(r, "streambi:"+streamFilterFeed); ok && first.Publication == nil {
+		return streamFilterProbe("bidi-"+key, stream)
+	}
 	key, ok := streamKey(r, "streambi:feed-")
 	if !ok || first.Publication != nil {
 		return stream.Send(streamDenied())

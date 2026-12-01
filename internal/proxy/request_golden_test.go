@@ -48,16 +48,46 @@ func (s *recordingProxyServer) request(path string) string {
 	return s.requests[path]
 }
 
+type proxyRequestTestClient struct {
+	Client
+	labels map[string]string
+}
+
+func (c proxyRequestTestClient) Labels() map[string]string {
+	return c.labels
+}
+
 // TestHTTPProxyRequestBodies pins the requests every proxy handler sends to an
 // HTTP proxy.
 func TestHTTPProxyRequestBodies(t *testing.T) {
+	labels := map[string]string{"region": "eu", "tier": "standard"}
+	const wantLabels = `,"labels":{"region":"eu","tier":"standard"}`
+	for _, tt := range []struct {
+		name        string
+		includeMeta bool
+		labels      map[string]string
+		wantLabels  string
+	}{
+		{name: "unlabeled_with_meta", includeMeta: true},
+		{name: "empty_labels_without_meta", labels: map[string]string{}},
+		{name: "labeled_with_meta", includeMeta: true, labels: labels, wantLabels: wantLabels},
+		{name: "labeled_without_meta", labels: labels, wantLabels: wantLabels},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			testHTTPProxyRequestBodies(t, tt.includeMeta, tt.labels, tt.wantLabels)
+		})
+	}
+}
+
+func testHTTPProxyRequestBodies(t *testing.T, includeMeta bool, labels map[string]string, wantLabels string) {
+	t.Helper()
 	srv := newRecordingProxyServer(t)
 	proxyConfig := func(path string) Config {
 		return Config{
 			Endpoint: srv.URL + path,
 			Timeout:  configtypes.Duration(5 * time.Second),
 			ProxyCommon: configtypes.ProxyCommon{
-				IncludeConnectionMeta: true,
+				IncludeConnectionMeta: includeMeta,
 			},
 		}
 	}
@@ -65,11 +95,14 @@ func TestHTTPProxyRequestBodies(t *testing.T) {
 	node := tools.NodeWithMemoryEngine()
 	t.Cleanup(func() { _ = node.Shutdown(context.Background()) })
 
-	client := &tools.TestClientMock{
-		IDFunc:        func() string { return "client-id" },
-		UserIDFunc:    func() string { return "user-id" },
-		ContextFunc:   context.Background,
-		TransportFunc: func() centrifuge.TransportInfo { return tools.NewTestTransport() },
+	client := proxyRequestTestClient{
+		Client: &tools.TestClientMock{
+			IDFunc:        func() string { return "client-id" },
+			UserIDFunc:    func() string { return "user-id" },
+			ContextFunc:   context.Background,
+			TransportFunc: func() centrifuge.TransportInfo { return tools.NewTestTransport() },
+		},
+		labels: labels,
 	}
 	pcd := PerCallData{Meta: json.RawMessage(`{"m":1}`)}
 	chOpts := configtypes.ChannelOptions{
@@ -160,15 +193,19 @@ func TestHTTPProxyRequestBodies(t *testing.T) {
 	})
 	require.Error(t, err)
 
+	var wantMeta string
+	if includeMeta {
+		wantMeta = `,"meta":{"m":1}`
+	}
 	for path, expected := range map[string]string{
 		"/connect":             `application/json {"client":"client-id","transport":"test_transport","protocol":"json","encoding":"json","data":{"d":1},"name":"name","version":"version","channels":["a","b"]}`,
-		"/refresh":             `application/json {"client":"client-id","transport":"test_transport","protocol":"json","encoding":"json","user":"user-id","meta":{"m":1}}`,
-		"/subscribe":           `application/json {"client":"client-id","transport":"test_transport","protocol":"json","encoding":"json","user":"user-id","channel":"ch","token":"token","meta":{"m":1},"data":{"d":1}}`,
-		"/sub_refresh":         `application/json {"client":"client-id","transport":"test_transport","protocol":"json","encoding":"json","user":"user-id","channel":"ch","meta":{"m":1}}`,
-		"/publish":             `application/json {"client":"client-id","transport":"test_transport","protocol":"json","encoding":"json","user":"user-id","channel":"ch","data":{"d":1},"meta":{"m":1}}`,
-		"/rpc":                 `application/json {"client":"client-id","transport":"test_transport","protocol":"json","encoding":"json","user":"user-id","method":"method","data":{"d":1},"meta":{"m":1}}`,
-		"/map_publish":         `application/json {"client":"client-id","transport":"test_transport","protocol":"json","encoding":"json","user":"user-id","channel":"ch","key":"key","data":{"d":1},"meta":{"m":1}}`,
-		"/map_remove":          `application/json {"client":"client-id","transport":"test_transport","protocol":"json","encoding":"json","user":"user-id","channel":"ch","key":"key","meta":{"m":1}}`,
+		"/refresh":             `application/json {"client":"client-id","transport":"test_transport","protocol":"json","encoding":"json","user":"user-id"` + wantMeta + wantLabels + `}`,
+		"/subscribe":           `application/json {"client":"client-id","transport":"test_transport","protocol":"json","encoding":"json","user":"user-id","channel":"ch","token":"token"` + wantMeta + `,"data":{"d":1}` + wantLabels + `}`,
+		"/sub_refresh":         `application/json {"client":"client-id","transport":"test_transport","protocol":"json","encoding":"json","user":"user-id","channel":"ch"` + wantMeta + wantLabels + `}`,
+		"/publish":             `application/json {"client":"client-id","transport":"test_transport","protocol":"json","encoding":"json","user":"user-id","channel":"ch","data":{"d":1}` + wantMeta + wantLabels + `}`,
+		"/rpc":                 `application/json {"client":"client-id","transport":"test_transport","protocol":"json","encoding":"json","user":"user-id","method":"method","data":{"d":1}` + wantMeta + wantLabels + `}`,
+		"/map_publish":         `application/json {"client":"client-id","transport":"test_transport","protocol":"json","encoding":"json","user":"user-id","channel":"ch","key":"key","data":{"d":1}` + wantMeta + wantLabels + `}`,
+		"/map_remove":          `application/json {"client":"client-id","transport":"test_transport","protocol":"json","encoding":"json","user":"user-id","channel":"ch","key":"key"` + wantMeta + wantLabels + `}`,
 		"/shared_poll_refresh": `application/json {"channel":"ch","items":[{"key":"k","version":2}]}`,
 	} {
 		assert.Equal(t, expected, srv.request(path), path)

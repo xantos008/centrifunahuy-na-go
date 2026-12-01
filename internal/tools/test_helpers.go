@@ -252,6 +252,10 @@ func (m *TestClientMock) UserID() string {
 	panic("not implemented")
 }
 
+func (m *TestClientMock) Labels() map[string]string {
+	return nil
+}
+
 func (m *TestClientMock) IsSubscribed(s string) bool {
 	if m.IsSubscribedFunc != nil {
 		return m.IsSubscribedFunc(s)
@@ -259,11 +263,15 @@ func (m *TestClientMock) IsSubscribed(s string) bool {
 	panic("not implemented")
 }
 
+func (m *TestClientMock) ChannelsWithContext() map[string]centrifuge.ChannelContext {
+	return nil
+}
+
 func (m *TestClientMock) Context() context.Context {
 	if m.ContextFunc != nil {
 		return m.ContextFunc()
 	}
-	panic("not implemented")
+	return context.Background()
 }
 
 func (m *TestClientMock) Transport() centrifuge.TransportInfo {

@@ -308,6 +308,14 @@ func (a *App) Start() error {
 		return errShutdownDuringStart
 	}
 
+	if a.revocation != nil {
+		if err := a.revocation.SyncMemory(a.lifecycle.Context()); err != nil {
+			return a.fatal(err, "initial memory revocation sync failed")
+		}
+		if !a.lifecycle.Go("access revocation reconciliation", a.revocation.Run) || !a.lifecycle.Go("live token review", a.clientHandler.ReviewAccess) {
+			return errShutdownDuringStart
+		}
+	}
 	a.serviceDone = a.runServices(a.serviceCtx, a.services)
 	a.ingestDone = a.runServices(a.ingestCtx, a.ingest)
 
@@ -843,6 +851,18 @@ func reloadConfig(
 	newCfg config.Config, cfgContainer *config.Container, proxyMap *client.ProxyMap,
 	tokenVerifier *jwtverify.VerifierJWT, subTokenVerifier *jwtverify.VerifierJWT,
 ) (err error) {
+	if cfgContainer.ConfigRef().Connections.Enabled != newCfg.Connections.Enabled {
+		return errors.New("connections.enabled changed and requires a restart")
+	}
+	if err := checkChannelStateReload(cfgContainer.ConfigRef(), &newCfg); err != nil {
+		return err
+	}
+	if err := checkRevocationReload(cfgContainer.ConfigRef(), &newCfg); err != nil {
+		return err
+	}
+	if err := checkUserStatusReload(cfgContainer.ConfigRef(), &newCfg); err != nil {
+		return err
+	}
 	if err := checkProxiesBuilt(newCfg, proxyMap); err != nil {
 		return err
 	}

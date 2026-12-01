@@ -306,15 +306,105 @@ services:
     ports: ["127.0.0.1:28100:8000"]
     profiles: [r, rs, rc, rsh, n, p]
   sut-default:
-    # Same binary in default mode (Cedrazeka names), for CS-NAME-01/02.
+    # Same binary in default mode (Cedrazeka names), for CS-NAME-01/02
+    # and the connection claim scenarios CS-LABEL-02/06 and CS-META-01.
     # Not on p*: the PG table prefix is cf in both modes, so it would join
     # the sut cluster through the PG controller as a third node.
     <<: *sut
     profiles: [m, r, r-opt, r-lists, rs, rc, rsh, n, n-raw]
     command: ["/opt/cedrazeka/cedrazeka", "-c", "/etc/compat/config.json"]
     # The branding probe must not claim messages intended for the compared node.
-    environment: {CEDRAZEKA_CONSUMERS: "[]"}
+    environment:
+      CEDRAZEKA_CONSUMERS: "[]"
+      CEDRAZEKA_CLIENT_LABEL_LIMITS_MAX_COUNT: "8"
+      CEDRAZEKA_CLIENT_LABEL_LIMITS_MAX_KEY_BYTES: "16"
+      CEDRAZEKA_CLIENT_LABEL_LIMITS_MAX_VALUE_BYTES: "48"
+      CEDRAZEKA_CLIENT_TOKEN_LABELS_FROM_CLAIM: >-
+        [
+          {"key":"region","value":"deployment.region"},
+          {"key":"active","value":"deployment.active"},
+          {"key":"count","value":"deployment.count"},
+          {"key":"settings","value":"deployment.settings"},
+          {"key":"features","value":"deployment.features"},
+          {"key":"missing","value":"deployment.absent"}
+        ]
+      CEDRAZEKA_CLIENT_TOKEN_META_FROM_CLAIM: >-
+        [
+          {"key":"region","value":"deployment.region"},
+          {"key":"active","value":"deployment.active"},
+          {"key":"count","value":"deployment.count"},
+          {"key":"settings","value":"deployment.settings"},
+          {"key":"features","value":"deployment.features"},
+          {"key":"missing","value":"deployment.absent"},
+          {"key":"nullable","value":"deployment.nullable"}
+        ]
+      CEDRAZEKA_CHANNEL_PROXY_SUBSCRIBE_INCLUDE_CONNECTION_META: "true"
     ports: ["127.0.0.1:28001:8000"]
+
+  sut-state:
+    # Preview hook configuration is specific to the Cedrazeka nodes.
+    <<: *sut
+    profiles: [r]
+    command: ["/opt/cedrazeka/cedrazeka", "-c", "/etc/compat/config.json"]
+    volumes: ["./configs/r-channelstate:/etc/compat:ro", "./.build:/opt/cedrazeka:ro"]
+    ports: ["127.0.0.1:28004:8000"]
+  sut-state-b:
+    <<: *sut
+    profiles: [r]
+    command: ["/opt/cedrazeka/cedrazeka", "-c", "/etc/compat/config.json"]
+    volumes: ["./configs/r-channelstate:/etc/compat:ro", "./.build:/opt/cedrazeka:ro"]
+    ports: ["127.0.0.1:28104:8000"]
+
+  sut-connections:
+    <<: *sut
+    profiles: [r]
+    command: ["/opt/cedrazeka/cedrazeka", "-c", "/etc/compat/config.json"]
+    environment: {CEDRAZEKA_USER_STATUS_DISABLE_FOR_CLIENT: "true"}
+    volumes: ["./configs/r-connections:/etc/compat:ro", "./.build:/opt/cedrazeka:ro"]
+    ports: ["127.0.0.1:28005:8000", "127.0.0.1:28015:10000"]
+  sut-connections-b:
+    <<: *sut
+    profiles: [r]
+    command: ["/opt/cedrazeka/cedrazeka", "-c", "/etc/compat/config.json"]
+    volumes: ["./configs/r-connections:/etc/compat:ro", "./.build:/opt/cedrazeka:ro"]
+    ports: ["127.0.0.1:28105:8000"]
+
+  sut-revocation-memory:
+    <<: *sut
+    profiles: [r]
+    command: ["/opt/cedrazeka/cedrazeka", "-c", "/etc/compat/config.json"]
+    volumes: ["./configs/r-revocation-memory:/etc/compat:ro", "./.build:/opt/cedrazeka:ro"]
+    ports: ["127.0.0.1:28006:8000"]
+  sut-revocation-memory-b:
+    <<: *sut
+    profiles: [r]
+    command: ["/opt/cedrazeka/cedrazeka", "-c", "/etc/compat/config.json"]
+    volumes: ["./configs/r-revocation-memory:/etc/compat:ro", "./.build:/opt/cedrazeka:ro"]
+    ports: ["127.0.0.1:28106:8000"]
+  sut-revocation-redis:
+    <<: *sut
+    profiles: [r]
+    command: ["/opt/cedrazeka/cedrazeka", "-c", "/etc/compat/config.json"]
+    volumes: ["./configs/r-revocation-redis:/etc/compat:ro", "./.build:/opt/cedrazeka:ro"]
+    ports: ["127.0.0.1:28007:8000"]
+  sut-revocation-redis-b:
+    <<: *sut
+    profiles: [r]
+    command: ["/opt/cedrazeka/cedrazeka", "-c", "/etc/compat/config.json"]
+    volumes: ["./configs/r-revocation-redis:/etc/compat:ro", "./.build:/opt/cedrazeka:ro"]
+    ports: ["127.0.0.1:28107:8000"]
+  sut-revocation-postgres:
+    <<: *sut
+    profiles: [p]
+    command: ["/opt/cedrazeka/cedrazeka", "-c", "/etc/compat/config.json"]
+    volumes: ["./configs/p-revocation:/etc/compat:ro", "./.build:/opt/cedrazeka:ro"]
+    ports: ["127.0.0.1:28008:8000"]
+  sut-revocation-postgres-b:
+    <<: *sut
+    profiles: [p]
+    command: ["/opt/cedrazeka/cedrazeka", "-c", "/etc/compat/config.json"]
+    volumes: ["./configs/p-revocation:/etc/compat:ro", "./.build:/opt/cedrazeka:ro"]
+    ports: ["127.0.0.1:28108:8000"]
 
   redis-ref:
     <<: *redis

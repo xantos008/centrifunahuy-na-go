@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/xantos008/centrifunahuy-na-go/internal/metrics"
+	"github.com/xantos008/centrifunahuy-na-go/internal/pro/capability"
 	"github.com/xantos008/centrifunahuy-na-go/internal/proxyproto"
 
 	"github.com/centrifugal/centrifuge"
@@ -42,6 +43,9 @@ func NewRefreshHandler(c RefreshHandlerConfig) *RefreshHandler {
 
 type RefreshExtra struct {
 	Meta json.RawMessage
+	Caps *capability.Set
+	// CheckCaps distinguishes a successful result without grants from a retry.
+	CheckCaps bool
 }
 
 // RefreshHandlerFunc ...
@@ -59,7 +63,8 @@ func (h *RefreshHandler) Handle() RefreshHandlerFunc {
 			Transport: client.Transport().Name(),
 			Encoding:  getEncoding(h.config.Proxy.UseBase64()),
 
-			User: client.UserID(),
+			User:   client.UserID(),
+			Labels: client.Labels(),
 		}
 		if h.config.Proxy.IncludeMeta() && pcd.Meta != nil {
 			req.Meta = proxyproto.Raw(pcd.Meta)
@@ -104,6 +109,13 @@ func (h *RefreshHandler) Handle() RefreshHandlerFunc {
 			}, RefreshExtra{}, nil
 		}
 
+		caps, err := compileProxyCapabilities(result.Caps)
+		if err != nil {
+			h.errors.Inc()
+			log.Error().Str("client", client.ID()).Msg("invalid refresh proxy capabilities")
+			return centrifuge.RefreshReply{}, RefreshExtra{}, centrifuge.ErrorInternal
+		}
+
 		var info []byte
 		if result.B64Info != "" {
 			decodedInfo, err := base64.StdEncoding.DecodeString(result.B64Info)
@@ -116,7 +128,7 @@ func (h *RefreshHandler) Handle() RefreshHandlerFunc {
 			info = result.Info
 		}
 
-		extra := RefreshExtra{}
+		extra := RefreshExtra{Caps: caps, CheckCaps: true}
 		if result.Meta != nil {
 			extra.Meta = json.RawMessage(result.Meta)
 		}

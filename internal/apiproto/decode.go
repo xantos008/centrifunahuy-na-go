@@ -1,3 +1,5 @@
+// Modified by the Cedrazeka authors, 2026. See NOTICE.
+
 package apiproto
 
 // RequestDecoder ...
@@ -16,6 +18,14 @@ type RequestDecoder interface {
 	DecodeRPC([]byte) (*RPCRequest, error)
 	DecodeRefresh([]byte) (*RefreshRequest, error)
 	DecodeChannels([]byte) (*ChannelsRequest, error)
+	DecodeConnections([]byte) (*ConnectionsRequest, error)
+	DecodeUpdateUserStatus([]byte) (*UpdateUserStatusRequest, error)
+	DecodeGetUserStatus([]byte) (*GetUserStatusRequest, error)
+	DecodeDeleteUserStatus([]byte) (*DeleteUserStatusRequest, error)
+	DecodeBlockUser([]byte) (*BlockUserRequest, error)
+	DecodeUnblockUser([]byte) (*UnblockUserRequest, error)
+	DecodeRevokeToken([]byte) (*RevokeTokenRequest, error)
+	DecodeInvalidateUserTokens([]byte) (*InvalidateUserTokensRequest, error)
 	DecodeMapPublish([]byte) (*MapPublishRequest, error)
 	DecodeMapRemove([]byte) (*MapRemoveRequest, error)
 	DecodeMapReadState([]byte) (*MapReadStateRequest, error)

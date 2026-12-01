@@ -1,3 +1,5 @@
+// Modified by the Cedrazeka authors, 2026. See NOTICE.
+
 package configtypes
 
 import (
@@ -5,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/centrifugal/centrifuge"
+	"github.com/xantos008/centrifunahuy-na-go/internal/pro/channelcel"
+	"github.com/xantos008/centrifunahuy-na-go/internal/pro/channelpattern"
 )
 
 const (
@@ -49,9 +53,15 @@ func NameForEnv(input string) string {
 // ChannelOptions represent channel specific configuration for namespace
 // or global channel options if set on top level of configuration.
 type ChannelOptions struct {
+	PresenceCEL  string `mapstructure:"presence_cel" json:"presence_cel" envconfig:"presence_cel" yaml:"presence_cel" toml:"presence_cel" doc:"Additional CEL permission for presence requests. A true boolean result grants access after other checks."`
+	HistoryCEL   string `mapstructure:"history_cel" json:"history_cel" envconfig:"history_cel" yaml:"history_cel" toml:"history_cel" doc:"Additional CEL permission for history requests. A true boolean result grants access after other checks."`
+	PublishCEL   string `mapstructure:"publish_cel" json:"publish_cel" envconfig:"publish_cel" yaml:"publish_cel" toml:"publish_cel" doc:"Additional CEL permission for publish requests. A true boolean result grants access after other checks."`
+	SubscribeCEL string `mapstructure:"subscribe_cel" json:"subscribe_cel" envconfig:"subscribe_cel" yaml:"subscribe_cel" toml:"subscribe_cel" doc:"Additional CEL permission for subscribe requests. A true boolean result grants access after other checks."`
+	Pattern      string `mapstructure:"pattern" json:"pattern" envconfig:"pattern" yaml:"pattern" toml:"pattern" expose:"full" doc:"Slash-prefixed pattern selecting this namespace when channel.patterns is enabled."`
 	// Presence turns on presence information for channel. Presence has
 	// information about all clients currently subscribed to a channel.
-	Presence bool `mapstructure:"presence" json:"presence" envconfig:"presence" yaml:"presence" toml:"presence" doc:"Enables presence information for channels in this namespace — the set of clients currently subscribed. Adds storage and CPU overhead, so avoid on channels with very many subscribers."`
+	Presence          bool `mapstructure:"presence" json:"presence" envconfig:"presence" yaml:"presence" toml:"presence" doc:"Enables presence information for channels in this namespace — the set of clients currently subscribed. Adds storage and CPU overhead, so avoid on channels with very many subscribers."`
+	StateProxyEnabled bool `mapstructure:"state_proxy_enabled" json:"state_proxy_enabled" envconfig:"state_proxy_enabled" yaml:"state_proxy_enabled" toml:"state_proxy_enabled" doc:"Send occupied and vacated events through channel.proxy.state. Requires presence and a Redis presence manager."`
 
 	// JoinLeave turns on join/leave messages for a channel.
 	// When client subscribes on a channel join message sent to all
@@ -189,6 +199,12 @@ type ChannelOptions struct {
 	// If "binary" - allow empty data to be published.
 	PublicationDataFormat string `mapstructure:"publication_data_format" json:"publication_data_format" envconfig:"publication_data_format" yaml:"publication_data_format" toml:"publication_data_format" expose:"full" doc:"Validation applied to publication data. Empty (default) rejects empty data; <<json>> requires valid JSON; <<json_object>> requires a JSON object; <<binary>> allows empty/binary data."`
 
+	// CacheEmptyProxyEnabled sends cache-empty notifications on cache recovery misses.
+	CacheEmptyProxyEnabled bool `mapstructure:"cache_empty_proxy_enabled" json:"cache_empty_proxy_enabled" envconfig:"cache_empty_proxy_enabled" yaml:"cache_empty_proxy_enabled" toml:"cache_empty_proxy_enabled" doc:"Notifies the configured backend when cache-mode recovery finds an empty history stream."`
+
+	// CacheEmptyProxyName selects the cache-empty proxy for the namespace.
+	CacheEmptyProxyName string `mapstructure:"cache_empty_proxy_name" default:"default" json:"cache_empty_proxy_name" envconfig:"cache_empty_proxy_name" yaml:"cache_empty_proxy_name" toml:"cache_empty_proxy_name" doc:"Selects a named cache-empty proxy. Use <<default>> for <<channel.proxy.cache_empty>>."`
+
 	// SubscribeProxyEnabled turns on using proxy for subscribe operations in namespace.
 	SubscribeProxyEnabled bool `mapstructure:"subscribe_proxy_enabled" json:"subscribe_proxy_enabled" envconfig:"subscribe_proxy_enabled" yaml:"subscribe_proxy_enabled" toml:"subscribe_proxy_enabled" doc:"Proxies subscribe events in this namespace to your backend for authorization. Requires a configured subscribe proxy."`
 	// SubscribeProxyName of proxy to use for subscribe operations in namespace.
@@ -222,7 +238,7 @@ type ChannelOptions struct {
 	// SharedPoll contains configuration for shared poll subscription type.
 	SharedPoll SharedPollConfig `mapstructure:"shared_poll" json:"shared_poll" envconfig:"shared_poll" yaml:"shared_poll" toml:"shared_poll" doc:"Configuration for the <<shared_poll>> subscription type."`
 
-	Compiled `json:"-" yaml:"-" toml:"-"`
+	Compiled `mapstructure:"-" json:"-" yaml:"-" toml:"-" ignored:"true"`
 }
 
 // MapConfig contains configuration for map subscription types (map, map_clients, map_users).
@@ -264,5 +280,10 @@ type SharedPollConfig struct {
 }
 
 type Compiled struct {
-	CompiledChannelRegex *regexp.Regexp `json:"-" yaml:"-" toml:"-" envconfig:"-"`
+	PresencePolicy       *channelcel.Program     `json:"-" yaml:"-" toml:"-"`
+	HistoryPolicy        *channelcel.Program     `json:"-" yaml:"-" toml:"-"`
+	PublishPolicy        *channelcel.Program     `json:"-" yaml:"-" toml:"-"`
+	SubscribePolicy      *channelcel.Program     `json:"-" yaml:"-" toml:"-"`
+	ChannelPattern       *channelpattern.Pattern `mapstructure:"-" json:"-" yaml:"-" toml:"-" envconfig:"-"`
+	CompiledChannelRegex *regexp.Regexp          `json:"-" yaml:"-" toml:"-" envconfig:"-"`
 }

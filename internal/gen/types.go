@@ -1,3 +1,5 @@
+// Modified by the Cedrazeka authors, 2026. See NOTICE.
+
 package gen
 
 var Requests = []string{
@@ -15,6 +17,14 @@ var Requests = []string{
 	"RPC",
 	"Refresh",
 	"Channels",
+	"Connections",
+	"UpdateUserStatus",
+	"GetUserStatus",
+	"DeleteUserStatus",
+	"BlockUser",
+	"UnblockUser",
+	"RevokeToken",
+	"InvalidateUserTokens",
 	"MapPublish",
 	"MapRemove",
 	"MapReadState",

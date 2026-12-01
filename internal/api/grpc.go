@@ -5,10 +5,13 @@ package api
 import (
 	"context"
 	"crypto/subtle"
+	"errors"
 	"strings"
 
 	. "github.com/xantos008/centrifunahuy-na-go/internal/apiproto"
 	"github.com/xantos008/centrifunahuy-na-go/internal/brand"
+	"github.com/xantos008/centrifunahuy-na-go/internal/jwks"
+	"github.com/xantos008/centrifunahuy-na-go/internal/jwtutils"
 
 	"github.com/centrifugal/centrifuge"
 	"google.golang.org/grpc"
@@ -39,6 +42,42 @@ func GRPCKeyAuth(key string) grpc.ServerOption {
 		}
 		return handler(ctx, req)
 	})
+}
+
+// GRPCBearerAuth authenticates unary and streaming calls, including reflection.
+// API keys are considered only on calls without a Bearer credential.
+func GRPCBearerAuth(key string, verify func(context.Context, string) error) []grpc.ServerOption {
+	authKey := []byte("apikey " + key)
+	authenticate := func(ctx context.Context) error {
+		token, present := jwtutils.BearerToken(metadata.ValueFromIncomingContext(ctx, "authorization"))
+		if !present && key != "" {
+			return authorize(ctx, authKey)
+		}
+		if token != "" && verify != nil {
+			err := verify(ctx, token)
+			if err == nil {
+				return nil
+			}
+			if errors.Is(err, jwks.ErrUnavailable) {
+				return status.Error(codes.Unavailable, "authentication service unavailable")
+			}
+		}
+		return status.Error(codes.Unauthenticated, "unauthenticated")
+	}
+	return []grpc.ServerOption{
+		grpc.ChainUnaryInterceptor(func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+			if err := authenticate(ctx); err != nil {
+				return nil, err
+			}
+			return handler(ctx, req)
+		}),
+		grpc.ChainStreamInterceptor(func(srv any, stream grpc.ServerStream, _ *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
+			if err := authenticate(stream.Context()); err != nil {
+				return err
+			}
+			return handler(srv, stream)
+		}),
+	}
 }
 
 // GRPCAPIServiceConfig for GRPC API Service.

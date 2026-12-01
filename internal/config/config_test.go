@@ -4,9 +4,12 @@ package config
 
 import (
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/xantos008/centrifunahuy-na-go/internal/brand"
 	"github.com/xantos008/centrifunahuy-na-go/internal/configtypes"
 
 	"github.com/stretchr/testify/require"
@@ -60,6 +63,256 @@ func TestConfigYAML(t *testing.T) {
 func TestConfigTOML(t *testing.T) {
 	conf, _ := getConfig(t, "testdata/config.toml")
 	checkConfig(t, conf)
+}
+
+func TestConfigLabelLimitsFiles(t *testing.T) {
+	tests := []struct {
+		extension string
+		body      string
+	}{
+		{"json", `{"client":{"label_limits":{"max_count":3,"max_key_bytes":24,"max_value_bytes":128}}}`},
+		{"yaml", `client:
+  label_limits:
+    max_count: 3
+    max_key_bytes: 24
+    max_value_bytes: 128
+`},
+		{"toml", `[client.label_limits]
+max_count = 3
+max_key_bytes = 24
+max_value_bytes = 128
+`},
+	}
+	expected := configtypes.LabelLimits{MaxCount: 3, MaxKeyBytes: 24, MaxValueBytes: 128}
+	for _, tt := range tests {
+		t.Run(tt.extension, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config."+tt.extension)
+			require.NoError(t, os.WriteFile(path, []byte(tt.body), 0o600))
+			conf, meta := getConfig(t, path)
+			require.Empty(t, meta.UnknownKeys)
+			require.Equal(t, expected, conf.Client.LabelLimits)
+			require.NoError(t, conf.Validate())
+		})
+	}
+}
+
+func TestConfigLabelLimitsEnv(t *testing.T) {
+	t.Run("compatibility mode", func(t *testing.T) {
+		t.Setenv("CENTRIFUGO_CLIENT_LABEL_LIMITS_MAX_COUNT", "3")
+		t.Setenv("CENTRIFUGO_CLIENT_LABEL_LIMITS_MAX_KEY_BYTES", "24")
+		t.Setenv("CENTRIFUGO_CLIENT_LABEL_LIMITS_MAX_VALUE_BYTES", "128")
+		conf, meta := getConfig(t, "")
+		require.Empty(t, meta.UnknownEnvs)
+		require.Equal(t, configtypes.LabelLimits{MaxCount: 3, MaxKeyBytes: 24, MaxValueBytes: 128}, conf.Client.LabelLimits)
+		require.NoError(t, conf.Validate())
+	})
+	t.Run("default mode", func(t *testing.T) {
+		mode := brand.Current()
+		brand.Set(brand.ModeDefault)
+		t.Cleanup(func() { brand.Set(mode) })
+
+		t.Setenv("CEDRAZEKA_CLIENT_LABEL_LIMITS_MAX_COUNT", "3")
+		t.Setenv("CEDRAZEKA_CLIENT_LABEL_LIMITS_MAX_KEY_BYTES", "24")
+		t.Setenv("CEDRAZEKA_CLIENT_LABEL_LIMITS_MAX_VALUE_BYTES", "128")
+		conf, meta := getConfig(t, "")
+		require.Empty(t, meta.UnknownEnvs)
+		require.Equal(t, configtypes.LabelLimits{MaxCount: 3, MaxKeyBytes: 24, MaxValueBytes: 128}, conf.Client.LabelLimits)
+		require.NoError(t, conf.Validate())
+	})
+}
+
+func TestConfigLabelLimitsValidation(t *testing.T) {
+	conf, _ := getConfig(t, "")
+	require.Zero(t, conf.Client.LabelLimits)
+	require.NoError(t, conf.Validate())
+	tests := []struct {
+		field  string
+		limits configtypes.LabelLimits
+	}{
+		{"max_count", configtypes.LabelLimits{MaxCount: -1}},
+		{"max_key_bytes", configtypes.LabelLimits{MaxKeyBytes: -1}},
+		{"max_value_bytes", configtypes.LabelLimits{MaxValueBytes: -1}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.field, func(t *testing.T) {
+			invalid := conf
+			invalid.Client.LabelLimits = tt.limits
+			require.ErrorContains(t, invalid.Validate(), "client.label_limits."+tt.field+" must be non-negative")
+		})
+	}
+}
+
+func TestConfigClaimMappingFiles(t *testing.T) {
+	tests := []struct {
+		extension string
+		body      string
+	}{
+		{"json", `{"client":{"token":{"labels_from_claim":[{"key":"Deployment_Region","value":"profile.region"}],"meta_from_claim":[{"key":"Access_Level","value":"permissions.level"}]}}}`},
+		{"yaml", `client:
+  token:
+    labels_from_claim:
+      - key: Deployment_Region
+        value: profile.region
+    meta_from_claim:
+      - key: Access_Level
+        value: permissions.level
+`},
+		{"toml", `[[client.token.labels_from_claim]]
+key = "Deployment_Region"
+value = "profile.region"
+
+[[client.token.meta_from_claim]]
+key = "Access_Level"
+value = "permissions.level"
+`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.extension, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config."+tt.extension)
+			require.NoError(t, os.WriteFile(path, []byte(tt.body), 0o600))
+			conf, meta := getConfig(t, path)
+			require.Empty(t, meta.UnknownKeys)
+			require.Equal(t, configtypes.StringKeyValues{
+				{Key: "Deployment_Region", Value: "profile.region"},
+			}, conf.Client.Token.LabelsFromClaim)
+			require.Equal(t, configtypes.StringKeyValues{
+				{Key: "Access_Level", Value: "permissions.level"},
+			}, conf.Client.Token.MetaFromClaim)
+			require.NoError(t, conf.Validate())
+		})
+	}
+}
+
+func TestConfigClaimMappingEnv(t *testing.T) {
+	t.Run("compatibility mode", func(t *testing.T) {
+		t.Setenv("CENTRIFUGO_CLIENT_TOKEN_LABELS_FROM_CLAIM", `[{"key":"Region_ID","value":"profile.region"}]`)
+		t.Setenv("CENTRIFUGO_CLIENT_TOKEN_META_FROM_CLAIM", `[{"key":"Access_Level","value":"permissions.level"}]`)
+		conf, meta := getConfig(t, "")
+		require.NotContains(t, meta.UnknownEnvs, "CENTRIFUGO_CLIENT_TOKEN_LABELS_FROM_CLAIM")
+		require.NotContains(t, meta.UnknownEnvs, "CENTRIFUGO_CLIENT_TOKEN_META_FROM_CLAIM")
+		require.Equal(t, configtypes.StringKeyValues{
+			{Key: "Region_ID", Value: "profile.region"},
+		}, conf.Client.Token.LabelsFromClaim)
+		require.Equal(t, configtypes.StringKeyValues{
+			{Key: "Access_Level", Value: "permissions.level"},
+		}, conf.Client.Token.MetaFromClaim)
+		require.NoError(t, conf.Validate())
+	})
+	t.Run("default mode", func(t *testing.T) {
+		mode := brand.Current()
+		brand.Set(brand.ModeDefault)
+		t.Cleanup(func() { brand.Set(mode) })
+
+		t.Setenv("CEDRAZEKA_CLIENT_TOKEN_LABELS_FROM_CLAIM", `{"Region_ID":"profile.region"}`)
+		t.Setenv("CEDRAZEKA_CLIENT_TOKEN_META_FROM_CLAIM", `{"Access_Level":"permissions.level"}`)
+		conf, meta := getConfig(t, "")
+		require.NotContains(t, meta.UnknownEnvs, "CEDRAZEKA_CLIENT_TOKEN_LABELS_FROM_CLAIM")
+		require.NotContains(t, meta.UnknownEnvs, "CEDRAZEKA_CLIENT_TOKEN_META_FROM_CLAIM")
+		require.Equal(t, configtypes.StringKeyValues{
+			{Key: "Region_ID", Value: "profile.region"},
+		}, conf.Client.Token.LabelsFromClaim)
+		require.Equal(t, configtypes.StringKeyValues{
+			{Key: "Access_Level", Value: "permissions.level"},
+		}, conf.Client.Token.MetaFromClaim)
+		require.NoError(t, conf.Validate())
+	})
+}
+
+func TestConfigClaimMappingValidation(t *testing.T) {
+	conf, _ := getConfig(t, "")
+	tests := []struct {
+		option  string
+		mapping *configtypes.StringKeyValues
+	}{
+		{"labels_from_claim", &conf.Client.Token.LabelsFromClaim},
+		{"meta_from_claim", &conf.Client.Token.MetaFromClaim},
+	}
+	for _, tt := range tests {
+		t.Run(tt.option, func(t *testing.T) {
+			t.Cleanup(func() { *tt.mapping = nil })
+			for _, path := range []string{
+				"profile.groups.0.name",
+				`claims.identity\.provider`,
+				`claims.\|\{\}\#\@\*\?\!\(\)\[\]`,
+			} {
+				*tt.mapping = configtypes.StringKeyValues{{Key: "_group0", Value: path}}
+				require.NoError(t, conf.Validate(), "path %q", path)
+			}
+
+			for _, key := range []string{"", "1region", "Deployment.Region", "Region-ID", "区域"} {
+				*tt.mapping = configtypes.StringKeyValues{{Key: key, Value: "profile.region"}}
+				require.ErrorContains(t, conf.Validate(), "client.token."+tt.option+"[0].key", "key %q", key)
+			}
+
+			for _, path := range []string{
+				"",
+				"profile|region",
+				"{profile,region}",
+				"profile.#",
+				"profile.@reverse",
+				"profile.*",
+				"profile.?",
+				"!true",
+				"profile.(region)",
+				"profile[0]",
+				`profile.\\*`,
+			} {
+				*tt.mapping = configtypes.StringKeyValues{{Key: "region", Value: path}}
+				require.ErrorContains(t, conf.Validate(), "client.token."+tt.option+"[0].value", "path %q", path)
+			}
+		})
+	}
+}
+
+func TestConfigSubscriptionTokenClaimMapping(t *testing.T) {
+	tests := []struct {
+		name        string
+		config      string
+		invalid     bool
+		environment string
+	}{
+		{
+			name:    "enabled",
+			config:  `{"client":{"subscription_token":{"enabled":true,"labels_from_claim":[{"key":"region","value":"profile.region"}]}}}`,
+			invalid: true,
+		},
+		{
+			name:    "disabled",
+			config:  `{"client":{"subscription_token":{"labels_from_claim":[{"key":"region","value":"profile.region"}]}}}`,
+			invalid: true,
+		},
+		{
+			name:   "empty mapping",
+			config: `{"client":{"subscription_token":{"enabled":true,"labels_from_claim":[]}}}`,
+		},
+		{
+			name:        "environment",
+			config:      `{}`,
+			invalid:     true,
+			environment: `{"region":"profile.region"}`,
+		},
+	}
+	for _, option := range []string{"labels_from_claim", "meta_from_claim"} {
+		t.Run(option, func(t *testing.T) {
+			env := "CENTRIFUGO_CLIENT_SUBSCRIPTION_TOKEN_" + strings.ToUpper(option)
+			for _, tt := range tests {
+				t.Run(tt.name, func(t *testing.T) {
+					t.Setenv(env, tt.environment)
+					path := filepath.Join(t.TempDir(), "config.json")
+					require.NoError(t, os.WriteFile(path, []byte(strings.ReplaceAll(tt.config, "labels_from_claim", option)), 0o600))
+					conf, meta := getConfig(t, path)
+					require.Empty(t, meta.UnknownKeys)
+					require.NotContains(t, meta.UnknownEnvs, env)
+					if tt.invalid {
+						require.ErrorContains(t, conf.Validate(), "client.subscription_token."+option)
+					} else {
+						require.NoError(t, conf.Validate())
+					}
+				})
+			}
+		})
+	}
 }
 
 func TestConfigEnvVars(t *testing.T) {
