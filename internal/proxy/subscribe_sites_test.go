@@ -45,6 +45,7 @@ func subscribeSitesChannelOptions() configtypes.ChannelOptions {
 
 type subscribeSitesProxyServer struct {
 	proxyproto.UnimplementedCentrifugoProxyServer
+	streamRequests chan *proxyproto.SubscribeRequest
 }
 
 func (subscribeSitesProxyServer) Connect(_ context.Context, _ *proxyproto.ConnectRequest) (*proxyproto.ConnectResponse, error) {
@@ -80,7 +81,20 @@ func (subscribeSitesProxyServer) Subscribe(_ context.Context, _ *proxyproto.Subs
 	}, nil
 }
 
-func (subscribeSitesProxyServer) SubscribeUnidirectional(_ *proxyproto.SubscribeRequest, stream grpc.ServerStreamingServer[proxyproto.StreamSubscribeResponse]) error {
+func (s subscribeSitesProxyServer) SubscribeUnidirectional(req *proxyproto.SubscribeRequest, stream grpc.ServerStreamingServer[proxyproto.StreamSubscribeResponse]) error {
+	return s.acceptStreamRequest(req, stream)
+}
+
+func (s subscribeSitesProxyServer) SubscribeBidirectional(stream grpc.BidiStreamingServer[proxyproto.StreamSubscribeRequest, proxyproto.StreamSubscribeResponse]) error {
+	req, err := stream.Recv()
+	if err != nil {
+		return err
+	}
+	return s.acceptStreamRequest(req.GetSubscribeRequest(), stream)
+}
+
+func (s subscribeSitesProxyServer) acceptStreamRequest(req *proxyproto.SubscribeRequest, stream grpc.ServerStreamingServer[proxyproto.StreamSubscribeResponse]) error {
+	s.streamRequests <- req
 	err := stream.Send(&proxyproto.StreamSubscribeResponse{
 		SubscribeResponse: &proxyproto.SubscribeResponse{
 			Result: &proxyproto.SubscribeResult{
@@ -103,7 +117,8 @@ func (subscribeSitesProxyServer) SubscribeUnidirectional(_ *proxyproto.Subscribe
 // TestSubscribeOptionSites pins the subscribe options built from channel
 // options at the proxy sites.
 func TestSubscribeOptionSites(t *testing.T) {
-	commonProxyTestCase := tools.NewCommonGRPCProxyTestCase(context.Background(), subscribeSitesProxyServer{})
+	streamRequests := make(chan *proxyproto.SubscribeRequest, 1)
+	commonProxyTestCase := tools.NewCommonGRPCProxyTestCase(context.Background(), subscribeSitesProxyServer{streamRequests: streamRequests})
 	defer commonProxyTestCase.Teardown()
 
 	t.Run("connect_proxy", func(t *testing.T) {
@@ -192,16 +207,23 @@ func TestSubscribeOptionSites(t *testing.T) {
 		}, reply)
 	})
 
-	t.Run("subscribe_stream_proxy", func(t *testing.T) {
+	streamProxyTest := func(t *testing.T, bidi bool) {
+		t.Helper()
 		streamProxy, err := NewSubscribeStreamProxy("test", getTestGrpcProxy(commonProxyTestCase))
 		require.NoError(t, err)
 		h := NewSubscribeStreamHandler(SubscribeStreamHandlerConfig{
 			Proxies: map[string]*SubscribeStreamProxy{"test": streamProxy},
 		})
-		reply, _, cancel, err := h.Handle()(commonProxyTestCase.Client, false, centrifuge.SubscribeEvent{Channel: "ns:d"}, subscribeSitesChannelOptions(), PerCallData{})
+		client := proxyRequestTestClient{Client: commonProxyTestCase.Client, labels: map[string]string{"region": "eu"}}
+		reply, publish, cancel, err := h.Handle()(client, bidi, centrifuge.SubscribeEvent{Channel: "ns:d"}, subscribeSitesChannelOptions(), PerCallData{Meta: []byte(`{"m":1}`)})
 		require.NoError(t, err)
 		require.NotNil(t, cancel)
 		defer cancel()
+		require.Equal(t, bidi, publish != nil)
+		req := <-streamRequests
+		require.NotNil(t, req)
+		require.Equal(t, map[string]string{"region": "eu"}, req.GetLabels())
+		require.Empty(t, req.GetMeta())
 		require.NotNil(t, reply.SubscriptionReady)
 		reply.SubscriptionReady = nil
 		require.Equal(t, centrifuge.SubscribeReply{
@@ -216,5 +238,11 @@ func TestSubscribeOptionSites(t *testing.T) {
 			},
 			ClientSideRefresh: true,
 		}, reply)
+	}
+	t.Run("subscribe_stream_proxy_unidirectional", func(t *testing.T) {
+		streamProxyTest(t, false)
+	})
+	t.Run("subscribe_stream_proxy_bidirectional", func(t *testing.T) {
+		streamProxyTest(t, true)
 	})
 }

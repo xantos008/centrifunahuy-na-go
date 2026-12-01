@@ -34,6 +34,8 @@ For a tokenless connection authenticated by the connect proxy, the backend suppl
 {"result":{"user":"account-42","labels":{"region":"eu","tier":"standard"}}}
 ```
 
-When a client presents a JWT, token verification determines the outcome and the connect proxy is skipped. When an authenticated connection subscribes through the HTTP or gRPC subscribe proxy, the backend receives the connection's labels in the request's top-level `labels` field. Forwarding works with either setting of `include_connection_meta`. A connection without direct or mapped labels is unlabeled. A non-string value in the direct labels object causes the JWT or HTTP connect reply to be rejected.
+When a client presents a JWT, token verification determines the outcome and the connect proxy is skipped. A non-string value in the direct labels object causes the JWT or HTTP connect reply to be rejected.
+
+HTTP and gRPC backends receive the connection’s labels in the top-level `labels` field on subscribe, publish, RPC, refresh, sub_refresh, map_publish and map_remove requests. The initial subscribe request on a gRPC stream also carries them. Labels are forwarded with either setting of `include_connection_meta`. For an unlabeled connection the HTTP request omits the field and the gRPC request contains no label entries.
 
 Labels belong to each connection. Two devices using the same user ID can carry different labels. Refresh keeps the original labels. To apply a changed tier or region, reconnect with updated labels from the configured authentication source.

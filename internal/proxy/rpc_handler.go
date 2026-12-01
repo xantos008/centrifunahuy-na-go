@@ -98,6 +98,7 @@ func (h *RPCHandler) Handle() RPCHandlerFunc {
 			Encoding:  getEncoding(p.UseBase64()),
 
 			User:   client.UserID(),
+			Labels: client.Labels(),
 			Method: e.Method,
 		}
 		if p.IncludeMeta() && pcd.Meta != nil {

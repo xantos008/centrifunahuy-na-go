@@ -104,6 +104,7 @@ func (h *SubscribeStreamHandler) Handle() SubscribeStreamHandlerFunc {
 			Encoding:  getEncoding(p.config.BinaryEncoding),
 
 			User:    client.UserID(),
+			Labels:  client.Labels(),
 			Channel: e.Channel,
 			Token:   e.Token,
 		}

@@ -77,7 +77,8 @@ func (fixture) Subscribe(ctx context.Context, r *p.SubscribeRequest) (*p.Subscri
 		r.Client != "" && r.Transport == "websocket" && r.Protocol == "json" && r.Encoding == "json" {
 		return &p.SubscribeResponse{Result: &p.SubscribeResult{ExpireAt: time.Now().Unix() + 2}}, nil
 	}
-	if r.User != "proxy-user" || r.Client == "" || r.Transport != "websocket" || r.Protocol != "json" ||
+	labelLease := r.User == "lease-labels" && strings.HasPrefix(r.Channel, "lease:renew-labels-")
+	if (r.User != "proxy-user" && !labelLease) || r.Client == "" || r.Transport != "websocket" || r.Protocol != "json" ||
 		r.Encoding != "json" {
 		return &p.SubscribeResponse{Error: denied()}, nil
 	}
@@ -97,10 +98,7 @@ func (fixture) Subscribe(ctx context.Context, r *p.SubscribeRequest) (*p.Subscri
 		return &p.SubscribeResponse{Error: denied()}, nil
 	}
 	if strings.HasPrefix(r.Channel, "proxied:allowed-labels-") {
-		data, err := json.Marshal(struct {
-			Client string            `json:"client"`
-			Labels map[string]string `json:"labels"`
-		}{Client: r.Client, Labels: r.Labels})
+		data, err := labelCallbackData(r.Client, r.Labels)
 		if err != nil {
 			return nil, err
 		}
@@ -109,6 +107,13 @@ func (fixture) Subscribe(ctx context.Context, r *p.SubscribeRequest) (*p.Subscri
 	return &p.SubscribeResponse{Result: &p.SubscribeResult{
 		Info: p.Raw(`{"source":"subscribe"}`), Data: r.Data,
 	}}, nil
+}
+
+func labelCallbackData(client string, labels map[string]string) (p.Raw, error) {
+	return json.Marshal(struct {
+		Client string            `json:"client"`
+		Labels map[string]string `json:"labels"`
+	}{Client: client, Labels: labels})
 }
 
 func (fixture) Publish(ctx context.Context, r *p.PublishRequest) (*p.PublishResponse, error) {
@@ -127,6 +132,10 @@ func (fixture) Publish(ctx context.Context, r *p.PublishRequest) (*p.PublishResp
 	}
 	if !strings.HasPrefix(r.Channel, "proxywrite:") {
 		return &p.PublishResponse{Error: denied()}, nil
+	}
+	if strings.HasPrefix(r.Channel, "proxywrite:labels-") {
+		data, err := labelCallbackData(r.Client, r.Labels)
+		return &p.PublishResponse{Result: &p.PublishResult{Data: data}}, err
 	}
 	var action string
 	if err := json.Unmarshal(r.Data, &action); err != nil || (action != "retain" && action != "live") {

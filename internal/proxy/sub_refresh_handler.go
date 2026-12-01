@@ -96,6 +96,7 @@ func (h *SubRefreshHandler) Handle() SubRefreshHandlerFunc {
 			Encoding:  getEncoding(p.UseBase64()),
 
 			User:    client.UserID(),
+			Labels:  client.Labels(),
 			Channel: e.Channel,
 		}
 		if p.IncludeMeta() && pcd.Meta != nil {

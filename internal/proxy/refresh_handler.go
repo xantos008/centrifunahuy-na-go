@@ -59,7 +59,8 @@ func (h *RefreshHandler) Handle() RefreshHandlerFunc {
 			Transport: client.Transport().Name(),
 			Encoding:  getEncoding(h.config.Proxy.UseBase64()),
 
-			User: client.UserID(),
+			User:   client.UserID(),
+			Labels: client.Labels(),
 		}
 		if h.config.Proxy.IncludeMeta() && pcd.Meta != nil {
 			req.Meta = proxyproto.Raw(pcd.Meta)

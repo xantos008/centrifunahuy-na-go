@@ -21,7 +21,9 @@ Tokenless connections now attach the labels supplied by the connect proxy throug
 
 Global `client.token.labels_from_claim` reads claim paths from a verified connection JWT. CS-LABEL-02 observes the result on subscribe callbacks over HTTP and gRPC, checks that a subscription token preserves connection labels, and verifies fresh labels on reconnect. Unit tests cover reload and distinguish missing paths from explicit null. Provider-specific mapping belongs to step 4.2. [Expected callback transcript](../../test/compat/testdata/expected/CS-LABEL-02.json)
 
-Claim-to-meta mapping, propagation of labels to the remaining callbacks and configurable limits are pending in step 4.1. Record proposed label limits under [KD-24](../compatibility/known-differences.md) and the evidence gap under [PRO-OQ-15](../research/open-questions.md) before choosing defaults. The [source register](../research/source-register.md) identifies the pinned authentication and proxy documentation.
+CS-LABEL-03 through CS-LABEL-05 cover publish, RPC, both map writes and both server-driven refreshes over gRPC on Redis and HTTP on PostgreSQL. HTTP request-body tests cover labels with metadata forwarding both enabled and disabled. Streaming tests check the initial `SubscribeRequest` on both gRPC stream types.
+
+Claim-to-meta mapping and configurable limits are pending in step 4.1. Record proposed label limits under [KD-24](../compatibility/known-differences.md) and the evidence gap under [PRO-OQ-15](../research/open-questions.md) before choosing defaults. The [source register](../research/source-register.md) identifies the pinned authentication and proxy documentation.
 
 ## Phase exit
 

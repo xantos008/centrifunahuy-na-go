@@ -106,17 +106,21 @@ func observeLabelSubscribe(s *h.Session, observations *h.Transcript, ws *h.WS, c
 	if reply.Id != id || reply.Error != nil || reply.Subscribe == nil {
 		s.T.Fatalf("%s: unexpected subscribe result: %v", step, &reply)
 	}
+	recordLabelCallback(s.T, observations, "subscribe_callback", step, client, reply.GetSubscribe().GetData())
+}
+
+func recordLabelCallback(t *testing.T, observations *h.Transcript, kind, step, client string, data []byte) {
+	t.Helper()
 	var callback struct {
 		Client string `json:"client"`
 	}
-	data := reply.GetSubscribe().GetData()
 	if err := json.Unmarshal(data, &callback); err != nil {
-		s.T.Fatalf("%s: invalid callback data %s: %v", step, data, err)
+		t.Fatalf("%s: invalid callback data %s: %v", step, data, err)
 	}
 	if callback.Client != client {
-		s.T.Fatalf("%s: callback saw client %q, want %q", step, callback.Client, client)
+		t.Fatalf("%s: callback saw client %q, want %q", step, callback.Client, client)
 	}
-	observations.Events = append(observations.Events, h.Event{Kind: "subscribe_callback", Text: step, Body: data})
+	observations.Events = append(observations.Events, h.Event{Kind: kind, Text: step, Body: data})
 }
 
 func assertLabelTranscript(t *testing.T, scenario string, observations h.Transcript) {
@@ -140,6 +144,6 @@ func assertLabelTranscript(t *testing.T, scenario string, observations h.Transcr
 		t.Fatal(err)
 	}
 	if diff := h.Diff("expected", want, "sut", got); diff != "" {
-		t.Fatalf("subscribe callback transcript differs:\n%s", diff)
+		t.Fatalf("callback transcript differs:\n%s", diff)
 	}
 }

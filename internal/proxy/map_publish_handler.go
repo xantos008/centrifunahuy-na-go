@@ -90,6 +90,7 @@ func (h *MapPublishHandler) Handle(node *centrifuge.Node) MapPublishHandlerFunc 
 			Encoding:  getEncoding(p.UseBase64()),
 
 			User:    client.UserID(),
+			Labels:  client.Labels(),
 			Channel: e.Channel,
 			Key:     e.Key,
 		}

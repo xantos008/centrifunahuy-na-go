@@ -88,6 +88,7 @@ func (h *MapRemoveHandler) Handle(node *centrifuge.Node) MapRemoveHandlerFunc {
 			Encoding:  getEncoding(p.UseBase64()),
 
 			User:    client.UserID(),
+			Labels:  client.Labels(),
 			Channel: e.Channel,
 			Key:     e.Key,
 		}
