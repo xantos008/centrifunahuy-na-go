@@ -44,7 +44,7 @@ Status values:
 
 | # | Item | Upstream (documented) | Ours | Status |
 |---|---|---|---|---|
-| KD-20 | JWKS fetch (client and server API) | Template/regex safety check for dynamic JWKS (OSS 6.7.0); other protections undocumented (OQ-AUTH-02) | Client JWKS uses same-origin redirects, a 1 MiB decoded cap, a one-second timeout and optional dial-time private-address blocking. New providers require fixed HTTPS endpoints. | implemented for client JWKS |
+| KD-20 | JWKS fetch (client and server API) | Template/regex safety check for dynamic JWKS (OSS 6.7.0); other protections undocumented (OQ-AUTH-02) | Client and server API JWKS use same-origin redirects, a 1 MiB decoded cap, a one-second timeout and optional dial-time private-address blocking. New client providers and server API verifiers require fixed HTTPS endpoints. | implemented |
 | KD-21 | Admin OIDC | PKCE, discovery, per-request token check | Also: state, nonce, CSRF tokens on mutations, explicit session expiry (PRO-OQ-11) | proposed |
 | KD-22 | Audit log | Process log line `component=admin_audit`; server API calls are not audited | Same log line, plus an optional durable append-only sink and request IDs | proposed (extension, off by default) |
 | KD-23 | CEL | Resource limits undocumented | Cost limit, deadline, expression length cap; fail closed | proposed |

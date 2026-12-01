@@ -326,10 +326,12 @@ type OpenTelemetry struct {
 type HttpAPI struct {
 	Disabled      bool   `mapstructure:"disabled" json:"disabled" envconfig:"disabled" yaml:"disabled" toml:"disabled" doc:"Disables the HTTP API endpoint."`
 	HandlerPrefix string `mapstructure:"handler_prefix" json:"handler_prefix" envconfig:"handler_prefix" default:"/api" yaml:"handler_prefix" toml:"handler_prefix" expose:"full" doc:"URL prefix for the HTTP API handler. Default <</api>>."`
-	Key           string `mapstructure:"key" json:"key" envconfig:"key" yaml:"key" toml:"key" doc:"API key for HTTP API authentication. When set, requests must include this key."`
+	Key           string `mapstructure:"key" json:"key" envconfig:"key" yaml:"key" toml:"key" doc:"API key for HTTP API authentication. Can be used alongside JWKS authentication."`
 	ErrorMode     string `mapstructure:"error_mode" json:"error_mode" envconfig:"error_mode" yaml:"error_mode" toml:"error_mode" expose:"full" doc:"Set to <<transport>> to return HTTP API errors as HTTP status codes, with the error in the response body. By default errors are returned inside a successful response. A request can also ask for it with the <<X-Centrifugo-Error-Mode: transport>> header."`
 	External      bool   `mapstructure:"external" json:"external" envconfig:"external" yaml:"external" toml:"external" doc:"Runs the HTTP API on the external port instead of the internal port."`
-	Insecure      bool   `mapstructure:"insecure" json:"insecure" envconfig:"insecure" yaml:"insecure" toml:"insecure" doc:"Disables API key authentication for the HTTP API. Use only in trusted network environments."`
+	Insecure      bool   `mapstructure:"insecure" json:"insecure" envconfig:"insecure" yaml:"insecure" toml:"insecure" doc:"Disables API key authentication for the HTTP API. Mutually exclusive with <<jwks.enabled>>. Use only in trusted network environments."`
+
+	JWKS APIJWKSConfig `mapstructure:"jwks" json:"jwks" envconfig:"jwks" yaml:"jwks" toml:"jwks" doc:"Configures JWT authentication for the HTTP API using signing keys from a JWKS endpoint."`
 }
 
 type GrpcAPI struct {
@@ -337,10 +339,12 @@ type GrpcAPI struct {
 	ErrorMode             string    `mapstructure:"error_mode" json:"error_mode" envconfig:"error_mode" yaml:"error_mode" toml:"error_mode" expose:"full" doc:"Set to <<transport>> to return gRPC API errors as gRPC status codes, with the Centrifugo error in the status details. By default errors are returned inside a successful response. A request can also ask for it with the <<x-centrifugo-error-mode: transport>> metadata."`
 	Address               string    `mapstructure:"address" json:"address" envconfig:"address" yaml:"address" toml:"address" expose:"full" doc:"Address (host) to bind the gRPC API server to."`
 	Port                  int       `mapstructure:"port" json:"port" envconfig:"port" default:"10000" yaml:"port" toml:"port" doc:"Port to bind the gRPC API server to. Default <<10000>>."`
-	Key                   string    `mapstructure:"key" json:"key" envconfig:"key" yaml:"key" toml:"key" doc:"API key required in gRPC metadata for authentication. If not set, the gRPC API server runs without key authentication – protect the port with mutual TLS or network rules."`
+	Key                   string    `mapstructure:"key" json:"key" envconfig:"key" yaml:"key" toml:"key" doc:"API key for gRPC API authentication via metadata. Can be used alongside JWKS authentication. When both are disabled, protect the port with mutual TLS or network rules."`
 	TLS                   TLSConfig `mapstructure:"tls" json:"tls" envconfig:"tls" yaml:"tls" toml:"tls" doc:"TLS configuration for the gRPC API server."`
 	Reflection            bool      `mapstructure:"reflection" json:"reflection" envconfig:"reflection" yaml:"reflection" toml:"reflection" doc:"Enables gRPC server reflection, allowing tools like grpcurl to discover available methods."`
 	MaxReceiveMessageSize int       `mapstructure:"max_receive_message_size" json:"max_receive_message_size" envconfig:"max_receive_message_size" yaml:"max_receive_message_size" toml:"max_receive_message_size" doc:"Maximum size of a message received by the gRPC API server, in bytes. Zero uses the gRPC default."`
+
+	JWKS APIJWKSConfig `mapstructure:"jwks" json:"jwks" envconfig:"jwks" yaml:"jwks" toml:"jwks" doc:"Configures JWT authentication for the gRPC API using signing keys from a JWKS endpoint."`
 }
 
 type Graphite struct {

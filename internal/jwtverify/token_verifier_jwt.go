@@ -284,6 +284,10 @@ func (j *jwksManager) verify(token *jwt.Token, tokenVars map[string]any) error {
 		return err
 	}
 
+	return verifyJWKSignature(token, key)
+}
+
+func verifyJWKSignature(token *jwt.Token, key *jwks.JWK) error {
 	if key.Kty != "RSA" && key.Kty != "EC" && key.Kty != "OKP" {
 		return errUnsupportedAlgorithm
 	}

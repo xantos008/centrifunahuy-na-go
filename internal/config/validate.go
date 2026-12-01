@@ -35,6 +35,15 @@ func (c Config) Validate() error {
 	if err := validateTokens(c); err != nil {
 		return err
 	}
+	if c.HttpAPI.Insecure && c.HttpAPI.JWKS.Enabled {
+		return errors.New("http_api.insecure and http_api.jwks.enabled are mutually exclusive")
+	}
+	if err := c.HttpAPI.JWKS.Validate(); err != nil {
+		return fmt.Errorf("http_api.jwks.%w", err)
+	}
+	if err := c.GrpcAPI.JWKS.Validate(); err != nil {
+		return fmt.Errorf("grpc_api.jwks.%w", err)
+	}
 	if c.Client.LabelLimits.MaxCount < 0 {
 		return errors.New("client.label_limits.max_count must be non-negative")
 	}

@@ -43,7 +43,7 @@ Method: list the trust boundaries, then STRIDE per boundary, then mitigations th
 | 4 | Credential exposure in logs, errors or config viewer | Central redaction for DSN userinfo, keys and tokens; config viewer masks server-side | PRO-08, OBS |
 | 4 | Backend outage leading to unbounded buffering | Bounded queues; drop and count metrics (ClickHouse, channel state events); timeouts and circuit breaking | PRO-03, PRO-16 |
 | 5 | **SSRF through Web Push endpoints** (user-supplied URLs) | https only, origin allowlist, no IP literals, private/loopback/link-local refusal at dial time, no redirects (documented upstream, always on) | PRO-01.06 |
-| 5 | SSRF through JWKS URLs (templated from claims, OSS dynamic JWKS) | Upstream template safety rule, fixed HTTPS provider URLs, same-origin redirects and a decoded response cap. Optional dial-time IP restrictions cover client JWKS (KD-20) | OSS-AUTH (JWKS), PRO-10 |
+| 5 | SSRF through JWKS URLs (templated from claims, OSS dynamic JWKS) | Upstream template safety rule, fixed HTTPS provider URLs, same-origin redirects and a decoded response cap. Optional dial-time IP restrictions cover client and server API JWKS (KD-20) | OSS-AUTH (JWKS), PRO-10 |
 | 5 | Provider credential theft | Load from file/env/secret manager; never logged; never sent to the UI | PRO-01 |
 | 5 | Template injection in push templating | `text/template` with a fixed variable set, no functions beyond an allowlist, size limit | PRO-01.16 |
 | 6 | Viewer mutating state; missing per-request checks | One authorization middleware, deny by default, per-action allowlist; tests enumerate every admin route | PRO-06 |

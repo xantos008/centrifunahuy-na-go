@@ -312,7 +312,9 @@ func (a *App) Mux(flags HandlerFlag, routes []Route, wtServer *webtransport.Serv
 				apiMiddlewares = append(apiMiddlewares, otelHandler.Middleware)
 			}
 			apiMiddlewares = append(apiMiddlewares, middleware.Post)
-			if !cfg.HttpAPI.Insecure {
+			if a.httpAPIVerifier != nil {
+				apiMiddlewares = append(apiMiddlewares, middleware.NewAPIBearerAuth(cfg.HttpAPI.Key, a.httpAPIVerifier.Verify).Middleware)
+			} else if !cfg.HttpAPI.Insecure {
 				apiMiddlewares = append(apiMiddlewares, middleware.NewAPIKeyAuth(cfg.HttpAPI.Key).Middleware)
 			}
 			apiChain := alice.New(apiMiddlewares...)

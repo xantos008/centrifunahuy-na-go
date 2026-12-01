@@ -107,7 +107,7 @@ Source annex: [oss-infra-research.md](oss-infra-research.md) §7.
 - **OQ-HIST-03** Exact interaction of `recovery_max_publication_limit` with cache mode, and with `history_size` larger than the limit.
   - *Observed on ref v6.10.3 (black box, CS-HIST-04 / CS-REC-04, 2026-11-16), memory and Redis:* with `history_size` 10 and a limit of 8, a gap of exactly 8 is recovered and a gap of 9 is not (`recovered` unset, no publications). The per-namespace limit (2) takes precedence over the global one in the same way. Client history is capped at `history_max_publication_limit` for any `limit` above it, including `-1`. Cache mode (`history_size` 1) always returns the single latest publication, whatever position the client sends; with the limit at 8 the cache case cannot hit it.
 - **OQ-AUTH-01** Clock-skew leeway for `exp`/`nbf`. The docs are silent and no leeway was observed in the verifier call.
-- **OQ-AUTH-02** JWKS SSRF protections beyond the template allowlist (redirect following, response size limit, private-IP blocking). Not documented. Cedrazeka client fetch controls are implemented and covered by fetch tests (KD-20).
+- **OQ-AUTH-02** JWKS SSRF protections beyond the template allowlist (redirect following, response size limit, private-IP blocking). Not documented. Cedrazeka client and server API fetch controls are implemented and covered by fetch tests (KD-20).
 - **OQ-AUTH-03** Behavior when both `exp` and `expire_at` are absent but `sub_refresh`/refresh proxies are enabled.
 - **OQ-PROXY-01** When is `SubscribeRequest.token` filled? (INFRA-CONFLICT-07)
 - **OQ-PROXY-02** Semantics of `ConnectResult.profile` (proto field 12). Likely PRO. Not documented.

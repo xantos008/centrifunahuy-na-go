@@ -73,6 +73,8 @@ type App struct {
 	node                 *centrifuge.Node
 	tokenVerifier        *jwtverify.VerifierJWT
 	subTokenVerifier     *jwtverify.VerifierJWT
+	httpAPIVerifier      *jwtverify.ServerAPIVerifier
+	grpcAPIVerifier      *jwtverify.ServerAPIVerifier
 	clientHandler        *client.Handler
 	survey               *survey.Caller
 	httpAPIExecutor      *api.Executor
@@ -510,6 +512,21 @@ func (a *App) setupHandlers() error {
 		a.lifecycle.OnStop("subscription token verifier", func(context.Context) error {
 			return subTokenVerifier.Close()
 		})
+	}
+
+	a.httpAPIVerifier, err = jwtverify.NewServerAPIVerifier(cfg.HttpAPI.JWKS)
+	if err != nil {
+		return a.fatal(err, "error creating HTTP API JWKS verifier")
+	}
+	if a.httpAPIVerifier != nil {
+		a.lifecycle.OnStop("HTTP API JWKS verifier", func(context.Context) error { return a.httpAPIVerifier.Close() })
+	}
+	a.grpcAPIVerifier, err = jwtverify.NewServerAPIVerifier(cfg.GrpcAPI.JWKS)
+	if err != nil {
+		return a.fatal(err, "error creating gRPC API JWKS verifier")
+	}
+	if a.grpcAPIVerifier != nil {
+		a.lifecycle.OnStop("gRPC API JWKS verifier", func(context.Context) error { return a.grpcAPIVerifier.Close() })
 	}
 
 	a.clientHandler = client.NewHandler(node, cfgContainer, a.tokenVerifier, a.subTokenVerifier, a.proxyMap)

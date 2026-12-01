@@ -31,7 +31,9 @@ Step 4.1 acceptance is complete on the local phase branch. Step 4.2 covers provi
 
 ## Step 4.2 progress
 
-Client multi-JWKS and provider-specific mappings are implemented on the phase branch. Verifier tests exercise overlapping audiences, key isolation, rotation, unavailable endpoints and concurrent reload. TestAppJWKSProviders exercises connection and subscription verification over WebSocket and checks the identity delivered to the HTTP callback. Shared fetch tests cover TLS, redirect policy, decoded response size and opt-in private-address blocking. Server API bearer authentication remains open. [Operator settings](../operations/jwks-providers.md)
+Client multi-JWKS and provider-specific mappings are implemented on the phase branch. Verifier tests exercise overlapping audiences, key isolation, rotation, unavailable endpoints and concurrent reload. TestAppJWKSProviders exercises connection and subscription verification over WebSocket and checks the identity delivered to the HTTP callback. Shared fetch tests cover TLS, redirect policy, decoded response size and opt-in private-address blocking. [Operator settings](../operations/jwks-providers.md)
+
+Server API JWKS verifies signed bearer tokens independently for HTTP and gRPC. TestAppServerAPIJWKS exercises both transports with and without API keys, including scope checks, precedence, temporary key-fetch failures and recovery. Verifier tests cover the one-minute signature cache, key rotation and the one-second clock tolerance. Authentication on gRPC reflection is covered by stream interceptor tests. Step 4.2 acceptance is complete on the local phase branch. [Bearer configuration](../operations/server-api-jwks.md)
 
 ## Phase exit
 

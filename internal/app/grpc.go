@@ -61,7 +61,9 @@ func (a *App) buildGRPCAPIServer() (*grpcServer, error) {
 	// protected without a key – by mutual TLS via grpc_api.tls, or by network rules.
 	// Do not make an empty key fail-closed here: it silently breaks existing setups. In v7 we
 	// may require at least one auth method unless an explicit insecure flag is set.
-	if cfg.GrpcAPI.Key != "" {
+	if a.grpcAPIVerifier != nil {
+		grpcOpts = append(grpcOpts, api.GRPCBearerAuth(cfg.GrpcAPI.Key, a.grpcAPIVerifier.Verify)...)
+	} else if cfg.GrpcAPI.Key != "" {
 		grpcOpts = append(grpcOpts, api.GRPCKeyAuth(cfg.GrpcAPI.Key))
 	}
 	if cfg.GrpcAPI.MaxReceiveMessageSize > 0 {
