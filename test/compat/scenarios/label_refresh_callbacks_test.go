@@ -65,7 +65,7 @@ func TestCS_LABEL_05(t *testing.T) {
 	if push.GetChannel() != channel || string(push.GetPub().GetData()) != fmt.Sprintf("%q", marker) {
 		t.Fatalf("expected a publication after renewal: %v", &publication)
 	}
-	assertLabelTranscript(t, "CS-LABEL-05", observations)
+	assertCallbackTranscript(t, "CS-LABEL-05", observations)
 }
 
 func isLeaseLabelInfo(info []byte, source, client string) bool {

@@ -28,7 +28,7 @@ func TestCS_LABEL_02(t *testing.T) {
 	const user = "proxy-user"
 	open := func(claims h.Claims) (*h.WS, string) {
 		t.Helper()
-		return connectLabelClient(s, fmt.Sprintf(`{"token":%q}`, h.HS256(claims)), "")
+		return connectCallbackClient(s, fmt.Sprintf(`{"token":%q}`, h.HS256(claims)), "")
 	}
 
 	ws, client := open(h.Claims{
@@ -59,7 +59,7 @@ func TestCS_LABEL_02(t *testing.T) {
 		Deployment: json.RawMessage(`{"region":"apac"}`),
 	}
 	if h.Profile() == "m" {
-		refreshLabelClient(t, ws, 5, h.HS256(replacement))
+		refreshJWTClient(t, ws, 5, h.HS256(replacement))
 		observeLabelSubscribe(s, &observations, ws, client, 6, "after-refresh")
 	}
 
@@ -69,5 +69,5 @@ func TestCS_LABEL_02(t *testing.T) {
 	observeLabelSubscribe(s, &observations, fallback, fallbackID, 2, "missing-path-uses-direct")
 	unlabeled, unlabeledID := open(h.Claims{Sub: user})
 	observeLabelSubscribe(s, &observations, unlabeled, unlabeledID, 2, "no-labels")
-	assertLabelTranscript(t, "CS-LABEL-02", observations)
+	assertCallbackTranscript(t, "CS-LABEL-02", observations)
 }

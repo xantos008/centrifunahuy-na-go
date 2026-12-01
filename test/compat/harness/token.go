@@ -22,7 +22,7 @@ type Claims struct {
 	Channel    string            `json:"channel,omitempty"`
 	Channels   []string          `json:"channels,omitempty"`
 	Info       *Info             `json:"info,omitempty"`
-	Meta       *Info             `json:"meta,omitempty"`
+	Meta       json.RawMessage   `json:"meta,omitempty"`
 	Labels     map[string]string `json:"labels,omitempty"`
 	Deployment json.RawMessage   `json:"deployment,omitempty"`
 }

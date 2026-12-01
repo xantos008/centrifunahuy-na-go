@@ -36,6 +36,7 @@ func TestVerifierConcurrentReloadRace(t *testing.T) {
 			{
 				HMACSecretKey:         "secret2",
 				HMACPreviousSecretKey: "secret",
+				MetaFromClaim:         configtypes.StringKeyValues{{Key: "identity", Value: "sub"}},
 				LabelsFromClaim:       configtypes.StringKeyValues{{Key: "identity", Value: "sub"}},
 			},
 			{HMACSecretKey: "secret", Audience: "aud", Issuer: "iss"},

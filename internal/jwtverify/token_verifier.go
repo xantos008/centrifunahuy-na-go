@@ -30,6 +30,9 @@ type ConnectToken struct {
 	// for connection inspection. Never sent in a client protocol and accessible
 	// from a backend-side only.
 	Meta json.RawMessage
+	// MappedMeta is the merged, connect-time metadata object when claim mapping
+	// is enabled. Meta retains the direct claim for the OSS refresh path.
+	MappedMeta json.RawMessage
 	// Labels are attached to the connection at connect time.
 	Labels map[string]string
 	// Subs is a map of channels to subscribe server-side with options.

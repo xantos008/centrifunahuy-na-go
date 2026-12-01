@@ -549,16 +549,11 @@ var customClaimRe = regexp.MustCompile("^[a-zA-Z_]+$")
 var claimMappingKeyRe = regexp.MustCompile("^[A-Za-z_][A-Za-z0-9_]*$")
 
 func validateTokens(cfg Config) error {
-	if len(cfg.Client.SubscriptionToken.LabelsFromClaim) > 0 {
-		return errors.New("client.subscription_token.labels_from_claim is only supported for connection tokens (client.token.labels_from_claim)")
+	if err := validateTokenClaimMapping("labels_from_claim", cfg.Client.Token.LabelsFromClaim, cfg.Client.SubscriptionToken.LabelsFromClaim); err != nil {
+		return err
 	}
-	for i, mapping := range cfg.Client.Token.LabelsFromClaim {
-		if !claimMappingKeyRe.MatchString(mapping.Key) {
-			return fmt.Errorf("client.token.labels_from_claim[%d].key must match %s", i, claimMappingKeyRe)
-		}
-		if err := validateClaimPath(mapping.Value); err != nil {
-			return fmt.Errorf("client.token.labels_from_claim[%d].value: %w", i, err)
-		}
+	if err := validateTokenClaimMapping("meta_from_claim", cfg.Client.Token.MetaFromClaim, cfg.Client.SubscriptionToken.MetaFromClaim); err != nil {
+		return err
 	}
 	if cfg.Client.Token.UserIDClaim != "" {
 		if !customClaimRe.MatchString(cfg.Client.Token.UserIDClaim) {
@@ -568,6 +563,21 @@ func validateTokens(cfg Config) error {
 	if cfg.Client.SubscriptionToken.UserIDClaim != "" {
 		if !customClaimRe.MatchString(cfg.Client.SubscriptionToken.UserIDClaim) {
 			return fmt.Errorf("invalid subscription token custom user ID claim: %s, must match %s regular expression", cfg.Client.SubscriptionToken.UserIDClaim, customClaimRe.String())
+		}
+	}
+	return nil
+}
+
+func validateTokenClaimMapping(option string, connection, subscription configtypes.StringKeyValues) error {
+	if len(subscription) > 0 {
+		return fmt.Errorf("client.subscription_token.%s is only supported for connection tokens (client.token.%s)", option, option)
+	}
+	for i, mapping := range connection {
+		if !claimMappingKeyRe.MatchString(mapping.Key) {
+			return fmt.Errorf("client.token.%s[%d].key must match %s", option, i, claimMappingKeyRe)
+		}
+		if err := validateClaimPath(mapping.Value); err != nil {
+			return fmt.Errorf("client.token.%s[%d].value: %w", option, i, err)
 		}
 	}
 	return nil

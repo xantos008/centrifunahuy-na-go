@@ -36,7 +36,7 @@ func TestCS_LABEL_03(t *testing.T) {
 		{"unlabeled", nil},
 	} {
 		token := h.HS256(h.Claims{Sub: "proxy-user", Labels: tc.labels})
-		writer, client := connectLabelClient(s, fmt.Sprintf(`{"token":%q}`, token), "")
+		writer, client := connectCallbackClient(s, fmt.Sprintf(`{"token":%q}`, token), "")
 		writer.Send(fmt.Sprintf(`{"id":2,"publish":{"channel":%q,"data":"probe"}}`, channel))
 		writer.Recv(1)
 		var ack protocol.Reply
@@ -51,7 +51,7 @@ func TestCS_LABEL_03(t *testing.T) {
 		if push.GetChannel() != channel || push.GetPub() == nil {
 			t.Fatalf("%s: unexpected publication: %v", tc.name, &delivered)
 		}
-		recordLabelCallback(t, &observations, "publish_callback", tc.name, client, push.GetPub().Data)
+		recordCallback(t, &observations, "publish_callback", tc.name, client, push.GetPub().Data)
 
 		writer.Send(`{"id":3,"rpc":{"method":"probe:labels","data":"probe"}}`)
 		writer.Recv(1)
@@ -60,7 +60,7 @@ func TestCS_LABEL_03(t *testing.T) {
 		if rpc.Id != 3 || rpc.Rpc == nil || rpc.Error != nil {
 			t.Fatalf("%s: RPC failed: %v", tc.name, &rpc)
 		}
-		recordLabelCallback(t, &observations, "rpc_callback", tc.name, client, rpc.Rpc.Data)
+		recordCallback(t, &observations, "rpc_callback", tc.name, client, rpc.Rpc.Data)
 	}
-	assertLabelTranscript(t, "CS-LABEL-03", observations)
+	assertCallbackTranscript(t, "CS-LABEL-03", observations)
 }

@@ -39,3 +39,15 @@ When a client presents a JWT, token verification determines the outcome and the 
 HTTP and gRPC backends receive the connection’s labels in the top-level `labels` field on subscribe, publish, RPC, refresh, sub_refresh, map_publish and map_remove requests. The initial subscribe request on a gRPC stream also carries them. Labels are forwarded with either setting of `include_connection_meta`. For an unlabeled connection the HTTP request omits the field and the gRPC request contains no label entries.
 
 Labels belong to each connection. Two devices using the same user ID can carry different labels. Refresh keeps the original labels. To apply a changed tier or region, reconnect with updated labels from the configured authentication source.
+
+## Mapping claims to connection metadata (beta)
+
+Use `client.token.meta_from_claim` when a backend needs a JSON value such as a permissions array. The list uses the same key and dotted-path syntax as `labels_from_claim`.
+
+```json
+{"client":{"token":{"meta_from_claim":[{"key":"permissions","value":"identity.permissions"}]}}}
+```
+
+With a direct `meta` of `{"team":"ops","permissions":["read"]}` and an `identity.permissions` claim of `["write"]`, the result is `{"team":"ops","permissions":["write"]}`. A matching path replaces the whole field and keeps its JSON type, including null. A missing path leaves the original field in place. With mappings configured, an absent or non-object direct claim starts from an empty object.
+
+A proxy receives metadata when its `include_connection_meta` setting is enabled. Connections opened with mapping enabled retain their merged metadata across JWT and backend refresh. Reconnecting applies the current verifier configuration. Connections opened without mappings retain the existing direct-metadata refresh behavior. Subscription tokens do not support metadata mapping.

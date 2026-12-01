@@ -307,7 +307,7 @@ services:
     profiles: [r, rs, rc, rsh, n, p]
   sut-default:
     # Same binary in default mode (Cedrazeka names), for CS-NAME-01/02
-    # and CS-LABEL-02.
+    # and the JWT claim mapping scenarios CS-LABEL-02 and CS-META-01.
     # Not on p*: the PG table prefix is cf in both modes, so it would join
     # the sut cluster through the PG controller as a third node.
     <<: *sut
@@ -325,6 +325,17 @@ services:
           {"key":"features","value":"deployment.features"},
           {"key":"missing","value":"deployment.absent"}
         ]
+      CEDRAZEKA_CLIENT_TOKEN_META_FROM_CLAIM: >-
+        [
+          {"key":"region","value":"deployment.region"},
+          {"key":"active","value":"deployment.active"},
+          {"key":"count","value":"deployment.count"},
+          {"key":"settings","value":"deployment.settings"},
+          {"key":"features","value":"deployment.features"},
+          {"key":"missing","value":"deployment.absent"},
+          {"key":"nullable","value":"deployment.nullable"}
+        ]
+      CEDRAZEKA_CHANNEL_PROXY_SUBSCRIBE_INCLUDE_CONNECTION_META: "true"
     ports: ["127.0.0.1:28001:8000"]
 
   redis-ref:

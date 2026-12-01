@@ -1,6 +1,7 @@
 package scenarios
 
 import (
+	"encoding/json"
 	"fmt"
 	"testing"
 
@@ -15,7 +16,7 @@ func TestCS_MAP_02(t *testing.T) {
 	h.Run(t, "CS-MAP-02", func(s *h.Session) {
 		ch := s.Ch("mapproxy:callbacks")
 		reader := connect(s, h.HS256(h.Claims{Sub: "map-reader"}))
-		writer := connect(s, h.HS256(h.Claims{Sub: "map-writer", Meta: &h.Info{Name: "map-meta"}}))
+		writer := connect(s, h.HS256(h.Claims{Sub: "map-writer", Meta: json.RawMessage(`{"name":"map-meta"}`)}))
 		reader.Send(fmt.Sprintf(`{"id":2,"subscribe":{"channel":%q,"type":1,"phase":2}}`, ch))
 		reader.Recv(1)
 		var reply protocol.Reply

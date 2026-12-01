@@ -573,6 +573,54 @@ func TestClientSideRefresh(t *testing.T) {
 	require.Equal(t, int64(2525637058), reply.ExpireAt)
 }
 
+// A reload changes the policy for new connections. Each existing connection
+// keeps its original metadata policy for both JWT and backend refresh.
+func TestConnectionMetaAcrossVerifierReload(t *testing.T) {
+	node := tools.NodeWithMemoryEngine()
+	t.Cleanup(func() { _ = node.Shutdown(context.Background()) })
+	cfg, err := config.NewContainer(config.DefaultConfig())
+	require.NoError(t, err)
+	v := hmacJWTVerifier(t, cfg)
+	h := NewHandler(node, cfg, v, nil, &ProxyMap{})
+	builder := getTokenBuilder(nil, "secret")
+	open := func() *tools.TestClientMock {
+		t.Helper()
+		token, err := builder.Build(`{"sub":"user","meta":{"tier":"direct"},"profile":{"tier":"mapped"}}`)
+		require.NoError(t, err)
+		reply, err := h.OnClientConnecting(context.Background(), centrifuge.ConnectEvent{Token: token.String()}, nil, false)
+		require.NoError(t, err)
+		c := &tools.TestClientMock{UserIDFunc: func() string { return "user" }}
+		_, release := c.AcquireStorage()
+		release(reply.Storage)
+		return c
+	}
+	direct := open()
+	require.NoError(t, v.Reload(jwtverify.VerifierConfig{HMACSecretKey: "secret",
+		MetaFromClaim: configtypes.StringKeyValues{{Key: "tier", Value: "profile.tier"}},
+	}))
+	fixed := open()
+	require.JSONEq(t, `{"tier":"mapped"}`, string(getPerCallData(fixed).Meta))
+	refresh, err := builder.Build(`{"sub":"user","meta":{"tier":"new-direct"},"profile":{"tier":"new-mapped"}}`)
+	require.NoError(t, err)
+	_, _, err = h.OnRefresh(direct, centrifuge.RefreshEvent{Token: refresh.String()}, nil)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"tier":"new-direct"}`, string(getPerCallData(direct).Meta))
+
+	require.NoError(t, v.Reload(jwtverify.VerifierConfig{HMACSecretKey: "secret"}))
+	_, _, err = h.OnRefresh(fixed, centrifuge.RefreshEvent{Token: refresh.String()}, nil)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"tier":"mapped"}`, string(getPerCallData(fixed).Meta))
+	proxyRefresh := func(proxy.Client, centrifuge.RefreshEvent, proxy.PerCallData) (centrifuge.RefreshReply, proxy.RefreshExtra, error) {
+		return centrifuge.RefreshReply{}, proxy.RefreshExtra{Meta: []byte(`{"tier":"backend"}`)}, nil
+	}
+	for _, client := range []*tools.TestClientMock{direct, fixed} {
+		_, _, err = h.OnRefresh(client, centrifuge.RefreshEvent{}, proxyRefresh)
+		require.NoError(t, err)
+	}
+	require.JSONEq(t, `{"tier":"backend"}`, string(getPerCallData(direct).Meta))
+	require.JSONEq(t, `{"tier":"mapped"}`, string(getPerCallData(fixed).Meta))
+}
+
 func TestClientSideRefreshDifferentUser(t *testing.T) {
 	node := tools.NodeWithMemoryEngine()
 	defer func() { _ = node.Shutdown(context.Background()) }()

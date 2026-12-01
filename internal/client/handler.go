@@ -450,7 +450,10 @@ func (h *Handler) OnClientConnecting(
 		subscriptions = token.Subs
 		labels = token.Labels
 
-		if token.Meta != nil {
+		if token.MappedMeta != nil {
+			storage[clientstorage.KeyMeta] = token.MappedMeta
+			storage[keyFixedMeta] = true
+		} else if token.Meta != nil {
 			storage[clientstorage.KeyMeta] = token.Meta
 		}
 
@@ -661,10 +664,16 @@ func getPerCallData(c Client) proxy.PerCallData {
 	return pcd
 }
 
+// Set at connect so a verifier reload cannot change an existing connection's
+// metadata refresh behavior.
+const keyFixedMeta = "cedrazeka.fixedMeta"
+
 func setStorageMeta(c Client, meta json.RawMessage) {
 	storage, release := c.AcquireStorage()
 	defer release(storage)
-	storage[clientstorage.KeyMeta] = meta
+	if storage[keyFixedMeta] != true {
+		storage[clientstorage.KeyMeta] = meta
+	}
 }
 
 // OnRefresh ...

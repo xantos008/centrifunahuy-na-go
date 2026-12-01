@@ -12,7 +12,7 @@ import (
 
 func leaseClient(s *h.Session, claims h.Claims) (*h.WS, string) {
 	s.T.Helper()
-	claims.Meta = &h.Info{Name: "lease"}
+	claims.Meta = json.RawMessage(`{"name":"lease"}`)
 	ws := connect(s, h.HS256(claims))
 	var reply protocol.Reply
 	ws.Last(&reply)

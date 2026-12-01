@@ -31,7 +31,7 @@ func TestCS_LABEL_01(t *testing.T) {
 	}
 	open := func(request, wantData string) (*h.WS, string) {
 		t.Helper()
-		ws, client := connectLabelClient(s, request, wantData)
+		ws, client := connectCallbackClient(s, request, wantData)
 		if clients[client] {
 			t.Fatalf("same-user connections must have distinct client IDs, got %q twice", client)
 		}
@@ -57,7 +57,7 @@ func TestCS_LABEL_01(t *testing.T) {
 			Sub: user, Exp: h.ExpIn(2 * time.Minute),
 			Labels: map[string]string{"region": "apac", "new": "ignored"},
 		})
-		refreshLabelClient(t, first, 3, token)
+		refreshJWTClient(t, first, 3, token)
 		observeLabelSubscribe(s, &observations, first, firstID, 4, "refreshed")
 		observeLabelSubscribe(s, &observations, second, secondID, 3, "other-after-refresh")
 	}
@@ -67,10 +67,10 @@ func TestCS_LABEL_01(t *testing.T) {
 	observeLabelSubscribe(s, &observations, proxied, proxiedID, 2, "proxied")
 	observeLabelSubscribe(s, &observations, proxiedUnlabeled, proxiedUnlabeledID, 2, "proxied-unlabeled")
 
-	assertLabelTranscript(t, "CS-LABEL-01", observations)
+	assertCallbackTranscript(t, "CS-LABEL-01", observations)
 }
 
-func connectLabelClient(s *h.Session, request, wantData string) (*h.WS, string) {
+func connectCallbackClient(s *h.Session, request, wantData string) (*h.WS, string) {
 	s.T.Helper()
 	ws := s.Dial()
 	ws.Send(fmt.Sprintf(`{"id":1,"connect":%s}`, request))
@@ -85,7 +85,7 @@ func connectLabelClient(s *h.Session, request, wantData string) (*h.WS, string) 
 	return ws, client
 }
 
-func refreshLabelClient(t *testing.T, ws *h.WS, id uint32, token string) {
+func refreshJWTClient(t *testing.T, ws *h.WS, id uint32, token string) {
 	t.Helper()
 	ws.Send(fmt.Sprintf(`{"id":%d,"refresh":{"token":%q}}`, id, token))
 	ws.Recv(1)
@@ -106,10 +106,10 @@ func observeLabelSubscribe(s *h.Session, observations *h.Transcript, ws *h.WS, c
 	if reply.Id != id || reply.Error != nil || reply.Subscribe == nil {
 		s.T.Fatalf("%s: unexpected subscribe result: %v", step, &reply)
 	}
-	recordLabelCallback(s.T, observations, "subscribe_callback", step, client, reply.GetSubscribe().GetData())
+	recordCallback(s.T, observations, "subscribe_callback", step, client, reply.GetSubscribe().GetData())
 }
 
-func recordLabelCallback(t *testing.T, observations *h.Transcript, kind, step, client string, data []byte) {
+func recordCallback(t *testing.T, observations *h.Transcript, kind, step, client string, data []byte) {
 	t.Helper()
 	var callback struct {
 		Client string `json:"client"`
@@ -123,7 +123,7 @@ func recordLabelCallback(t *testing.T, observations *h.Transcript, kind, step, c
 	observations.Events = append(observations.Events, h.Event{Kind: kind, Text: step, Body: data})
 }
 
-func assertLabelTranscript(t *testing.T, scenario string, observations h.Transcript) {
+func assertCallbackTranscript(t *testing.T, scenario string, observations h.Transcript) {
 	t.Helper()
 	expectedJSON, err := os.ReadFile("../testdata/expected/" + scenario + ".json")
 	if err != nil {

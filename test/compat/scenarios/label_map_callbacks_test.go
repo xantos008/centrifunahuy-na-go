@@ -31,8 +31,8 @@ func TestCS_LABEL_04(t *testing.T) {
 
 	open := func(labels map[string]string) (*h.WS, string) {
 		t.Helper()
-		token := h.HS256(h.Claims{Sub: "map-writer", Meta: &h.Info{Name: "map-meta"}, Labels: labels})
-		return connectLabelClient(s, fmt.Sprintf(`{"token":%q}`, token), "")
+		token := h.HS256(h.Claims{Sub: "map-writer", Meta: json.RawMessage(`{"name":"map-meta"}`), Labels: labels})
+		return connectCallbackClient(s, fmt.Sprintf(`{"token":%q}`, token), "")
 	}
 	labeled, labeledID := open(map[string]string{"region": "eu", "tier": "standard"})
 	unlabeled, unlabeledID := open(nil)
@@ -93,5 +93,5 @@ func TestCS_LABEL_04(t *testing.T) {
 			observations.Events = append(observations.Events, h.Event{Kind: action.kind, Text: writer.step, Body: body})
 		}
 	}
-	assertLabelTranscript(t, "CS-LABEL-04", observations)
+	assertCallbackTranscript(t, "CS-LABEL-04", observations)
 }

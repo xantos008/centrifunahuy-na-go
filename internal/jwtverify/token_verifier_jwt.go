@@ -82,6 +82,9 @@ type VerifierConfig struct {
 	// By default, Centrifugo uses "sub" and we recommend keeping the default if possible.
 	UserIDClaim string
 
+	// MetaFromClaim maps verified connection JWT claims to typed metadata fields.
+	MetaFromClaim configtypes.StringKeyValues
+
 	// LabelsFromClaim maps verified connection JWT claims to connection labels.
 	LabelsFromClaim configtypes.StringKeyValues
 
@@ -139,6 +142,7 @@ func NewTokenVerifierJWT(config VerifierConfig, cfgContainer *config.Container) 
 		audienceRe:      audienceRe,
 		userIDClaim:     config.UserIDClaim,
 		labelsFromClaim: slices.Clone(config.LabelsFromClaim),
+		metaFromClaim:   slices.Clone(config.MetaFromClaim),
 	}
 
 	if config.JWKSPublicEndpoint != "" {
@@ -180,6 +184,7 @@ type VerifierJWT struct {
 	issuer                          string
 	issuerRe                        *regexp.Regexp
 	userIDClaim                     string
+	metaFromClaim                   configtypes.StringKeyValues
 	labelsFromClaim                 configtypes.StringKeyValues
 	closeOnce                       sync.Once
 }
@@ -568,16 +573,41 @@ func (verifier *VerifierJWT) validateClaims(claims jwt.RegisteredClaims) error {
 	return nil
 }
 
-func labelsFromClaims(payload []byte, mappings configtypes.StringKeyValues) (map[string]string, error) {
-	var claim gjson.Result
-	// JWT claim names are case-sensitive. For repeated names, keep the last
-	// occurrence, as the standard JSON decoder does for registered claims.
+// Claim names are case-sensitive. For repeated names, keep the last occurrence,
+// as the standard JSON decoder does for registered claims.
+func directConnectionClaims(payload []byte) (labelsClaim, metaClaim gjson.Result) {
 	gjson.ParseBytes(payload).ForEach(func(key, value gjson.Result) bool {
-		if key.Str == "labels" {
-			claim = value
+		switch key.Str {
+		case "labels":
+			labelsClaim = value
+		case "meta":
+			metaClaim = value
 		}
 		return true
 	})
+	return
+}
+
+func mappedConnectionMeta(payload []byte, direct gjson.Result, mappings configtypes.StringKeyValues) (json.RawMessage, error) {
+	if len(mappings) == 0 {
+		return nil, nil
+	}
+	fields := make(map[string]json.RawMessage)
+	if direct.IsObject() {
+		if err := json.Unmarshal([]byte(direct.Raw), &fields); err != nil {
+			return nil, err
+		}
+	}
+	for _, mapping := range mappings {
+		value := gjson.GetBytes(payload, mapping.Value)
+		if value.Exists() {
+			fields[mapping.Key] = json.RawMessage(value.Raw)
+		}
+	}
+	return json.Marshal(fields)
+}
+
+func labelsFromClaims(payload []byte, claim gjson.Result, mappings configtypes.StringKeyValues) (map[string]string, error) {
 	var result map[string]string
 	if claim.Type != gjson.Null {
 		var err error
@@ -767,16 +797,23 @@ func (verifier *VerifierJWT) VerifyConnectToken(t string, skipVerify bool) (Conn
 		info = claims.Info
 	}
 
-	connectionLabels, err := labelsFromClaims(token.Claims(), verifier.labelsFromClaim)
+	payload := token.Claims()
+	labelsClaim, metaClaim := directConnectionClaims(payload)
+	connectionMeta, err := mappedConnectionMeta(payload, metaClaim, verifier.metaFromClaim)
+	if err != nil {
+		return ConnectToken{}, fmt.Errorf("%w: %v", ErrInvalidToken, err)
+	}
+	connectionLabels, err := labelsFromClaims(payload, labelsClaim, verifier.labelsFromClaim)
 	if err != nil {
 		return ConnectToken{}, fmt.Errorf("%w: %v", ErrInvalidToken, err)
 	}
 	ct := ConnectToken{
-		Info:     info,
-		Subs:     subs,
-		ExpireAt: expireAt,
-		Meta:     claims.Meta,
-		Labels:   connectionLabels,
+		Info:       info,
+		Subs:       subs,
+		ExpireAt:   expireAt,
+		Meta:       claims.Meta,
+		MappedMeta: connectionMeta,
+		Labels:     connectionLabels,
 	}
 	if verifier.userIDClaim != "" {
 		value := gjson.GetBytes(token.Claims(), verifier.userIDClaim)
@@ -945,6 +982,7 @@ func (verifier *VerifierJWT) PrepareReload(config VerifierConfig) (apply func(),
 		verifier.issuerRe = next.issuerRe
 		verifier.userIDClaim = next.userIDClaim
 		verifier.labelsFromClaim = next.labelsFromClaim
+		verifier.metaFromClaim = next.metaFromClaim
 		verifier.mu.Unlock()
 		_ = closeJWKSManager(prevJWKSManager)
 	}

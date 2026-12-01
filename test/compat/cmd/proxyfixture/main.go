@@ -14,6 +14,7 @@ import (
 	"github.com/xantos008/centrifunahuy-na-go/internal/brand"
 	p "github.com/xantos008/centrifunahuy-na-go/internal/proxyproto"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/metadata"
 )
 
 type fixture struct {
@@ -104,6 +105,10 @@ func (fixture) Subscribe(ctx context.Context, r *p.SubscribeRequest) (*p.Subscri
 		}
 		return &p.SubscribeResponse{Result: &p.SubscribeResult{Data: p.Raw(data)}}, nil
 	}
+	if strings.HasPrefix(r.Channel, "proxied:allowed-meta-") {
+		data, err := metaCallbackData(ctx, r.Client, r.Labels, r.Meta)
+		return &p.SubscribeResponse{Result: &p.SubscribeResult{Data: data}}, err
+	}
 	return &p.SubscribeResponse{Result: &p.SubscribeResult{
 		Info: p.Raw(`{"source":"subscribe"}`), Data: r.Data,
 	}}, nil
@@ -114,6 +119,19 @@ func labelCallbackData(client string, labels map[string]string) (p.Raw, error) {
 		Client string            `json:"client"`
 		Labels map[string]string `json:"labels"`
 	}{Client: client, Labels: labels})
+}
+
+func metaCallbackData(ctx context.Context, client string, labels map[string]string, meta p.Raw) (p.Raw, error) {
+	transport := "http"
+	if _, ok := metadata.FromIncomingContext(ctx); ok {
+		transport = "grpc"
+	}
+	return json.Marshal(struct {
+		Client    string            `json:"client"`
+		Labels    map[string]string `json:"labels"`
+		Meta      json.RawMessage   `json:"meta,omitempty"`
+		Transport string            `json:"transport"`
+	}{Client: client, Labels: labels, Meta: json.RawMessage(meta), Transport: transport})
 }
 
 func (fixture) Publish(ctx context.Context, r *p.PublishRequest) (*p.PublishResponse, error) {
@@ -135,6 +153,10 @@ func (fixture) Publish(ctx context.Context, r *p.PublishRequest) (*p.PublishResp
 	}
 	if strings.HasPrefix(r.Channel, "proxywrite:labels-") {
 		data, err := labelCallbackData(r.Client, r.Labels)
+		return &p.PublishResponse{Result: &p.PublishResult{Data: data}}, err
+	}
+	if strings.HasPrefix(r.Channel, "proxywrite:meta-") {
+		data, err := metaCallbackData(ctx, r.Client, r.Labels, r.Meta)
 		return &p.PublishResponse{Result: &p.PublishResult{Data: data}}, err
 	}
 	var action string
