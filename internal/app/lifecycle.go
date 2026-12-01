@@ -843,6 +843,9 @@ func reloadConfig(
 	newCfg config.Config, cfgContainer *config.Container, proxyMap *client.ProxyMap,
 	tokenVerifier *jwtverify.VerifierJWT, subTokenVerifier *jwtverify.VerifierJWT,
 ) (err error) {
+	if err := checkChannelStateReload(cfgContainer.ConfigRef(), &newCfg); err != nil {
+		return err
+	}
 	if err := checkProxiesBuilt(newCfg, proxyMap); err != nil {
 		return err
 	}

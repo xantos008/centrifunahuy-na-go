@@ -1,3 +1,5 @@
+// Modified by the Cedrazeka authors, 2026. See NOTICE.
+
 package configtypes
 
 type Engine struct {
@@ -28,7 +30,13 @@ type RedisPresenceManagerCommon struct {
 	// PresenceHashFieldTTL enables using hash per-field expiration for presence.
 	PresenceHashFieldTTL bool `mapstructure:"presence_hash_field_ttl" json:"presence_hash_field_ttl" envconfig:"presence_hash_field_ttl" yaml:"presence_hash_field_ttl" toml:"presence_hash_field_ttl" doc:"Use Redis hash per-field expiration for presence (requires Redis 7.4+)."`
 	// PresenceUserMapping enables optimization for presence stats keeping a separate hash of subscribed users in Redis.
-	PresenceUserMapping bool `mapstructure:"presence_user_mapping" json:"presence_user_mapping" envconfig:"presence_user_mapping" yaml:"presence_user_mapping" toml:"presence_user_mapping" doc:"Optimize presence stats by keeping a separate Redis hash of subscribed users."`
+	PresenceUserMapping bool         `mapstructure:"presence_user_mapping" json:"presence_user_mapping" envconfig:"presence_user_mapping" yaml:"presence_user_mapping" toml:"presence_user_mapping" doc:"Optimize presence stats by keeping a separate Redis hash of subscribed users."`
+	ChannelState        ChannelState `mapstructure:"channel_state" json:"channel_state" envconfig:"channel_state" yaml:"channel_state" toml:"channel_state" doc:"Configures occupied and vacated events for the Redis presence manager. Restart after changing these settings."`
+}
+
+type ChannelState struct {
+	VacatedEventDelay Duration `mapstructure:"vacated_event_delay" json:"vacated_event_delay" envconfig:"vacated_event_delay" yaml:"vacated_event_delay" toml:"vacated_event_delay" default:"5s" doc:"Delay before emitting vacated after the last subscriber leaves. A subscriber joining during the delay cancels the event. Default <<5s>>."`
+	NumPartitions     int      `mapstructure:"num_partitions" json:"num_partitions" envconfig:"num_partitions" yaml:"num_partitions" toml:"num_partitions" default:"128" doc:"Number of Redis partitions serializing channel state events, from 1 to 1024. Default <<128>>. Changing it remaps existing Redis state."`
 }
 
 type EngineRedisPresenceManager struct {

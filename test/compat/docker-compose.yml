@@ -341,6 +341,20 @@ services:
       CEDRAZEKA_CHANNEL_PROXY_SUBSCRIBE_INCLUDE_CONNECTION_META: "true"
     ports: ["127.0.0.1:28001:8000"]
 
+  sut-state:
+    # Preview hook configuration is specific to the Cedrazeka nodes.
+    <<: *sut
+    profiles: [r]
+    command: ["/opt/cedrazeka/cedrazeka", "-c", "/etc/compat/config.json"]
+    volumes: ["./configs/r-channelstate:/etc/compat:ro", "./.build:/opt/cedrazeka:ro"]
+    ports: ["127.0.0.1:28004:8000"]
+  sut-state-b:
+    <<: *sut
+    profiles: [r]
+    command: ["/opt/cedrazeka/cedrazeka", "-c", "/etc/compat/config.json"]
+    volumes: ["./configs/r-channelstate:/etc/compat:ro", "./.build:/opt/cedrazeka:ro"]
+    ports: ["127.0.0.1:28104:8000"]
+
   redis-ref:
     <<: *redis
     networks: {ref-net: {aliases: [redis]}}

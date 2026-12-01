@@ -301,7 +301,7 @@ func TestChannelCapabilitiesSubscriptionLifetime(t *testing.T) {
 				assertClientChannelCapabilities(t, h, c, ch, 0)
 
 				// Simulate token expiry while Centrifuge still considers the subscription live.
-				trackSubscription(c, ch, uint8(subsource.SubscriptionToken), capability.Hst, time.Now().Unix()-1)
+				trackSubscription(c, ch, &subscriptionGrant{source: subsource.SubscriptionToken, allow: capability.Hst, expireAt: time.Now().Unix() - 1})
 				require.True(t, c.IsSubscribed(ch))
 				assertClientChannelCapabilities(t, h, c, ch, 0)
 

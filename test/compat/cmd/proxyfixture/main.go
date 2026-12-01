@@ -21,6 +21,7 @@ type fixture struct {
 	p.UnimplementedCentrifugoProxyServer
 	rpcTimeouts *rpcTimeouts
 	retryLeases *retryLeases
+	stateEvents *channelStateEvents
 }
 
 func denied() *p.Error {
@@ -211,7 +212,7 @@ func connectHTTP(next http.HandlerFunc) http.HandlerFunc {
 }
 
 func main() {
-	f := fixture{rpcTimeouts: &rpcTimeouts{}, retryLeases: &retryLeases{}}
+	f := fixture{rpcTimeouts: &rpcTimeouts{}, retryLeases: &retryLeases{}, stateEvents: newChannelStateEvents()}
 	listener, err := net.Listen("tcp", ":8081") //nolint:gosec // The peer runs in the same private test network. Compose publishes no fixture ports.
 	if err != nil {
 		log.Fatal(err)
@@ -235,6 +236,7 @@ func main() {
 	mux.HandleFunc("POST /named/subscribe", namedHTTP("alternate_sub", jsonHandler(f.Subscribe)))
 	mux.HandleFunc("POST /named/publish", namedHTTP("alternate_pub", jsonHandler(f.Publish)))
 	mux.HandleFunc("POST /named/rpc", namedHTTP("alternate_rpc", jsonHandler(f.RPC)))
+	mux.HandleFunc("GET /channel-state", f.stateEvents.observe)
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	httpServer := http.Server{Addr: ":8080", Handler: mux, ReadHeaderTimeout: 3 * time.Second}
 	log.Fatal(httpServer.ListenAndServe())

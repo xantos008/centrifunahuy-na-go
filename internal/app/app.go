@@ -570,6 +570,7 @@ func (a *App) setupHandlers() error {
 	if err != nil {
 		return a.fatal(err, "error setting up client handler")
 	}
+	a.clientHandler.SetupCacheEmpty(a.serviceCtx)
 	if cfg.RPC.Ping.Enabled {
 		log.Info().Str("method", cfg.RPC.Ping.Method).Msg("RPC ping extension enabled")
 		a.clientHandler.SetRPCExtension(cfg.RPC.Ping.Method, func(c client.Client, e centrifuge.RPCEvent) (centrifuge.RPCReply, error) {

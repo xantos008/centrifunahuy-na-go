@@ -247,6 +247,7 @@ func (h *ConnectHandler) Handle() ConnectingHandlerFunc {
 					RecoveryMaxPublicationLimit: chOpts.RecoveryMaxPublicationLimit,
 					AllowedDeltaTypes:           chOpts.AllowedDeltaTypes,
 					AllowTagsFilter:             chOpts.AllowTagsFilter,
+					ServerTagsFilter:            proxyproto.FilterNodeFromProto(options.ServerTagsFilter),
 				}
 			}
 		}

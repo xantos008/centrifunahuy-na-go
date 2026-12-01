@@ -55,6 +55,12 @@ Method: list the trust boundaries, then STRIDE per boundary, then mitigations th
 | 8 | Tampered upstream import or upgrade diff (DEC-01) | Fetch by tag, verify the peeled commit hash against `upstream/BASE`; pristine import commit; upgrade diffs reviewed like our own code; reference image pinned by digest | ADR-0002, ADR-0029 |
 | 7 | Compatibility mode silently changes env/metric names in production | Mode only by explicit flag or env; logged at startup; CS-NAME-01 | ADR-0022 |
 
+## Channel delivery boundaries
+
+A backend-provided tag rule restricts live and recovered publications. Direct gRPC stream writes check their own per-subscription rule before queueing each publication. A successful refresh replaces that rule for subsequent writes. Client history checks remain important because a caller with independent history permission can read unfiltered history without subscribing. Tests cover filter intersection, dropped tags and a failed refresh preserving the active rule. [Publication filters](../operations/publication-hooks.md)
+
+Cache and state callbacks identify a channel and carry no subscriber credentials. A cache miss triggers at most one outstanding request per node, channel and destination. The state publisher acknowledges Redis stream IDs only while holding their partition lease. A backend may receive the same event twice if an acknowledgement is lost. Under overload the oldest queued events may be lost. [Event storage and rollout](../architecture/adr/0034-channel-state-events.md)
+
 ## Resource and abuse limits (checklist, every limit needs a config key, a metric and an error)
 
 Payload size; channel name length (255); channels per connection (128); connections per user; queue bytes (1 MiB); labels (count and size, KD-24); `meta` size; history page (300); presence response size; API batch size; `broadcast` channel count; consumer batch; CEL cost; push batch sizes (FCM 500, HMS 1000, APNs/WebPush 100 per docs); ClickHouse buffer (1e6 rows); trace buffer.

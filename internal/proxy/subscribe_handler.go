@@ -9,6 +9,7 @@ import (
 	"github.com/xantos008/centrifunahuy-na-go/internal/configtypes"
 	"github.com/xantos008/centrifunahuy-na-go/internal/metrics"
 	"github.com/xantos008/centrifunahuy-na-go/internal/pro/capability"
+	"github.com/xantos008/centrifunahuy-na-go/internal/pro/streamfilter"
 	"github.com/xantos008/centrifunahuy-na-go/internal/proxyproto"
 	"github.com/xantos008/centrifunahuy-na-go/internal/subsource"
 
@@ -54,7 +55,8 @@ func NewSubscribeHandler(c SubscribeHandlerConfig) *SubscribeHandler {
 }
 
 type SubscribeExtra struct {
-	Allow capability.Mask
+	Allow        capability.Mask
+	StreamFilter *streamfilter.State
 }
 
 // SubscribeHandlerFunc ...
@@ -200,6 +202,7 @@ func (h *SubscribeHandler) Handle() SubscribeHandlerFunc {
 				AutoCacheRecover:            recovery && chOpts.AutoCacheRecover && recoveryMode == centrifuge.RecoveryModeCache,
 				AllowedDeltaTypes:           chOpts.AllowedDeltaTypes,
 				AllowTagsFilter:             chOpts.AllowTagsFilter,
+				ServerTagsFilter:            proxyproto.FilterNodeFromProto(subscribeRep.GetResult().GetServerTagsFilter()),
 				Data:                        data,
 				Source:                      subsource.SubscribeProxy,
 				HistoryMetaTTL:              time.Duration(chOpts.HistoryMetaTTL),

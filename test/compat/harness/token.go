@@ -17,16 +17,17 @@ import (
 
 // Claims is the subset of connection/subscription JWT claims the scenarios use.
 type Claims struct {
-	Sub        string            `json:"sub"`
-	Exp        int64             `json:"exp,omitempty"`
-	Channel    string            `json:"channel,omitempty"`
-	Channels   []string          `json:"channels,omitempty"`
-	Info       *Info             `json:"info,omitempty"`
-	Meta       json.RawMessage   `json:"meta,omitempty"`
-	Labels     map[string]string `json:"labels,omitempty"`
-	Deployment json.RawMessage   `json:"deployment,omitempty"`
-	Caps       []Capability      `json:"caps,omitempty"`
-	Allow      []string          `json:"allow,omitempty"`
+	Sub              string            `json:"sub"`
+	Exp              int64             `json:"exp,omitempty"`
+	Channel          string            `json:"channel,omitempty"`
+	Channels         []string          `json:"channels,omitempty"`
+	Info             *Info             `json:"info,omitempty"`
+	Meta             json.RawMessage   `json:"meta,omitempty"`
+	Labels           map[string]string `json:"labels,omitempty"`
+	Deployment       json.RawMessage   `json:"deployment,omitempty"`
+	Caps             []Capability      `json:"caps,omitempty"`
+	Allow            []string          `json:"allow,omitempty"`
+	ServerTagsFilter json.RawMessage   `json:"server_tags_filter,omitempty"`
 }
 
 // Capability is a connection JWT grant for a set of channels.

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/centrifugal/protocol"
 	"github.com/xantos008/centrifunahuy-na-go/test/compat/harness"
 )
 
@@ -38,4 +39,11 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	os.Exit(m.Run())
+}
+
+func readProtocolReply(ws *harness.WS) *protocol.Reply {
+	ws.Recv(1)
+	var reply protocol.Reply
+	ws.Last(&reply)
+	return &reply
 }

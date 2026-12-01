@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/centrifugal/centrifuge"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 )
@@ -75,4 +76,23 @@ func TestDecodeConnectResponseLabels(t *testing.T) {
 			require.Equal(t, "mobile", result.Profile)
 		})
 	}
+}
+
+func TestDecodeSubscribeResponseServerTagsFilter(t *testing.T) {
+	decoder := &JSONDecoder{}
+	reply, err := decoder.DecodeSubscribeResponse([]byte(`{"result":{"server_tags_filter":{
+		"op":"and","nodes":[{"key":"team","cmp":"eq","val":"engineering"},null]
+	}}}`))
+	require.NoError(t, err)
+	require.Equal(t, &centrifuge.FilterNode{
+		Op: "and",
+		Nodes: []*centrifuge.FilterNode{
+			{Key: "team", Cmp: "eq", Val: "engineering"},
+			nil,
+		},
+	}, FilterNodeFromProto(reply.GetResult().GetServerTagsFilter()))
+
+	reply, err = decoder.DecodeSubscribeResponse([]byte(`{"result":{"server_tags_filter":null}}`))
+	require.NoError(t, err)
+	require.Nil(t, FilterNodeFromProto(reply.GetResult().GetServerTagsFilter()))
 }

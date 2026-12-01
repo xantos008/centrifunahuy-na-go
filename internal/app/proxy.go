@@ -40,6 +40,7 @@ func fillProxyMap(cfg config.Config, proxyMap *client.ProxyMap) (bool, error) {
 		MapPublishProxies:        map[string]proxy.MapPublishProxy{},
 		MapRemoveProxies:         map[string]proxy.MapRemoveProxy{},
 		SharedPollRefreshProxies: map[string]*proxy.SharedPollRefreshHandler{},
+		CacheEmptyProxies:        map[string]proxy.CacheEmptyProxy{},
 	}
 
 	var keepHeadersInContext bool
@@ -81,6 +82,9 @@ func fillProxyMap(cfg config.Config, proxyMap *client.ProxyMap) (bool, error) {
 	namedProxies := make(map[string]configtypes.Proxy)
 	for _, p := range cfg.Proxies {
 		namedProxies[p.Name] = p.Proxy
+	}
+	if err := buildCacheEmptyProxies(cfg, proxyMap, namedProxies); err != nil {
+		return false, err
 	}
 
 	subscribeProxyEnabled := cfg.Channel.WithoutNamespace.SubscribeProxyEnabled
@@ -577,6 +581,11 @@ func checkProxiesBuilt(cfg config.Config, proxyMap *client.ProxyMap) error {
 }
 
 func checkChannelProxiesBuilt(opts configtypes.ChannelOptions, proxyMap *client.ProxyMap) error {
+	if opts.CacheEmptyProxyEnabled {
+		if err := checkProxyBuilt("cache empty", config.CacheEmptyProxyName(opts.CacheEmptyProxyName), proxyMap.CacheEmptyProxies); err != nil {
+			return err
+		}
+	}
 	if opts.SubscribeProxyEnabled {
 		if err := checkProxyBuilt("subscribe", opts.SubscribeProxyName, proxyMap.SubscribeProxies); err != nil {
 			return err

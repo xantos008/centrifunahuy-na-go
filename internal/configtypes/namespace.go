@@ -60,7 +60,8 @@ type ChannelOptions struct {
 	Pattern      string `mapstructure:"pattern" json:"pattern" envconfig:"pattern" yaml:"pattern" toml:"pattern" expose:"full" doc:"Slash-prefixed pattern selecting this namespace when channel.patterns is enabled."`
 	// Presence turns on presence information for channel. Presence has
 	// information about all clients currently subscribed to a channel.
-	Presence bool `mapstructure:"presence" json:"presence" envconfig:"presence" yaml:"presence" toml:"presence" doc:"Enables presence information for channels in this namespace — the set of clients currently subscribed. Adds storage and CPU overhead, so avoid on channels with very many subscribers."`
+	Presence          bool `mapstructure:"presence" json:"presence" envconfig:"presence" yaml:"presence" toml:"presence" doc:"Enables presence information for channels in this namespace — the set of clients currently subscribed. Adds storage and CPU overhead, so avoid on channels with very many subscribers."`
+	StateProxyEnabled bool `mapstructure:"state_proxy_enabled" json:"state_proxy_enabled" envconfig:"state_proxy_enabled" yaml:"state_proxy_enabled" toml:"state_proxy_enabled" doc:"Send occupied and vacated events through channel.proxy.state. Requires presence and a Redis presence manager."`
 
 	// JoinLeave turns on join/leave messages for a channel.
 	// When client subscribes on a channel join message sent to all
@@ -197,6 +198,12 @@ type ChannelOptions struct {
 	// If "json_object" - validate that data is valid JSON and specifically a JSON object, return bad request if not.
 	// If "binary" - allow empty data to be published.
 	PublicationDataFormat string `mapstructure:"publication_data_format" json:"publication_data_format" envconfig:"publication_data_format" yaml:"publication_data_format" toml:"publication_data_format" expose:"full" doc:"Validation applied to publication data. Empty (default) rejects empty data; <<json>> requires valid JSON; <<json_object>> requires a JSON object; <<binary>> allows empty/binary data."`
+
+	// CacheEmptyProxyEnabled sends cache-empty notifications on cache recovery misses.
+	CacheEmptyProxyEnabled bool `mapstructure:"cache_empty_proxy_enabled" json:"cache_empty_proxy_enabled" envconfig:"cache_empty_proxy_enabled" yaml:"cache_empty_proxy_enabled" toml:"cache_empty_proxy_enabled" doc:"Notifies the configured backend when cache-mode recovery finds an empty history stream."`
+
+	// CacheEmptyProxyName selects the cache-empty proxy for the namespace.
+	CacheEmptyProxyName string `mapstructure:"cache_empty_proxy_name" default:"default" json:"cache_empty_proxy_name" envconfig:"cache_empty_proxy_name" yaml:"cache_empty_proxy_name" toml:"cache_empty_proxy_name" doc:"Selects a named cache-empty proxy. Use <<default>> for <<channel.proxy.cache_empty>>."`
 
 	// SubscribeProxyEnabled turns on using proxy for subscribe operations in namespace.
 	SubscribeProxyEnabled bool `mapstructure:"subscribe_proxy_enabled" json:"subscribe_proxy_enabled" envconfig:"subscribe_proxy_enabled" yaml:"subscribe_proxy_enabled" toml:"subscribe_proxy_enabled" doc:"Proxies subscribe events in this namespace to your backend for authorization. Requires a configured subscribe proxy."`

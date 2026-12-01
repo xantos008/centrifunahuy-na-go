@@ -157,14 +157,15 @@ Source annex: [pro-feature-inventory.md](pro-feature-inventory.md) §5 (IDs ther
 - **PRO-OQ-16:** Push device ID format. It "embeds timestamp and provider" but the format is not public. We need our own format; compatibility is impossible to verify without black-box tests.
 - **PRO-OQ-17:** Push `rate_limit.key` variable syntax. The docs say `device.id` and `device.user`; is it template syntax?
 - **PRO-OQ-18:** The `connections` method: does it have limits or a max result size? Is it exposed in the GRPC API proto?
-- **PRO-OQ-19:** Channel state events: payload batching size, retry caps, queue bound sizes, the GRPC message schema (proxy.proto is OSS public; verify `NotifyChannelState` is present at OSS v6.10.3).
+- **PRO-OQ-19:** Channel state events: payload batching size, retry caps, queue bound sizes, the GRPC message schema (proxy.proto is OSS public; `NotifyChannelState` confirmed at OSS v6.10.3; see [Cedrazeka bounds](../operations/publication-hooks.md)).
 - **PRO-OQ-20:** Release notes mention other keys with no docs:
   - `client.queue_initial_cap` (RN v6.10.0)
   - removed undocumented top-level push `cache` (RN v6.10.0)
   - `emulated_headers` (OSS, RN v6.9.0)
   - Should we support these?
 - **PRO-OQ-21:** Rate-limit metric naming. `centrifugo_rate_limit_hits_over_limit` (distributed limiter) and `centrifugo_rate_limit_client_over_limit_count` both exist. Confirm the labels of the former (none are documented).
-- **PRO-OQ-22:** Conflict for channel state events prerequisites. The old page (channel_state_events) says the redis engine is required; event_hooks.md also allows a separate redis presence manager. Proposed: use event_hooks.md (newer).
+- **PRO-OQ-22:** Conflict for channel state events prerequisites. The old page (channel_state_events) says the redis engine is required; event_hooks.md also allows a separate redis presence manager. Step 4.4 uses the effective Redis presence manager described in the pinned event_hooks.md.
 - **PRO-OQ-23:** Dictionary compression (PRO-30) and the `profile` JWT/proxy field are unreleased. Confirm they are excluded from scope.
 - **PRO-OQ-24:** Minimum versions marked "≤6.0.0" predate the scanned range. Do we need the v5.x release notes for history, or is "≤6.0.0" enough?
 - **PRO-OQ-25:** The pinned capability explorer mentions `doublestar`. The v6.10.3 capabilities contract lists exact, wildcard and regex. Does the released server accept the fourth mode, and what are its path semantics? Cedrazeka rejects unknown match modes pending confirmation. [Capabilities contract](https://github.com/centrifugal/centrifugal.dev/blob/69da71466274f741bfe924bbf4a62a9124ec5776/docs/pro/capabilities.md)
+- **PRO-OQ-26:** The channel options list mentions `state_events`. The pinned preview example enables both transitions with `state_proxy_enabled` alone. The filtering semantics of a nonempty `state_events` list remain unconfirmed. Cedrazeka implements the demonstrated two-event contract. [Event hooks](https://github.com/centrifugal/centrifugal.dev/blob/69da71466274f741bfe924bbf4a62a9124ec5776/docs/pro/event_hooks.md)

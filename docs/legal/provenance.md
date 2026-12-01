@@ -75,6 +75,7 @@ Rules (ADR-0002, user requirement E):
 | `internal/config/{config,container,validate}.go`, `internal/configtypes/{namespace,types}.go` | Validate and publish namespace pattern routes and CEL programs alongside channel options. | 4.3 | PRO-18.01, PRO-19.01, ADR-0015 |
 | `internal/client/handler.go`, `go.mod`, `go.sum`, `THIRD_PARTY_LICENSES` | Apply bounded CEL grants after existing authorization decisions. Link CEL-Go v0.32.0 and regenerate bundled third-party licenses. | 4.3 | PRO-19.01, EXT-09 |
 | `internal/client/{client,handler}.go`, `internal/tools/test_helpers.go`, `internal/jwtverify/{token_verifier,token_verifier_jwt}.go`, `internal/proxy/{connect_handler,proxy,refresh_handler,subscribe_handler,subscribe_stream_handler}.go` | Read capability grants from verified tokens and trusted callback results, apply them to client operations, and handle refresh and unsubscribe. | 4.3 | PRO-17.01–02, ADR-0015 |
+| `internal/app/{app,engine,lifecycle,proxy}.go`, `internal/config/validate.go`, `internal/configtypes/{engine,namespace,types}.go`, `internal/client/handler.go`, `internal/jwtverify/token_verifier_jwt.go`, `internal/proxy/{connect_handler,proxy,sub_refresh_handler,subscribe_handler,subscribe_stream_handler}.go`, `internal/proxyproto/convert.go` | Connect signed and backend filters to the pinned broker and direct writers. Wire opt-in state and cache hooks at configuration, startup and shutdown. | 4.4 | PRO-16.01–02, PRO-25.01, EXT-19, ADR-0034 |
 
 ## 4. Attribution files to create at import
 

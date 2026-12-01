@@ -3,9 +3,11 @@
 package client
 
 import (
+	"sync"
 	"time"
 
 	"github.com/xantos008/centrifunahuy-na-go/internal/pro/capability"
+	"github.com/xantos008/centrifunahuy-na-go/internal/pro/streamfilter"
 	"github.com/xantos008/centrifunahuy-na-go/internal/subsource"
 )
 
@@ -14,9 +16,12 @@ type connectionCapsKey struct{}
 const subscriptionCapsKey = "cedrazeka.subscriptionCaps"
 
 type subscriptionGrant struct {
-	source   uint8
-	allow    capability.Mask
-	expireAt int64
+	// The direct reader and its refresh handler share this state only within one subscription generation.
+	stream    *streamfilter.State
+	refreshMu sync.Mutex
+	source    uint8
+	allow     capability.Mask
+	expireAt  int64
 }
 
 func connectionCaps(c Client) *capability.Set {
@@ -30,7 +35,7 @@ func connectionCaps(c Client) *capability.Set {
 
 // Each successful token subscription gets a distinct entry, even if its first
 // token has no grants. A refresh can update only that entry.
-func trackSubscription(c Client, channel string, source uint8, allow capability.Mask, expireAt int64) {
+func trackSubscription(c Client, channel string, grant *subscriptionGrant) {
 	storage, release := c.AcquireStorage()
 	defer release(storage)
 	grants, _ := storage[subscriptionCapsKey].(map[string]*subscriptionGrant)
@@ -38,7 +43,7 @@ func trackSubscription(c Client, channel string, source uint8, allow capability.
 		grants = make(map[string]*subscriptionGrant)
 		storage[subscriptionCapsKey] = grants
 	}
-	grants[channel] = &subscriptionGrant{source: source, allow: allow, expireAt: expireAt}
+	grants[channel] = grant
 }
 
 func subscriptionEntry(c Client, channel string) *subscriptionGrant {

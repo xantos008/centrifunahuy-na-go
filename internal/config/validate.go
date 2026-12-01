@@ -149,6 +149,9 @@ func (c Config) validate() error {
 		return fmt.Errorf("proxy name %s is reserved", DefaultProxyName)
 	}
 	proxyNames = append(proxyNames, DefaultProxyName) // channel options can use default proxy name.
+	if err := c.validateChannelState(); err != nil {
+		return err
+	}
 
 	if err := validateChannelOptions(c.Channel.WithoutNamespace, c.Channel.HistoryMetaTTL, proxyNames, c); err != nil {
 		return fmt.Errorf("in channel.without_namespace: %v", err)
@@ -302,6 +305,9 @@ func validateRpcNamespace(ns configtypes.RpcNamespace, rpcProxyNames []string) e
 }
 
 func validateChannelOptions(c configtypes.ChannelOptions, globalHistoryMetaTTL configtypes.Duration, proxyNames []string, cfg Config) error {
+	if c.StateProxyEnabled && !c.Presence {
+		return errors.New("state_proxy_enabled requires presence")
+	}
 	if err := validateSecondPrecisionDuration(c.HistoryTTL); err != nil {
 		return fmt.Errorf("in history_ttl: %v", err)
 	}
@@ -351,6 +357,16 @@ func validateChannelOptions(c configtypes.ChannelOptions, globalHistoryMetaTTL c
 
 	if !slices.Contains([]string{"", configtypes.PublicationDataFormatJSON, configtypes.PublicationDataFormatJSONObject, configtypes.PublicationDataFormatBinary}, c.PublicationDataFormat) {
 		return fmt.Errorf("unknown publication_data_format: \"%s\"", c.PublicationDataFormat)
+	}
+
+	cacheEmptyProxyName := CacheEmptyProxyName(c.CacheEmptyProxyName)
+	if !slices.Contains(proxyNames, cacheEmptyProxyName) {
+		return fmt.Errorf("cache empty proxy with name %q not found", cacheEmptyProxyName)
+	}
+	if c.CacheEmptyProxyEnabled {
+		if err := validateCacheEmptyProxy(cacheEmptyProxyName, cfg); err != nil {
+			return err
+		}
 	}
 
 	if c.SubscribeProxyName != "" && !slices.Contains(proxyNames, c.SubscribeProxyName) {

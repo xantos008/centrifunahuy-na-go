@@ -19,6 +19,7 @@ import (
 	"github.com/xantos008/centrifunahuy-na-go/internal/logging"
 	"github.com/xantos008/centrifunahuy-na-go/internal/pro/capability"
 	"github.com/xantos008/centrifunahuy-na-go/internal/pro/channelcel"
+	"github.com/xantos008/centrifunahuy-na-go/internal/pro/streamfilter"
 	"github.com/xantos008/centrifunahuy-na-go/internal/proxy"
 	"github.com/xantos008/centrifunahuy-na-go/internal/subsource"
 
@@ -42,6 +43,7 @@ type ProxyMap struct {
 	MapPublishProxies        map[string]proxy.MapPublishProxy
 	MapRemoveProxies         map[string]proxy.MapRemoveProxy
 	SharedPollRefreshProxies map[string]*proxy.SharedPollRefreshHandler
+	CacheEmptyProxies        map[string]proxy.CacheEmptyProxy
 
 	// UsesEmulatedHeaders is true when at least one configured proxy may forward
 	// client-supplied emulated headers (it has a non-empty emulated_headers list).
@@ -83,6 +85,7 @@ func (m *ProxyMap) Close() error {
 	closeProxies(m.MapPublishProxies, closeProxy)
 	closeProxies(m.MapRemoveProxies, closeProxy)
 	closeProxies(m.SharedPollRefreshProxies, closeProxy)
+	closeProxies(m.CacheEmptyProxies, closeProxy)
 	return errors.Join(errs...)
 }
 
@@ -290,6 +293,11 @@ func (h *Handler) Setup() error {
 		client.OnSubRefresh(func(event centrifuge.SubRefreshEvent, cb centrifuge.SubRefreshCallback) {
 			before := subscriptionEntry(client, event.Channel)
 			h.runConcurrentlyIfNeeded(client.Context(), concurrency, semaphore, func() {
+				// Keep direct writes and the library callback on the same refresh order.
+				if before != nil && before.stream != nil {
+					before.refreshMu.Lock()
+					defer before.refreshMu.Unlock()
+				}
 				reply, _, err := h.onSubRefresh(client, subRefreshProxyHandler, event, before)
 				cb(reply, err)
 			})
@@ -540,6 +548,7 @@ func (h *Handler) OnClientConnecting(
 			return centrifuge.ConnectReply{}, centrifuge.ErrorUnknownChannel
 		}
 		subscriptions[personalChannel] = centrifuge.SubscribeOptions{
+			ServerTagsFilter:            subscriptions[personalChannel].ServerTagsFilter,
 			EmitPresence:                chOpts.Presence,
 			EmitJoinLeave:               chOpts.JoinLeave,
 			PushJoinLeave:               chOpts.ForcePushJoinLeave,
@@ -822,11 +831,24 @@ func (h *Handler) onSubRefresh(c Client, subRefreshProxyHandler proxy.SubRefresh
 		return centrifuge.SubRefreshReply{}, SubRefreshExtra{}, centrifuge.DisconnectInvalidToken
 	}
 	if token.Options.ExpireAt == 0 || token.Options.ExpireAt > time.Now().Unix() {
+		if before != nil && before.stream != nil {
+			if err := before.stream.Update(token.Options.ServerTagsFilter); err != nil {
+				return centrifuge.SubRefreshReply{}, SubRefreshExtra{}, centrifuge.ErrorBadRequest
+			}
+		}
+		if before != nil && before.source == subsource.SubscriptionToken && token.Options.ServerTagsFilter != nil {
+			// The library checks the filter again after our callback. Reject
+			// malformed updates before replacing the token's operation grants.
+			if err := streamfilter.Check(token.Options.ServerTagsFilter); err != nil {
+				return centrifuge.SubRefreshReply{}, SubRefreshExtra{}, centrifuge.ErrorBadRequest
+			}
+		}
 		refreshSubscriptionGrant(c, e.Channel, before, token.Allow, token.Options.ExpireAt)
 	}
 	return centrifuge.SubRefreshReply{
-		ExpireAt: token.Options.ExpireAt,
-		Info:     token.Options.ChannelInfo,
+		ServerTagsFilter: token.Options.ServerTagsFilter,
+		ExpireAt:         token.Options.ExpireAt,
+		Info:             token.Options.ChannelInfo,
 	}, SubRefreshExtra{}, nil
 }
 
@@ -964,7 +986,7 @@ func (h *Handler) OnSubscribe(c Client, e centrifuge.SubscribeEvent, subscribePr
 		r, extra, err := subscribeProxyHandler(c, e, chOpts, getPerCallData(c))
 		subAllow = extra.Allow
 		if err == nil && subAllow != 0 {
-			trackSubscription(c, e.Channel, subsource.SubscribeProxy, subAllow, 0)
+			trackSubscription(c, e.Channel, &subscriptionGrant{source: subsource.SubscribeProxy, allow: subAllow})
 		}
 		if chOpts.SubRefreshProxyEnabled {
 			r.ClientSideRefresh = false
@@ -982,8 +1004,8 @@ func (h *Handler) OnSubscribe(c Client, e centrifuge.SubscribeEvent, subscribePr
 		pcd.SubscribeExtra = &proxy.SubscribeExtra{}
 		r, publishFunc, cancelFunc, err := subscribeStreamHandlerFunc(c, chOpts.SubscribeStreamBidirectional, e, chOpts, pcd)
 		subAllow = pcd.SubscribeExtra.Allow
-		if err == nil && subAllow != 0 {
-			trackSubscription(c, e.Channel, subsource.StreamProxy, subAllow, 0)
+		if err == nil && (pcd.SubscribeExtra.StreamFilter != nil || subAllow != 0) {
+			trackSubscription(c, e.Channel, &subscriptionGrant{source: subsource.StreamProxy, allow: subAllow, stream: pcd.SubscribeExtra.StreamFilter})
 		}
 		if cancelFunc != nil {
 			// Store cancel func for both unidirectional and bidirectional streams so that
@@ -1025,7 +1047,7 @@ func (h *Handler) OnSubscribe(c Client, e centrifuge.SubscribeEvent, subscribePr
 	}
 
 	if options.Source == subsource.SubscriptionToken {
-		trackSubscription(c, e.Channel, options.Source, subAllow, options.ExpireAt)
+		trackSubscription(c, e.Channel, &subscriptionGrant{source: options.Source, allow: subAllow, expireAt: options.ExpireAt})
 	}
 	applyNamespaceSubscribeOptions(&options, chOpts, e.Channel, e.Type)
 

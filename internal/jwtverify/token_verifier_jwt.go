@@ -30,6 +30,7 @@ import (
 	"github.com/rakutentech/jwk-go/okp"
 	"github.com/rs/zerolog/log"
 	"github.com/tidwall/gjson"
+	"google.golang.org/protobuf/encoding/protojson"
 )
 
 type VerifierConfig struct {
@@ -243,6 +244,7 @@ type SubscribeOptionOverride struct {
 
 // SubscribeOptions define per-subscription options.
 type SubscribeOptions struct {
+	ServerTagsFilter json.RawMessage `json:"server_tags_filter,omitempty"`
 	// Info defines custom channel information, zero value means no channel information.
 	Info json.RawMessage `json:"info,omitempty"`
 	// Base64Info is like Info but for binary.
@@ -253,6 +255,19 @@ type SubscribeOptions struct {
 	Base64Data string `json:"b64data,omitempty"`
 	// Override channel options can contain channel options overrides.
 	Override *SubscribeOptionOverride `json:"override,omitempty"`
+}
+
+// Decode the optional restriction after authentication. Centrifuge validates
+// the expression before installing it and on every subscription refresh.
+func subscriptionFilter(raw json.RawMessage) (*centrifuge.FilterNode, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil, nil
+	}
+	filter := new(centrifuge.FilterNode)
+	if err := protojson.Unmarshal(raw, filter); err != nil {
+		return nil, fmt.Errorf("%w: malformed server_tags_filter", ErrInvalidToken)
+	}
+	return filter, nil
 }
 
 type ConnectTokenClaims struct {
@@ -813,6 +828,10 @@ func (verifier *VerifierJWT) VerifyConnectToken(t string, skipVerify bool) (Conn
 
 	if len(claims.Subs) > 0 {
 		for ch, v := range claims.Subs {
+			filter, err := subscriptionFilter(v.ServerTagsFilter)
+			if err != nil {
+				return ConnectToken{}, err
+			}
 			_, _, chOpts, found, err := verifier.cfgContainer.ChannelOptions(ch)
 			if err != nil {
 				return ConnectToken{}, err
@@ -870,6 +889,7 @@ func (verifier *VerifierJWT) VerifyConnectToken(t string, skipVerify bool) (Conn
 				EnablePositioning:           positioning,
 				RecoveryMode:                recoveryMode,
 				Data:                        data,
+				ServerTagsFilter:            filter,
 				Source:                      subsource.ConnectionToken,
 				HistoryMetaTTL:              chOpts.HistoryMetaTTL.ToDuration(),
 				RecoveryMaxPublicationLimit: chOpts.RecoveryMaxPublicationLimit,
@@ -1061,12 +1081,17 @@ func (verifier *VerifierJWT) VerifySubscribeToken(t string, skipVerify bool) (Su
 			return SubscribeToken{}, err
 		}
 	}
+	filter, err := subscriptionFilter(claims.ServerTagsFilter)
+	if err != nil {
+		return SubscribeToken{}, err
+	}
 	st := SubscribeToken{
 		UserID:  claims.RegisteredClaims.Subject,
 		Channel: claims.Channel,
 		Client:  claims.Client,
 		Allow:   allow,
 		Options: centrifuge.SubscribeOptions{
+			ServerTagsFilter:  filter,
 			ExpireAt:          expireAt,
 			ChannelInfo:       info,
 			EmitPresence:      presence,

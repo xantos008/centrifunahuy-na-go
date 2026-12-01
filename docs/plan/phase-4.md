@@ -45,6 +45,10 @@ Connection capabilities now combine exact, wildcard and regex grants. Subscripti
 
 Step 4.3 acceptance is complete on the local phase branch. The supported match modes follow the pinned feature contract. The extra match mode in the public explorer remains an open research question. Step 4.4 covers publication filters and event hooks. [PRO-OQ-25](../research/open-questions.md) · [Operator guide](../operations/channel-authorization.md)
 
+## Step 4.4 progress
+
+Broker stream and map delivery use the pinned library's server tags filters. Cedrazeka additionally enforces the rule on direct gRPC stream writes, including token refresh. CS-SERVER-TAGS-FILTER-01 through -03 exercise live delivery, both recovery modes, map catch-up, delta negotiation, client history and both direct stream directions. CS-CHANNEL-STATE-01 observes two nodes, cancellation of a pending vacancy and a retried backend event. TestAppCacheEmpty observes the cache hook on actual WebSockets, including disconnect 3004. Redis store tests exercise node loss, fencing, retries and bounded retention. Step 4.4 acceptance is complete on the local phase branch. [Operator settings](../operations/publication-hooks.md)
+
 ## Phase exit
 
 Record results per row and keep open questions visible. Run the new PRO scenarios against Cedrazeka, with each expectation tied to its public source. Run the existing OSS differential and golden suites with default behavior and check their transcripts. Include the authorization matrix, CEL fuzz and exhaustion results, and multi-node propagation evidence in the single phase PR. [Compatibility suite](../testing/compatibility-suite.md)
