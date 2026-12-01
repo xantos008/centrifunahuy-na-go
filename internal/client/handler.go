@@ -17,6 +17,7 @@ import (
 	"github.com/xantos008/centrifunahuy-na-go/internal/configtypes"
 	"github.com/xantos008/centrifunahuy-na-go/internal/jwtverify"
 	"github.com/xantos008/centrifunahuy-na-go/internal/logging"
+	"github.com/xantos008/centrifunahuy-na-go/internal/pro/channelcel"
 	"github.com/xantos008/centrifunahuy-na-go/internal/proxy"
 	"github.com/xantos008/centrifunahuy-na-go/internal/subsource"
 
@@ -587,6 +588,9 @@ func (h *Handler) OnClientConnecting(
 					channelOk = true
 				} else if cfg.Client.Insecure {
 					channelOk = true
+				} else if chOpts.SubscribePolicy != nil {
+					meta, _ := storage[clientstorage.KeyMeta].(json.RawMessage)
+					channelOk = chOpts.SubscribePolicy.Allows(ctx, userID, ch, false, meta, chOpts.ChannelPattern.Vars(ch), labels)
 				}
 			}
 
@@ -660,6 +664,18 @@ func (h *Handler) OnClientConnecting(
 type RefreshExtra struct {
 	Subs      map[string]centrifuge.SubscribeOptions
 	CheckSubs bool
+}
+
+// Subscribe evaluates before a subscription exists. Other operations use
+// the client's live subscription state.
+func allowsChannelCEL(program *channelcel.Program, c Client, channel string, opts configtypes.ChannelOptions, checkSubscribed bool) bool {
+	if program == nil {
+		return false
+	}
+	storage, release := c.AcquireStorage()
+	meta, _ := storage[clientstorage.KeyMeta].(json.RawMessage)
+	release(storage)
+	return program.Allows(c.Context(), c.UserID(), channel, checkSubscribed && c.IsSubscribed(channel), meta, opts.ChannelPattern.Vars(channel), c.Labels())
 }
 
 func getPerCallData(c Client) proxy.PerCallData {
@@ -956,6 +972,9 @@ func (h *Handler) OnSubscribe(c Client, e centrifuge.SubscribeEvent, subscribePr
 	} else if cfg.Client.Insecure {
 		allowed = true
 		options.Source = subsource.ClientInsecure
+	} else if allowsChannelCEL(chOpts.SubscribePolicy, c, e.Channel, chOpts, false) {
+		allowed = true
+		options.Source = subsource.Expression
 	}
 
 	if !allowed {
@@ -1037,7 +1056,7 @@ func (h *Handler) OnPublish(c Client, e centrifuge.PublishEvent, publishProxyHan
 		allowed = true
 	}
 
-	if !allowed {
+	if !allowed && !allowsChannelCEL(chOpts.PublishPolicy, c, e.Channel, chOpts, true) {
 		log.Info().Str("channel", e.Channel).Str("client", c.ID()).Str("user", c.UserID()).Msg("attempt to publish without sufficient permission")
 		return centrifuge.PublishReply{}, centrifuge.ErrorPermissionDenied
 	}
@@ -1344,7 +1363,7 @@ func (h *Handler) OnPresence(c Client, e centrifuge.PresenceEvent) (centrifuge.P
 		return centrifuge.PresenceReply{}, centrifuge.ErrorNotAvailable
 	}
 
-	allowed := h.hasAccessToPresence(c, e.Channel, chOpts, false)
+	allowed := h.hasAccessToPresence(c, e.Channel, chOpts, false) || allowsChannelCEL(chOpts.PresencePolicy, c, e.Channel, chOpts, true)
 
 	if !allowed {
 		log.Info().Str("channel", e.Channel).Str("client", c.ID()).Str("user", c.UserID()).Msg("attempt to call presence without sufficient permission")
@@ -1372,7 +1391,7 @@ func (h *Handler) OnPresenceStats(c Client, e centrifuge.PresenceStatsEvent) (ce
 		return centrifuge.PresenceStatsReply{}, centrifuge.ErrorNotAvailable
 	}
 
-	allowed := h.hasAccessToPresence(c, e.Channel, chOpts, false)
+	allowed := h.hasAccessToPresence(c, e.Channel, chOpts, false) || allowsChannelCEL(chOpts.PresencePolicy, c, e.Channel, chOpts, true)
 
 	if !allowed {
 		log.Info().Str("channel", e.Channel).Str("client", c.ID()).Str("user", c.UserID()).Msg("attempt to call presence stats without sufficient permission")
@@ -1411,7 +1430,7 @@ func (h *Handler) OnHistory(c Client, e centrifuge.HistoryEvent) (centrifuge.His
 		return centrifuge.HistoryReply{}, centrifuge.ErrorNotAvailable
 	}
 
-	allowed := h.hasAccessToHistory(c, e.Channel, chOpts, false)
+	allowed := h.hasAccessToHistory(c, e.Channel, chOpts, false) || allowsChannelCEL(chOpts.HistoryPolicy, c, e.Channel, chOpts, true)
 
 	if !allowed {
 		log.Info().Str("channel", e.Channel).Str("client", c.ID()).Str("user", c.UserID()).Msg("attempt to call history without sufficient permission")

@@ -537,6 +537,7 @@ type ChannelProxyContainer struct {
 }
 
 type Channel struct {
+	Patterns bool `mapstructure:"patterns" json:"patterns" envconfig:"patterns" yaml:"patterns" toml:"patterns" doc:"Routes channels beginning with a slash to namespaces by pattern. Unmatched slash channels are unknown."`
 	// Proxy configuration for channel-related events. All types inside can be referenced by the name "default".
 	Proxy ChannelProxyContainer `mapstructure:"proxy" json:"proxy" envconfig:"proxy" toml:"proxy" yaml:"proxy" doc:"Default proxy configurations for channel-level events (subscribe, publish, sub_refresh, etc.). These are referenced by the name <<default>> in namespace configuration."`
 

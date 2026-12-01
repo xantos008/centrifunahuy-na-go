@@ -15,6 +15,7 @@ import (
 	"github.com/xantos008/centrifunahuy-na-go/internal/brand"
 	"github.com/xantos008/centrifunahuy-na-go/internal/config/envconfig"
 	"github.com/xantos008/centrifunahuy-na-go/internal/configtypes"
+	"github.com/xantos008/centrifunahuy-na-go/internal/pro/channelpattern"
 
 	"github.com/go-viper/mapstructure/v2"
 	"github.com/hashicorp/go-envparse"
@@ -128,6 +129,7 @@ type Config struct {
 	// "" for channels without namespace, with defaults applied. Set when the
 	// config is prepared for a Container, see ChannelOptionsRef.
 	namespaceOptions map[string]*configtypes.ChannelOptions
+	channelPatterns  *channelpattern.Router
 }
 
 type Meta struct {

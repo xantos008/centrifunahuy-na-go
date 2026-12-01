@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/xantos008/centrifunahuy-na-go/internal/configtypes"
+	"github.com/xantos008/centrifunahuy-na-go/internal/pro/channelcel"
+	"github.com/xantos008/centrifunahuy-na-go/internal/pro/channelpattern"
 	"github.com/xantos008/centrifunahuy-na-go/internal/tools"
 
 	"github.com/centrifugal/centrifuge"
@@ -21,6 +23,62 @@ var knownBrokers = []string{"memory", "nats", "redis", "redisnats", "postgres"}
 
 // Validate validates config and returns error if problems found.
 func (c Config) Validate() error {
+	return c.prepareValidated()
+}
+
+func (c *Config) prepareValidated() error {
+	if err := c.validate(); err != nil {
+		return err
+	}
+	if c.Channel.WithoutNamespace.Pattern != "" {
+		return errors.New("channel.without_namespace cannot define a pattern")
+	}
+	if err := compileChannelCEL(&c.Channel.WithoutNamespace); err != nil {
+		return fmt.Errorf("channel.without_namespace: %w", err)
+	}
+	c.channelPatterns = nil
+	if c.Channel.Patterns {
+		c.channelPatterns = new(channelpattern.Router)
+	}
+	namespaces := slices.Clone(c.Channel.Namespaces)
+	for i := range namespaces {
+		ns := &namespaces[i]
+		if err := compileChannelCEL(&ns.ChannelOptions); err != nil {
+			return fmt.Errorf("namespace %s: %w", ns.Name, err)
+		}
+		ns.Compiled.ChannelPattern = nil
+		if c.channelPatterns != nil && ns.Pattern != "" {
+			p, err := c.channelPatterns.Add(ns.Name, ns.Pattern)
+			if err != nil {
+				return fmt.Errorf("namespace %s: %w", ns.Name, err)
+			}
+			ns.Compiled.ChannelPattern = p
+		}
+	}
+	c.Channel.Namespaces = namespaces
+	return nil
+}
+
+func compileChannelCEL(opts *configtypes.ChannelOptions) error {
+	for _, field := range []struct {
+		name, source string
+		target       **channelcel.Program
+	}{
+		{"subscribe_cel", opts.SubscribeCEL, &opts.SubscribePolicy},
+		{"publish_cel", opts.PublishCEL, &opts.PublishPolicy},
+		{"history_cel", opts.HistoryCEL, &opts.HistoryPolicy},
+		{"presence_cel", opts.PresenceCEL, &opts.PresencePolicy},
+	} {
+		p, err := channelcel.Compile(field.source)
+		if err != nil {
+			return fmt.Errorf("%s: %w", field.name, err)
+		}
+		*field.target = p
+	}
+	return nil
+}
+
+func (c Config) validate() error {
 	if c.HTTP.H2CExternal && (c.HTTP.InternalPort == "" || strconv.Itoa(c.HTTP.Port) == c.HTTP.InternalPort) {
 		return fmt.Errorf("external_h2c requires custom separate internal_port to be configured")
 	}

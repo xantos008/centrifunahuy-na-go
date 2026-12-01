@@ -72,6 +72,8 @@ Rules (ADR-0002, user requirement E):
 | `internal/config/{config_test,validate}.go`, `internal/configtypes/types.go`, `internal/client/{handler,handler_test}.go` | Apply optional count and UTF-8 byte limits when a new connection presents its final labels. Load and validate the limit settings. | 4.1 | EXT-10, KD-24, ADR-0029 |
 | `internal/config/{envconfig/envconfig,validate}.go`, `internal/configtypes/{stringkeyvalue,types}.go`, `internal/confighelpers/{jwt,jwt_test}.go`, `internal/jwks/{manager,options}.go`, `internal/jwtverify/token_verifier_jwt.go` | Load client JWKS provider routes, verify against the selected keys and apply shared fetch restrictions to client verifiers. | 4.2 | PRO-10.02, EXT-06, KD-20 |
 | `internal/api/grpc.go`, `internal/app/{app,grpc,mux}.go`, `internal/config/validate.go`, `internal/configtypes/types.go`, `internal/jwtverify/token_verifier_jwt.go`, `internal/middleware/auth.go` | Add independent server API bearer verifiers, reuse JWKS signature verification and authenticate HTTP and gRPC calls. | 4.2 | PRO-12.01, EXT-06, KD-20 |
+| `internal/config/{config,container,validate}.go`, `internal/configtypes/{namespace,types}.go` | Validate and publish namespace pattern routes and CEL programs alongside channel options. | 4.3 | PRO-18.01, PRO-19.01, ADR-0015 |
+| `internal/client/handler.go`, `go.mod`, `go.sum`, `THIRD_PARTY_LICENSES` | Apply bounded CEL grants after existing authorization decisions. Link CEL-Go v0.32.0 and regenerate bundled third-party licenses. | 4.3 | PRO-19.01, EXT-09 |
 
 ## 4. Attribution files to create at import
 

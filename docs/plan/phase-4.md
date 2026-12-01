@@ -35,6 +35,12 @@ Client multi-JWKS and provider-specific mappings are implemented on the phase br
 
 Server API JWKS verifies signed bearer tokens independently for HTTP and gRPC. TestAppServerAPIJWKS exercises both transports with and without API keys, including scope checks, precedence, temporary key-fetch failures and recovery. Verifier tests cover the one-minute signature cache, key rotation and the one-second clock tolerance. Authentication on gRPC reflection is covered by stream interceptor tests. Step 4.2 acceptance is complete on the local phase branch. [Bearer configuration](../operations/server-api-jwks.md)
 
+## Step 4.3 progress
+
+The channel router resolves named patterns for client and server API lookups. The app tests cover precedence, permission denial, whole-channel regex matching and unknown channels. The config tests cover conflicts, fallback and captures across reload. The requested proxy extension has a separate wire design under EXT-18. [Channel authorization](../operations/channel-authorization.md) · [Proxy extension](../architecture/adr/0033-channel-pattern-vars-in-proxies.md)
+
+Compiled CEL grants now cover subscription, publication, history, presence and presence stats. The same subscribe policy can grant channels requested during connection establishment. Coverage includes precedence, pattern captures, metadata and labels, cancellation and work limits. Step 4.3 acceptance also requires connection and subscription capabilities.
+
 ## Phase exit
 
 Record results per row and keep open questions visible. Run the new PRO scenarios against Cedrazeka, with each expectation tied to its public source. Run the existing OSS differential and golden suites with default behavior and check their transcripts. Include the authorization matrix, CEL fuzz and exhaustion results, and multi-node propagation evidence in the single phase PR. [Compatibility suite](../testing/compatibility-suite.md)

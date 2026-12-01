@@ -28,7 +28,7 @@ func NewContainer(config Config) (*Container, error) {
 }
 
 func getPreparedConfig(config Config) (*Config, error) {
-	if err := config.Validate(); err != nil {
+	if err := config.prepareValidated(); err != nil {
 		return &config, err
 	}
 	config, err := buildCompiledRegexes(config)
@@ -135,9 +135,16 @@ func (n *Container) ChannelOptionsRef(ch string) (*configtypes.ChannelOptions, b
 // resolved when the config was prepared. It does not allocate.
 func (n *Container) channelOptions(ch string) (string, string, *configtypes.ChannelOptions, bool) {
 	cfg := n.configValue.Load().(*Config)
+	if cfg.channelPatterns != nil && strings.HasPrefix(ch, "/") {
+		p := cfg.channelPatterns.Match(ch)
+		if p == nil {
+			return "", ch, &noChannelOptions, false
+		}
+		return p.Namespace, ch, cfg.namespaceOptions[p.Namespace], true
+	}
 	nsName, rest := n.namespaceName(cfg, ch)
 	chOpts, ok := cfg.namespaceOptions[nsName]
-	if !ok {
+	if !ok || (cfg.channelPatterns != nil && chOpts.Compiled.ChannelPattern != nil) {
 		return nsName, rest, &noChannelOptions, false
 	}
 	return nsName, rest, chOpts, true
