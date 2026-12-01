@@ -1,0 +1,54 @@
+{
+  "client": {
+    "allowed_origins": ["*"],
+    "ping_interval": "10m",
+    "presence_update_interval": "1s",
+    "token": {
+      "hmac_secret_key": "compat-test-hmac-secret-not-a-real-secret"
+    }
+  },
+  "http_api": {
+    "key": "compat-test-api-key"
+  },
+  "health": {
+    "enabled": true
+  },
+  "channel": {
+    "without_namespace": {
+      "allow_subscribe_for_client": true,
+      "history_size": 4,
+      "history_ttl": "1m"
+    }
+  },
+  "broker": {
+    "enabled": true,
+    "type": "postgres",
+    "postgres": {
+      "dsn": "postgres://compat:compat-test-pg-password@postgres:5432/compat?sslmode=disable",
+      "table_prefix": "compat_revoke"
+    }
+  },
+  "controller": {
+    "enabled": true,
+    "type": "postgres",
+    "postgres": {
+      "dsn": "postgres://compat:compat-test-pg-password@postgres:5432/compat?sslmode=disable",
+      "table_prefix": "compat_revoke"
+    }
+  },
+  "database": {
+    "enabled": true,
+    "postgresql": {
+      "dsn": "postgres://compat:compat-test-pg-password@postgres:5432/compat?sslmode=disable"
+    }
+  },
+  "user_block": {
+    "storage_type": "database"
+  },
+  "token_revoke": {
+    "storage_type": "database"
+  },
+  "user_tokens_invalidate": {
+    "storage_type": "database"
+  }
+}

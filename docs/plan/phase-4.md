@@ -55,6 +55,12 @@ CS-CONNECTION-TARGETS-01 observes actual WebSocket recipients on two Redis-backe
 
 CS-USER-STATUS-01 and -02 cover online renewal, activity, deletion, TTL, and optional state across client RPC, legacy HTTP, modern HTTP and gRPC. Redis tests exercise two independent application shards and batch operations across distinct slots on a three-primary Redis Cluster. Step 4.5 acceptance is complete on the local phase branch. Step 4.6 covers blocking and revocation. [Connection settings](../operations/connections.md) · [User status settings](../operations/user-status.md)
 
+## Step 4.6 progress
+
+CS-ACCESS-REVOKE-01 through -04 exercise memory, Redis and PostgreSQL on pairs of nodes. They cover blocking and unblocking, token ID revocation, connection and channel-specific issuance cutoffs, live expiry and refresh. Restarting both nodes clears memory rules and preserves durable rules. The owner selected independent opt-ins and a required nonempty subject for invalidation. The default method surface is covered by the OSS API comparison. [Operator settings](../operations/access-revocation.md) · [KD-36](../compatibility/known-differences.md)
+
+The scoped race tests, both module vulnerability scans and the pinned library comparison passed. The library comparison reproduced all 1,531 baseline outcomes, including five expected skips. Thirty-second fuzz runs passed for CEL policy, channel routing and memory survey messages. On an Apple M3 Pro with Go 1.27.4 and `GOMAXPROCS=1`, five paired runs against step 4.5 reproduced the default connect, refresh and subscribe-token allocation counts (15, 12 and 13). Median times were 1,687/1,728, 1,587/1,729 and 1,925/1,837 ns/op respectively, with overlapping sample ranges.
+
 ## Phase exit
 
 Record results per row and keep open questions visible. Run the new PRO scenarios against Cedrazeka, with each expectation tied to its public source. Run the existing OSS differential and golden suites with default behavior and check their transcripts. Include the authorization matrix, CEL fuzz and exhaustion results, and multi-node propagation evidence in the single phase PR. [Compatibility suite](../testing/compatibility-suite.md)

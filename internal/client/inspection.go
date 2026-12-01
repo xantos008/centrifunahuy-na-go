@@ -17,11 +17,12 @@ const connectionAppKey = "cedrazeka.clientApp"
 
 type clientApp struct{ name, version string }
 
-func (h *Handler) inspectedSubscriptionToken(id jwtverify.TokenIdentity) *apiproto.SubscriptionTokenInfo {
-	if !h.cfgContainer.ConfigRef().Connections.Enabled {
+func (h *Handler) inspectedSubscriptionToken(id jwtverify.TokenIdentity) *jwtverify.TokenIdentity {
+	if !h.recordsIdentity() {
 		return nil
 	}
-	return &apiproto.SubscriptionTokenInfo{Uid: id.UID, IssuedAt: id.IssuedAt}
+	token := id
+	return &token
 }
 
 // InspectConnection returns the server-visible state of one client. Labels
@@ -50,7 +51,7 @@ func InspectConnection(c *centrifuge.Client) *apiproto.ConnectionInfo {
 			if state.SubscriptionTokens == nil {
 				state.SubscriptionTokens = make(map[string]*apiproto.SubscriptionTokenInfo)
 			}
-			state.SubscriptionTokens[channel] = entry.token
+			state.SubscriptionTokens[channel] = &apiproto.SubscriptionTokenInfo{Uid: entry.token.UID, IssuedAt: entry.token.IssuedAt}
 		}
 	}
 	return &apiproto.ConnectionInfo{

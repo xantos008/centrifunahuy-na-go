@@ -73,6 +73,16 @@ func (s *Handler) Routes() map[string]http.HandlerFunc {
 		routes["/get_user_status"] = s.handleGetUserStatus
 		routes["/delete_user_status"] = s.handleDeleteUserStatus
 	}
+	if s.api.blockUserEnabled() {
+		routes["/block_user"] = s.handleBlockUser
+		routes["/unblock_user"] = s.handleUnblockUser
+	}
+	if s.api.revokeTokenEnabled() {
+		routes["/revoke_token"] = s.handleRevokeToken
+	}
+	if s.api.invalidateUserTokensEnabled() {
+		routes["/invalidate_user_tokens"] = s.handleInvalidateUserTokens
+	}
 	return routes
 }
 

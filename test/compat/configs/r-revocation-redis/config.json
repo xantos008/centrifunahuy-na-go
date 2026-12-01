@@ -1,0 +1,51 @@
+{
+  "client": {
+    "allowed_origins": ["*"],
+    "ping_interval": "10m",
+    "presence_update_interval": "1s",
+    "token": {
+      "hmac_secret_key": "compat-test-hmac-secret-not-a-real-secret"
+    }
+  },
+  "http_api": {
+    "key": "compat-test-api-key"
+  },
+  "health": {
+    "enabled": true
+  },
+  "channel": {
+    "without_namespace": {
+      "allow_subscribe_for_client": true,
+      "history_size": 4,
+      "history_ttl": "1m"
+    }
+  },
+  "engine": {
+    "type": "redis",
+    "redis": {
+      "address": ["redis://compat:compat-test-redis-password@redis:6379"],
+      "prefix": "compat_revoke_redis"
+    }
+  },
+  "user_block": {
+    "storage_type": "redis",
+    "redis": {
+      "address": ["redis://compat:compat-test-redis-password@redis:6379"],
+      "prefix": "compat_revoke"
+    }
+  },
+  "token_revoke": {
+    "storage_type": "redis",
+    "redis": {
+      "address": ["redis://compat:compat-test-redis-password@redis:6379"],
+      "prefix": "compat_revoke"
+    }
+  },
+  "user_tokens_invalidate": {
+    "storage_type": "redis",
+    "redis": {
+      "address": ["redis://compat:compat-test-redis-password@redis:6379"],
+      "prefix": "compat_revoke"
+    }
+  }
+}

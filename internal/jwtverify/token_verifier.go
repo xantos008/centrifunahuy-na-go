@@ -15,10 +15,11 @@ type Verifier interface {
 	VerifySubscribeToken(token string, skipVerify bool) (SubscribeToken, error)
 }
 
-// TokenIdentity contains only the registered claims used for session inspection.
+// TokenIdentity contains only the registered claims used for session inspection and revocation.
 type TokenIdentity struct {
-	UID      string
-	IssuedAt int64
+	UID         string
+	IssuedAt    int64
+	HasIssuedAt bool
 }
 
 type ConnectToken struct {

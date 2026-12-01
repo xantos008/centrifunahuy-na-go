@@ -988,6 +988,7 @@ func (verifier *VerifierJWT) VerifyConnectToken(t string, skipVerify bool) (Conn
 func tokenIdentity(claims jwt.RegisteredClaims) TokenIdentity {
 	id := TokenIdentity{UID: claims.ID}
 	if claims.IssuedAt != nil {
+		id.HasIssuedAt = true
 		id.IssuedAt = claims.IssuedAt.Unix()
 	}
 	return id

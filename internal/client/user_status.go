@@ -66,16 +66,6 @@ func (h *Handler) updateUserStatus(c Client, event centrifuge.RPCEvent) (centrif
 	return centrifuge.RPCReply{Data: []byte("{}")}, nil
 }
 
-func (s *onlineStatus) watch(client *centrifuge.Client) {
-	user := client.UserID()
-	if !userstatus.ValidUser(user) {
-		return
-	}
-	queue := func() { s.enqueue(client.Context(), user) }
-	client.OnAlive(queue)
-	queue()
-}
-
 func (s *onlineStatus) enqueue(ctx context.Context, user string) {
 	if ctx.Err() != nil {
 		return

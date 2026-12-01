@@ -277,3 +277,7 @@ When running an additional local Compose stack, set `COMPAT_COMPOSE_FILE` and `C
 ### Phase 4.5 connection targeting and user status
 
 On the Redis profile, two dedicated Cedrazeka nodes share a prefix and enable connection inspection and user status. CS-CONNECTION-TARGETS-01 checks observed WebSocket recipients, anonymous and unrelated clients, CEL and label selection, and signed token summaries. CS-USER-STATUS-01 observes client activity, disabled RPC, online renewal, expiry and deletion from opposite nodes. CS-USER-STATUS-02 checks optional state through gRPC and both HTTP API forms. These three scenarios assert the public PRO contract directly in diff and golden modes. CS-API-03 continues to check the disabled HTTP and gRPC routes against the OSS reference on memory.
+
+### Phase 4.6 blocking and revocation
+
+CS-ACCESS-REVOKE-01 through -04 run on two dedicated Cedrazeka nodes per store. The Redis controller profile exercises process memory and Redis rules. The PostgreSQL profile exercises database rules. The scenarios check block/unblock and unrelated delivery, connection and subscription JWTs on admission and refresh, established clients, exact channel cutoffs, missing subjects, and the result of restarting both nodes. The dedicated targets keep these changes out of the default OSS comparisons. The expectations come from the pinned contract and client codes. [Scenarios](../../test/compat/scenarios/revocation_test.go) · [Sources](../research/source-register.md)

@@ -46,6 +46,9 @@ func NewCaller(node *centrifuge.Node, connectionsEnabled bool) *Caller {
 	return c
 }
 
+// Register installs a cluster operation during app setup, before Node.Run.
+func (c *Caller) Register(op string, h Handler) { c.handlers[op] = h }
+
 const (
 	InternalError  uint32 = 1
 	InvalidRequest uint32 = 2

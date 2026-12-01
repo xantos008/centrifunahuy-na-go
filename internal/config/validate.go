@@ -30,6 +30,9 @@ func (c *Config) prepareValidated() error {
 	if err := c.prepareUserStatus(); err != nil {
 		return err
 	}
+	if err := c.validateRevocation(); err != nil {
+		return err
+	}
 	if err := c.validate(); err != nil {
 		return err
 	}

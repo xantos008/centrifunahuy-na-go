@@ -34,6 +34,18 @@ func (s *grpcAPIService) {{ .RequestCapitalized }}(ctx context.Context, req *{{ 
 	if s.api.userStatusStore == nil {
 		return s.UnimplementedCentrifugoApiServer.{{ .RequestCapitalized }}(ctx, req)
 	}
+{{- else if or (eq .RequestCapitalized "BlockUser") (eq .RequestCapitalized "UnblockUser") }}
+	if !s.api.blockUserEnabled() {
+		return s.UnimplementedCentrifugoApiServer.{{ .RequestCapitalized }}(ctx, req)
+	}
+{{- else if eq .RequestCapitalized "RevokeToken" }}
+	if !s.api.revokeTokenEnabled() {
+		return s.UnimplementedCentrifugoApiServer.RevokeToken(ctx, req)
+	}
+{{- else if eq .RequestCapitalized "InvalidateUserTokens" }}
+	if !s.api.invalidateUserTokensEnabled() {
+		return s.UnimplementedCentrifugoApiServer.InvalidateUserTokens(ctx, req)
+	}
 {{- end }}
 	resp := s.api.{{ .RequestCapitalized }}(ctx, req)
 {{- if ne .RequestCapitalized "Batch" }}

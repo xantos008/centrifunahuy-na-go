@@ -369,6 +369,43 @@ services:
     volumes: ["./configs/r-connections:/etc/compat:ro", "./.build:/opt/cedrazeka:ro"]
     ports: ["127.0.0.1:28105:8000"]
 
+  sut-revocation-memory:
+    <<: *sut
+    profiles: [r]
+    command: ["/opt/cedrazeka/cedrazeka", "-c", "/etc/compat/config.json"]
+    volumes: ["./configs/r-revocation-memory:/etc/compat:ro", "./.build:/opt/cedrazeka:ro"]
+    ports: ["127.0.0.1:28006:8000"]
+  sut-revocation-memory-b:
+    <<: *sut
+    profiles: [r]
+    command: ["/opt/cedrazeka/cedrazeka", "-c", "/etc/compat/config.json"]
+    volumes: ["./configs/r-revocation-memory:/etc/compat:ro", "./.build:/opt/cedrazeka:ro"]
+    ports: ["127.0.0.1:28106:8000"]
+  sut-revocation-redis:
+    <<: *sut
+    profiles: [r]
+    command: ["/opt/cedrazeka/cedrazeka", "-c", "/etc/compat/config.json"]
+    volumes: ["./configs/r-revocation-redis:/etc/compat:ro", "./.build:/opt/cedrazeka:ro"]
+    ports: ["127.0.0.1:28007:8000"]
+  sut-revocation-redis-b:
+    <<: *sut
+    profiles: [r]
+    command: ["/opt/cedrazeka/cedrazeka", "-c", "/etc/compat/config.json"]
+    volumes: ["./configs/r-revocation-redis:/etc/compat:ro", "./.build:/opt/cedrazeka:ro"]
+    ports: ["127.0.0.1:28107:8000"]
+  sut-revocation-postgres:
+    <<: *sut
+    profiles: [p]
+    command: ["/opt/cedrazeka/cedrazeka", "-c", "/etc/compat/config.json"]
+    volumes: ["./configs/p-revocation:/etc/compat:ro", "./.build:/opt/cedrazeka:ro"]
+    ports: ["127.0.0.1:28008:8000"]
+  sut-revocation-postgres-b:
+    <<: *sut
+    profiles: [p]
+    command: ["/opt/cedrazeka/cedrazeka", "-c", "/etc/compat/config.json"]
+    volumes: ["./configs/p-revocation:/etc/compat:ro", "./.build:/opt/cedrazeka:ro"]
+    ports: ["127.0.0.1:28108:8000"]
+
   redis-ref:
     <<: *redis
     networks: {ref-net: {aliases: [redis]}}

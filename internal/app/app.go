@@ -27,6 +27,7 @@ import (
 	"github.com/xantos008/centrifunahuy-na-go/internal/logging"
 	"github.com/xantos008/centrifunahuy-na-go/internal/metrics"
 	"github.com/xantos008/centrifunahuy-na-go/internal/notify"
+	"github.com/xantos008/centrifunahuy-na-go/internal/pro/revocation"
 	"github.com/xantos008/centrifunahuy-na-go/internal/service"
 	"github.com/xantos008/centrifunahuy-na-go/internal/survey"
 	"github.com/xantos008/centrifunahuy-na-go/internal/telemetry"
@@ -77,6 +78,7 @@ type App struct {
 	grpcAPIVerifier      *jwtverify.ServerAPIVerifier
 	clientHandler        *client.Handler
 	survey               *survey.Caller
+	revocation           *revocation.Manager
 	httpAPIExecutor      *api.Executor
 	grpcAPIExecutor      *api.Executor
 	consumingAPIExecutor *api.Executor
@@ -570,6 +572,9 @@ func (a *App) setupHandlers() error {
 		a.clientHandler.SetRPCExtension(cfg.RPC.Ping.Method, func(c client.Client, e centrifuge.RPCEvent) (centrifuge.RPCReply, error) {
 			return centrifuge.RPCReply{}, nil
 		})
+	}
+	if err := a.configureRevocation(); err != nil {
+		return a.fatal(err, "error configuring revocation")
 	}
 	if err := a.configureUserStatus(); err != nil {
 		return a.fatal(err, "error configuring user status")

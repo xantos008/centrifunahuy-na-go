@@ -9,9 +9,9 @@ import (
 	"io"
 	"reflect"
 	"sync"
+	"sync/atomic"
 	"time"
 
-	"github.com/xantos008/centrifunahuy-na-go/internal/apiproto"
 	"github.com/xantos008/centrifunahuy-na-go/internal/clientcontext"
 	"github.com/xantos008/centrifunahuy-na-go/internal/clientstorage"
 	"github.com/xantos008/centrifunahuy-na-go/internal/config"
@@ -20,6 +20,7 @@ import (
 	"github.com/xantos008/centrifunahuy-na-go/internal/logging"
 	"github.com/xantos008/centrifunahuy-na-go/internal/pro/capability"
 	"github.com/xantos008/centrifunahuy-na-go/internal/pro/channelcel"
+	"github.com/xantos008/centrifunahuy-na-go/internal/pro/revocation"
 	"github.com/xantos008/centrifunahuy-na-go/internal/pro/streamfilter"
 	"github.com/xantos008/centrifunahuy-na-go/internal/proxy"
 	"github.com/xantos008/centrifunahuy-na-go/internal/subsource"
@@ -105,6 +106,9 @@ type Handler struct {
 	proxyMap         *ProxyMap
 	rpcExtension     map[string]RPCExtensionFunc
 	onlineStatus     *onlineStatus
+	revocation       *revocation.Manager
+	reviewClients    chan *centrifuge.Client
+	reviewOverflow   atomic.Bool
 
 	trackSigMu              sync.RWMutex
 	trackSigVerifier        *trackSignatureVerifier
@@ -244,8 +248,8 @@ func (h *Handler) Setup() error {
 	concurrency := cfg.Client.Concurrency
 
 	h.node.OnConnect(func(client *centrifuge.Client) {
-		if h.onlineStatus != nil {
-			h.onlineStatus.watch(client)
+		if h.onlineStatus != nil || h.revocation != nil {
+			h.watchAccess(client)
 		}
 
 		var semaphore chan struct{}
@@ -299,7 +303,7 @@ func (h *Handler) Setup() error {
 			before := subscriptionEntry(client, event.Channel)
 			h.runConcurrentlyIfNeeded(client.Context(), concurrency, semaphore, func() {
 				// Keep direct writes and the library callback on the same refresh order.
-				if before != nil && before.stream != nil {
+				if before != nil && (before.stream != nil || h.revocation != nil) {
 					before.refreshMu.Lock()
 					defer before.refreshMu.Unlock()
 				}
@@ -467,7 +471,12 @@ func (h *Handler) OnClientConnecting(
 			credentials.ExpireAt = 0
 		}
 
-		if cfg.Connections.Enabled {
+		if h.revocation != nil {
+			if err := h.checkToken(token.UserID, "", token.Identity, centrifuge.ErrorTokenExpired); err != nil {
+				return centrifuge.ConnectReply{}, err
+			}
+		}
+		if h.recordsIdentity() {
 			storage[identityStorageKey] = token.Identity
 		}
 		subscriptions = token.Subs
@@ -522,6 +531,17 @@ func (h *Handler) OnClientConnecting(
 		processClientChannels = true
 	}
 
+	if h.revocation != nil {
+		effective := credentials
+		if effective == nil {
+			effective, _ = centrifuge.GetCredentials(ctx)
+		}
+		if effective != nil {
+			if err := h.checkBlock(effective.UserID); err != nil {
+				return centrifuge.ConnectReply{}, err
+			}
+		}
+	}
 	// Handle single connection enforcement before establishing connection.
 	if credentials != nil && cfg.Client.SubscribeToUserPersonalChannel.Enabled && cfg.Client.SubscribeToUserPersonalChannel.SingleConnection && credentials.UserID != "" {
 		personalChannel := h.cfgContainer.PersonalChannel(credentials.UserID)
@@ -738,6 +758,19 @@ func setStorageMeta(c Client, meta json.RawMessage) {
 
 // OnRefresh ...
 func (h *Handler) OnRefresh(c Client, e centrifuge.RefreshEvent, refreshProxyHandler proxy.RefreshHandlerFunc) (centrifuge.RefreshReply, RefreshExtra, error) {
+	if h.revocation != nil {
+		if err := h.checkBlock(c.UserID()); err != nil {
+			return centrifuge.RefreshReply{}, RefreshExtra{}, err
+		}
+		if refreshProxyHandler != nil {
+			storage, release := c.AcquireStorage()
+			id, _ := storage[identityStorageKey].(jwtverify.TokenIdentity)
+			release(storage)
+			if err := h.checkToken(c.UserID(), "", id, centrifuge.DisconnectExpired); err != nil {
+				return centrifuge.RefreshReply{}, RefreshExtra{}, err
+			}
+		}
+	}
 	if refreshProxyHandler != nil {
 		r, extra, err := refreshProxyHandler(c, e, getPerCallData(c))
 		if err == nil && extra.CheckCaps && !connectionCaps(c).Equal(extra.Caps) {
@@ -767,7 +800,12 @@ func (h *Handler) OnRefresh(c Client, e centrifuge.RefreshEvent, refreshProxyHan
 	if !connectionCaps(c).Equal(token.Caps) {
 		return centrifuge.RefreshReply{}, RefreshExtra{}, centrifuge.DisconnectInsufficientState
 	}
-	inspect := h.cfgContainer.ConfigRef().Connections.Enabled
+	if h.revocation != nil {
+		if err := h.checkToken(c.UserID(), "", token.Identity, centrifuge.DisconnectExpired); err != nil {
+			return centrifuge.RefreshReply{}, RefreshExtra{}, err
+		}
+	}
+	inspect := h.recordsIdentity()
 	if inspect || token.Meta != nil {
 		storage, release := c.AcquireStorage()
 		if inspect {
@@ -804,6 +842,21 @@ func (h *Handler) OnSubRefresh(c Client, subRefreshProxyHandler proxy.SubRefresh
 }
 
 func (h *Handler) onSubRefresh(c Client, subRefreshProxyHandler proxy.SubRefreshHandlerFunc, e centrifuge.SubRefreshEvent, before *subscriptionGrant) (centrifuge.SubRefreshReply, SubRefreshExtra, error) {
+	if h.revocation != nil {
+		if err := h.checkBlock(c.UserID()); err != nil {
+			return centrifuge.SubRefreshReply{}, SubRefreshExtra{}, err
+		}
+		if e.Token == "" && subRefreshProxyHandler != nil && before != nil {
+			st, release := c.AcquireStorage()
+			tok := before.token
+			release(st)
+			if tok != nil {
+				if err := h.checkToken(c.UserID(), e.Channel, *tok, centrifuge.DisconnectSubExpired); err != nil {
+					return centrifuge.SubRefreshReply{}, SubRefreshExtra{}, err
+				}
+			}
+		}
+	}
 	if e.Token == "" && subRefreshProxyHandler != nil {
 		_, _, chOpts, found, err := h.cfgContainer.ChannelOptions(e.Channel)
 		if err != nil {
@@ -848,6 +901,11 @@ func (h *Handler) onSubRefresh(c Client, subRefreshProxyHandler proxy.SubRefresh
 	if token.Client != "" && c.ID() != token.Client {
 		log.Info().Str("channel", e.Channel).Str("token_client", token.Client).Str("client", c.ID()).Str("user", c.UserID()).Msg("sub refresh token client mismatch")
 		return centrifuge.SubRefreshReply{}, SubRefreshExtra{}, centrifuge.DisconnectInvalidToken
+	}
+	if h.revocation != nil {
+		if err := h.checkToken(c.UserID(), e.Channel, token.Identity, centrifuge.DisconnectSubExpired); err != nil {
+			return centrifuge.SubRefreshReply{}, SubRefreshExtra{}, err
+		}
 	}
 	if token.Options.ExpireAt == 0 || token.Options.ExpireAt > time.Now().Unix() {
 		if before != nil && before.stream != nil {
@@ -901,6 +959,12 @@ type SubscribeExtra struct {
 func (h *Handler) OnSubscribe(c Client, e centrifuge.SubscribeEvent, subscribeProxyHandler proxy.SubscribeHandlerFunc, subscribeStreamHandlerFunc proxy.SubscribeStreamHandlerFunc) (centrifuge.SubscribeReply, SubscribeExtra, error) {
 	cfg := h.cfgContainer.ConfigRef()
 
+	if h.revocation != nil {
+		if err := h.checkBlock(c.UserID()); err != nil {
+			return centrifuge.SubscribeReply{}, SubscribeExtra{}, err
+		}
+	}
+
 	if e.Channel == "" {
 		log.Info().Str("channel", e.Channel).Str("client", c.ID()).Str("user", c.UserID()).Msg("subscribe empty channel")
 		return centrifuge.SubscribeReply{}, SubscribeExtra{}, centrifuge.ErrorUnknownChannel
@@ -953,7 +1017,7 @@ func (h *Handler) OnSubscribe(c Client, e centrifuge.SubscribeEvent, subscribePr
 	// forceSubscribed here because all checks are passed when they are called but
 	// connection is not yet subscribed in Centrifuge registry.
 	var subAllow capability.Mask
-	var subIdentity *apiproto.SubscriptionTokenInfo
+	var subIdentity *jwtverify.TokenIdentity
 	historyAllowed := func() bool { return subAllow&capability.Hst != 0 || h.hasAccessToHistory(c, e.Channel, chOpts, true) }
 	presenceAllowed := func() bool { return subAllow&capability.Prs != 0 || h.hasAccessToPresence(c, e.Channel, chOpts, true) }
 
@@ -990,6 +1054,11 @@ func (h *Handler) OnSubscribe(c Client, e centrifuge.SubscribeEvent, subscribePr
 		if token.Client != "" && c.ID() != token.Client {
 			log.Info().Str("channel", e.Channel).Str("token_client", token.Client).Str("client", c.ID()).Str("user", c.UserID()).Msg("token client mismatch")
 			return centrifuge.SubscribeReply{}, SubscribeExtra{}, centrifuge.DisconnectInvalidToken
+		}
+		if h.revocation != nil {
+			if err := h.checkToken(c.UserID(), e.Channel, token.Identity, centrifuge.ErrorTokenExpired); err != nil {
+				return centrifuge.SubscribeReply{}, SubscribeExtra{}, err
+			}
 		}
 		options = token.Options
 		subIdentity = h.inspectedSubscriptionToken(token.Identity)

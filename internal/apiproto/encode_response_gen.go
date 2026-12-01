@@ -102,6 +102,26 @@ func (e *JSONResponseEncoder) EncodeDeleteUserStatus(response *DeleteUserStatusR
 	return json.Marshal(response)
 }
 
+// EncodeBlockUser ...
+func (e *JSONResponseEncoder) EncodeBlockUser(response *BlockUserResponse) ([]byte, error) {
+	return json.Marshal(response)
+}
+
+// EncodeUnblockUser ...
+func (e *JSONResponseEncoder) EncodeUnblockUser(response *UnblockUserResponse) ([]byte, error) {
+	return json.Marshal(response)
+}
+
+// EncodeRevokeToken ...
+func (e *JSONResponseEncoder) EncodeRevokeToken(response *RevokeTokenResponse) ([]byte, error) {
+	return json.Marshal(response)
+}
+
+// EncodeInvalidateUserTokens ...
+func (e *JSONResponseEncoder) EncodeInvalidateUserTokens(response *InvalidateUserTokensResponse) ([]byte, error) {
+	return json.Marshal(response)
+}
+
 // EncodeMapPublish ...
 func (e *JSONResponseEncoder) EncodeMapPublish(response *MapPublishResponse) ([]byte, error) {
 	return json.Marshal(response)

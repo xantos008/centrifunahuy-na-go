@@ -240,6 +240,44 @@ func (s *Session) Compose(action, base string, args ...string) string {
 	return out
 }
 
+// RestartNodes stops all of the addressed servers before starting any of them.
+func (s *Session) RestartNodes(peers ...*Session) {
+	s.T.Helper()
+	nodes := append([]*Session{s}, peers...)
+	services := make([]string, 0, len(nodes))
+	for _, node := range nodes {
+		if side(node.Target.Name) != side(s.Target.Name) {
+			s.T.Fatalf("cannot restart peers from different sides")
+		}
+		if err := checkComposeEndpoint(node.Target, "restart"); err != nil {
+			s.T.Fatal(err)
+		}
+		services = append(services, node.Target.Name)
+	}
+	start := append([]string{"start"}, services...)
+	started := false
+	s.T.Cleanup(func() {
+		if !started {
+			if _, err := compose(start...); err != nil {
+				s.T.Error(err)
+			}
+		}
+	})
+	if _, err := compose(append([]string{"stop"}, services...)...); err != nil {
+		s.T.Fatal(err)
+	}
+	if _, err := compose(start...); err != nil {
+		s.T.Fatal(err)
+	}
+	started = true
+	for _, node := range nodes {
+		if err := WaitReady(node.Target, 30*time.Second); err != nil {
+			s.T.Fatal(err)
+		}
+	}
+	s.Note("restart " + strings.Join(services, ", "))
+}
+
 func checkComposeEndpoint(node Target, action string) error {
 	binding, err := compose("port", node.Name, "8000")
 	if err != nil {

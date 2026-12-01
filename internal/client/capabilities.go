@@ -6,7 +6,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/xantos008/centrifunahuy-na-go/internal/apiproto"
 	"github.com/xantos008/centrifunahuy-na-go/internal/jwtverify"
 	"github.com/xantos008/centrifunahuy-na-go/internal/pro/capability"
 	"github.com/xantos008/centrifunahuy-na-go/internal/pro/streamfilter"
@@ -24,7 +23,7 @@ type subscriptionGrant struct {
 	source    uint8
 	allow     capability.Mask
 	expireAt  int64
-	token     *apiproto.SubscriptionTokenInfo
+	token     *jwtverify.TokenIdentity
 }
 
 func connectionCaps(c Client) *capability.Set {

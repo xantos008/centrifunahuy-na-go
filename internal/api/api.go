@@ -34,6 +34,7 @@ type Executor struct {
 	rpcExtension    map[string]RPCHandler
 	surveyCaller    SurveyCaller
 	userStatusStore UserStatusStore
+	revocation      revocationManager
 }
 
 // SurveyCaller can do surveys.
@@ -142,6 +143,22 @@ func (h *Executor) processCmd(ctx context.Context, cmd *Command, i int, replies 
 		method = "delete_user_status"
 		res := h.DeleteUserStatus(ctx, cmd.DeleteUserStatus)
 		replies[i].DeleteUserStatus, replies[i].Error = res.Result, res.Error
+	} else if cmd.BlockUser != nil && h.blockUserEnabled() {
+		method = "block_user"
+		res := h.BlockUser(ctx, cmd.BlockUser)
+		replies[i].BlockUser, replies[i].Error = res.Result, res.Error
+	} else if cmd.UnblockUser != nil && h.blockUserEnabled() {
+		method = "unblock_user"
+		res := h.UnblockUser(ctx, cmd.UnblockUser)
+		replies[i].UnblockUser, replies[i].Error = res.Result, res.Error
+	} else if cmd.RevokeToken != nil && h.revokeTokenEnabled() {
+		method = "revoke_token"
+		res := h.RevokeToken(ctx, cmd.RevokeToken)
+		replies[i].RevokeToken, replies[i].Error = res.Result, res.Error
+	} else if cmd.InvalidateUserTokens != nil && h.invalidateUserTokensEnabled() {
+		method = "invalidate_user_tokens"
+		res := h.InvalidateUserTokens(ctx, cmd.InvalidateUserTokens)
+		replies[i].InvalidateUserTokens, replies[i].Error = res.Result, res.Error
 	} else if cmd.MapPublish != nil {
 		method = "map_publish"
 		res := h.MapPublish(ctx, cmd.MapPublish)

@@ -726,6 +726,94 @@ func (s *Handler) handleAPICommand(ctx context.Context, cmd *LegacyCommand) (*Le
 				}
 			}
 		}
+	case Command_BLOCK_USER:
+		if !s.api.blockUserEnabled() {
+			rep.Error = apiproto.ErrorNotFound
+			return rep, nil
+		}
+		cmd, err := decoder.DecodeBlockUser(params)
+		if err != nil {
+			log.Error().Msg("error decoding block_user params")
+			rep.Error = apiproto.ErrorBadRequest
+			return rep, nil
+		}
+		resp := s.api.BlockUser(ctx, cmd)
+		if resp.Error != nil {
+			rep.Error = resp.Error
+		} else {
+			if resp.Result != nil {
+				replyRes, err = encoder.EncodeBlockUser(resp.Result)
+				if err != nil {
+					return nil, err
+				}
+			}
+		}
+	case Command_UNBLOCK_USER:
+		if !s.api.blockUserEnabled() {
+			rep.Error = apiproto.ErrorNotFound
+			return rep, nil
+		}
+		cmd, err := decoder.DecodeUnblockUser(params)
+		if err != nil {
+			log.Error().Msg("error decoding unblock_user params")
+			rep.Error = apiproto.ErrorBadRequest
+			return rep, nil
+		}
+		resp := s.api.UnblockUser(ctx, cmd)
+		if resp.Error != nil {
+			rep.Error = resp.Error
+		} else {
+			if resp.Result != nil {
+				replyRes, err = encoder.EncodeUnblockUser(resp.Result)
+				if err != nil {
+					return nil, err
+				}
+			}
+		}
+	case Command_REVOKE_TOKEN:
+		if !s.api.revokeTokenEnabled() {
+			rep.Error = apiproto.ErrorNotFound
+			return rep, nil
+		}
+		cmd, err := decoder.DecodeRevokeToken(params)
+		if err != nil {
+			log.Error().Msg("error decoding revoke_token params")
+			rep.Error = apiproto.ErrorBadRequest
+			return rep, nil
+		}
+		resp := s.api.RevokeToken(ctx, cmd)
+		if resp.Error != nil {
+			rep.Error = resp.Error
+		} else {
+			if resp.Result != nil {
+				replyRes, err = encoder.EncodeRevokeToken(resp.Result)
+				if err != nil {
+					return nil, err
+				}
+			}
+		}
+	case Command_INVALIDATE_USER_TOKENS:
+		if !s.api.invalidateUserTokensEnabled() {
+			rep.Error = apiproto.ErrorNotFound
+			return rep, nil
+		}
+		cmd, err := decoder.DecodeInvalidateUserTokens(params)
+		if err != nil {
+			log.Error().Msg("error decoding invalidate_user_tokens params")
+			rep.Error = apiproto.ErrorBadRequest
+			return rep, nil
+		}
+		resp := s.api.InvalidateUserTokens(ctx, cmd)
+		if resp.Error != nil {
+			rep.Error = resp.Error
+		} else {
+			if resp.Result != nil {
+				replyRes, err = encoder.EncodeInvalidateUserTokens(resp.Result)
+				if err != nil {
+					return nil, err
+				}
+			}
+		}
 	case Command_MAP_PUBLISH:
 		cmd, err := decoder.DecodeMapPublish(params)
 		if err != nil {
