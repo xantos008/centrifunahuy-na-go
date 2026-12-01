@@ -14,6 +14,7 @@ type Client interface {
 	UserID() string
 	Labels() map[string]string
 	IsSubscribed(string) bool
+	ChannelsWithContext() map[string]centrifuge.ChannelContext
 	Context() context.Context
 	Transport() centrifuge.TransportInfo
 	AcquireStorage() (map[string]any, func(map[string]any))

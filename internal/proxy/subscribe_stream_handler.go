@@ -12,6 +12,7 @@ import (
 
 	"github.com/xantos008/centrifunahuy-na-go/internal/configtypes"
 	"github.com/xantos008/centrifunahuy-na-go/internal/metrics"
+	"github.com/xantos008/centrifunahuy-na-go/internal/pro/capability"
 	"github.com/xantos008/centrifunahuy-na-go/internal/proxyproto"
 	"github.com/xantos008/centrifunahuy-na-go/internal/subsource"
 
@@ -224,6 +225,7 @@ func (h *SubscribeStreamHandler) Handle() SubscribeStreamHandlerFunc {
 		var info []byte
 		var data []byte
 		var expireAt int64
+		var allow capability.Mask
 
 		if subscribeRep.Result != nil {
 			if subscribeRep.Result.B64Info != "" {
@@ -250,6 +252,7 @@ func (h *SubscribeStreamHandler) Handle() SubscribeStreamHandlerFunc {
 			}
 
 			result := subscribeRep.Result
+			allow = capability.Grants(result.Allow)
 
 			if result.Override != nil && result.Override.Presence != nil {
 				presence = result.Override.Presence.Value
@@ -264,6 +267,9 @@ func (h *SubscribeStreamHandler) Handle() SubscribeStreamHandlerFunc {
 			expireAt = result.ExpireAt
 		}
 
+		if pcd.SubscribeExtra != nil {
+			pcd.SubscribeExtra.Allow = allow
+		}
 		return centrifuge.SubscribeReply{
 			Options: centrifuge.SubscribeOptions{
 				ExpireAt:          expireAt,

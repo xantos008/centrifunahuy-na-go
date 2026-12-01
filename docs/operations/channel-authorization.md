@@ -29,3 +29,24 @@ Configure `subscribe_cel`, `publish_cel`, `history_cel` or `presence_cel` on a n
 Each expression has access to `user`, `channel`, `subscribed`, `vars`, `labels` and object-valued connection `meta`. A subscription check sees `subscribed == false`. Missing maps are empty. A missing key, invalid metadata or any result other than boolean true grants no access. Presence and presence stats use the same expression. History and presence expressions apply to commands only. Positioning, recovery and join/leave requests on subscribe use the existing subscription options and permissions.
 
 Cedrazeka compiles expressions before activating a configuration. A compile error rejects startup or preserves the previous configuration on reload. Each expression is limited to 4,096 UTF-8 bytes. Each evaluation gets 10,000 CEL cost units and a 10 ms deadline, shortened by caller cancellation. CEL accepts up to 64 KiB of JSON metadata and nesting through depth 64. Integer metadata retains integer precision. These are Cedrazeka limits. Other grants and the established proxy and token decisions keep their precedence.
+
+## Grant operations to a connection or subscription
+
+A signed connection JWT or a successful connect proxy result can grant operations across channels. The following example permits both subscription and publication on `news:local`, and subscription on the other matching channels.
+
+```json
+{
+  "caps": [
+    {"channels": ["news:*"], "match": "wildcard", "allow": ["sub"]},
+    {"channels": ["news:local"], "allow": ["pub"]}
+  ]
+}
+```
+
+Omit `match` for an exact channel name. A wildcard covers the whole channel. Its `*` can span any number of characters, including slashes, and `?` matches one character. A regex uses Go's RE2 syntax and searches for a substring. Use anchors when the whole name must match. Matching rules combine their permissions. Cedrazeka accepts up to 256 rules and 256 total channel entries per connection, up to 1,024 bytes per entry and 64 KiB across entries. The baseline documents the three match modes. [Additional explorer mode under investigation](../research/open-questions.md)
+
+A signed subscription JWT or an accepted subscribe proxy result grants operations for its own active subscription through `"allow": ["pub", "hst", "prs"]`. Here `pub` grants publication, `hst` grants history and `prs` grants presence and presence stats. The last two also authorize requested positioning or recovery and requested join/leave delivery, subject to the channel's delivery settings. Subscribe stream proxies support join/leave requests with presence permission. The established stream transport rules govern positioning and recovery. Connection-level `sub` can authorize a subscription after the private-channel, subscription-token, user-limited and subscribe-proxy checks. A configured publish proxy still decides publication. The legacy option to skip token signature verification supplies no token-based capability grants.
+
+Return the current connection rules in each successful refresh. Omitting `caps` clears the proposed set. Changing the set triggers a reconnect so the new connection receives its permissions at admission. Rearranging equivalent entries preserves the connection. A temporary refresh proxy failure follows the existing retry interval.
+
+A subscription JWT refresh can add or remove operation grants on the current subscription. A token grant with an effective subscription expiry stops authorizing commands at that deadline, including during the client's refresh grace period. Unsubscribing removes subscription-specific permissions. Refreshing a token changes permission for subsequent commands. To change delivery options already negotiated at subscribe, require resubscription. Proxy-granted operations last for the active subscription. [Pinned capabilities contract](https://github.com/centrifugal/centrifugal.dev/blob/69da71466274f741bfe924bbf4a62a9124ec5776/docs/pro/capabilities.md)

@@ -167,4 +167,6 @@ func GetSharedPollRefreshProxy(name string, p Config) (SharedPollRefreshProxy, e
 
 type PerCallData struct {
 	Meta json.RawMessage
+	// SubscribeExtra receives the grants from a successful stream subscription.
+	SubscribeExtra *SubscribeExtra
 }

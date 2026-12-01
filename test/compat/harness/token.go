@@ -25,6 +25,15 @@ type Claims struct {
 	Meta       json.RawMessage   `json:"meta,omitempty"`
 	Labels     map[string]string `json:"labels,omitempty"`
 	Deployment json.RawMessage   `json:"deployment,omitempty"`
+	Caps       []Capability      `json:"caps,omitempty"`
+	Allow      []string          `json:"allow,omitempty"`
+}
+
+// Capability is a connection JWT grant for a set of channels.
+type Capability struct {
+	Channels []string `json:"channels"`
+	Allow    []string `json:"allow"`
+	Match    string   `json:"match,omitempty"`
 }
 
 // Info is connection info attached to presence and publications.

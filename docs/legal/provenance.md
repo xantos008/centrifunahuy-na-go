@@ -74,6 +74,7 @@ Rules (ADR-0002, user requirement E):
 | `internal/api/grpc.go`, `internal/app/{app,grpc,mux}.go`, `internal/config/validate.go`, `internal/configtypes/types.go`, `internal/jwtverify/token_verifier_jwt.go`, `internal/middleware/auth.go` | Add independent server API bearer verifiers, reuse JWKS signature verification and authenticate HTTP and gRPC calls. | 4.2 | PRO-12.01, EXT-06, KD-20 |
 | `internal/config/{config,container,validate}.go`, `internal/configtypes/{namespace,types}.go` | Validate and publish namespace pattern routes and CEL programs alongside channel options. | 4.3 | PRO-18.01, PRO-19.01, ADR-0015 |
 | `internal/client/handler.go`, `go.mod`, `go.sum`, `THIRD_PARTY_LICENSES` | Apply bounded CEL grants after existing authorization decisions. Link CEL-Go v0.32.0 and regenerate bundled third-party licenses. | 4.3 | PRO-19.01, EXT-09 |
+| `internal/client/{client,handler}.go`, `internal/tools/test_helpers.go`, `internal/jwtverify/{token_verifier,token_verifier_jwt}.go`, `internal/proxy/{connect_handler,proxy,refresh_handler,subscribe_handler,subscribe_stream_handler}.go` | Read capability grants from verified tokens and trusted callback results, apply them to client operations, and handle refresh and unsubscribe. | 4.3 | PRO-17.01–02, ADR-0015 |
 
 ## 4. Attribution files to create at import
 

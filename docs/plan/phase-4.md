@@ -39,7 +39,11 @@ Server API JWKS verifies signed bearer tokens independently for HTTP and gRPC. T
 
 The channel router resolves named patterns for client and server API lookups. The app tests cover precedence, permission denial, whole-channel regex matching and unknown channels. The config tests cover conflicts, fallback and captures across reload. The requested proxy extension has a separate wire design under EXT-18. [Channel authorization](../operations/channel-authorization.md) · [Proxy extension](../architecture/adr/0033-channel-pattern-vars-in-proxies.md)
 
-Compiled CEL grants now cover subscription, publication, history, presence and presence stats. The same subscribe policy can grant channels requested during connection establishment. Coverage includes precedence, pattern captures, metadata and labels, cancellation and work limits. Step 4.3 acceptance also requires connection and subscription capabilities.
+Compiled CEL grants now cover subscription, publication, history, presence and presence stats. The same subscribe policy can grant channels requested during connection establishment. Coverage includes precedence, pattern captures, metadata and labels, cancellation and work limits.
+
+Connection capabilities now combine exact, wildcard and regex grants. Subscription capabilities are scoped to a live channel and its authorization source. Tests exercise JWT, unary and streaming proxy inputs, reconnect after a grant change, expiry and refresh of subscription grants, and unsubscribe during an in-flight refresh. CS-CAPS-01 observes two clients publishing and subscribing on the memory profile and checks denial before and after the authorized subscription. [Expected WebSocket transcript](../../test/compat/testdata/expected/CS-CAPS-01.json)
+
+Step 4.3 acceptance is complete on the local phase branch. The supported match modes follow the pinned feature contract. The extra match mode in the public explorer remains an open research question. Step 4.4 covers publication filters and event hooks. [PRO-OQ-25](../research/open-questions.md) · [Operator guide](../operations/channel-authorization.md)
 
 ## Phase exit
 

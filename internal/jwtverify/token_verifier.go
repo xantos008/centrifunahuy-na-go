@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 
 	"github.com/centrifugal/centrifuge"
+
+	"github.com/xantos008/centrifunahuy-na-go/internal/pro/capability"
 )
 
 type Verifier interface {
@@ -35,6 +37,8 @@ type ConnectToken struct {
 	MappedMeta json.RawMessage
 	// Labels are attached to the connection at connect time.
 	Labels map[string]string
+	// Caps contains the channel capabilities of the verified connection.
+	Caps *capability.Set
 	// Subs is a map of channels to subscribe server-side with options.
 	Subs map[string]centrifuge.SubscribeOptions
 }
@@ -49,4 +53,6 @@ type SubscribeToken struct {
 	Client string
 	// Options for subscription.
 	Options centrifuge.SubscribeOptions
+	// Allow contains the capability grants for the verified subscription channel.
+	Allow capability.Mask
 }

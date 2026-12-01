@@ -20,6 +20,7 @@ import (
 	"github.com/xantos008/centrifunahuy-na-go/internal/config"
 	"github.com/xantos008/centrifunahuy-na-go/internal/configtypes"
 	"github.com/xantos008/centrifunahuy-na-go/internal/jwks"
+	"github.com/xantos008/centrifunahuy-na-go/internal/pro/capability"
 	"github.com/xantos008/centrifunahuy-na-go/internal/pro/labels"
 	"github.com/xantos008/centrifunahuy-na-go/internal/subsource"
 	"github.com/xantos008/centrifunahuy-na-go/internal/tools"
@@ -619,17 +620,117 @@ func (verifier *VerifierJWT) validateClaims(claims jwt.RegisteredClaims) error {
 
 // Claim names are case-sensitive. For repeated names, keep the last occurrence,
 // as the standard JSON decoder does for registered claims.
-func directConnectionClaims(payload []byte) (labelsClaim, metaClaim gjson.Result) {
+func directConnectionClaims(payload []byte) (labelsClaim, metaClaim, capsClaim gjson.Result) {
 	gjson.ParseBytes(payload).ForEach(func(key, value gjson.Result) bool {
 		switch key.Str {
 		case "labels":
 			labelsClaim = value
 		case "meta":
 			metaClaim = value
+		case "caps":
+			capsClaim = value
 		}
 		return true
 	})
 	return
+}
+
+func connectionCapabilities(claim gjson.Result) (*capability.Set, error) {
+	if claim.Type == gjson.Null {
+		return nil, nil
+	}
+	if !claim.IsArray() {
+		return nil, ErrInvalidToken
+	}
+	var rules []capability.Rule
+	var parseErr error
+	claim.ForEach(func(_, item gjson.Result) bool {
+		rule, err := connectionCapabilityRule(item)
+		if err != nil {
+			parseErr = err
+			return false
+		}
+		rules = append(rules, rule)
+		return true
+	})
+	if parseErr != nil {
+		return nil, parseErr
+	}
+	caps, err := capability.Compile(rules)
+	if err != nil {
+		return nil, ErrInvalidToken
+	}
+	return caps, nil
+}
+
+func connectionCapabilityRule(claim gjson.Result) (capability.Rule, error) {
+	if !claim.IsObject() {
+		return capability.Rule{}, ErrInvalidToken
+	}
+	var channels, allow, match gjson.Result
+	claim.ForEach(func(key, value gjson.Result) bool {
+		switch key.Str {
+		case "channels":
+			channels = value
+		case "allow":
+			allow = value
+		case "match":
+			match = value
+		}
+		return true
+	})
+	channelNames, err := capabilityStringArray(channels)
+	if err != nil {
+		return capability.Rule{}, err
+	}
+	operations, err := capabilityStringArray(allow)
+	if err != nil {
+		return capability.Rule{}, err
+	}
+	if match.Exists() && match.Type != gjson.String {
+		return capability.Rule{}, ErrInvalidToken
+	}
+	return capability.Rule{Channels: channelNames, Allow: operations, Match: match.Str}, nil
+}
+
+func subscriptionCapabilities(payload []byte) (capability.Mask, error) {
+	var claim gjson.Result
+	gjson.ParseBytes(payload).ForEach(func(key, value gjson.Result) bool {
+		if key.Str == "allow" {
+			claim = value
+		}
+		return true
+	})
+	if claim.Type == gjson.Null {
+		return 0, nil
+	}
+	allow, err := capabilityStringArray(claim)
+	if err != nil {
+		return 0, err
+	}
+	return capability.Grants(allow), nil
+}
+
+func capabilityStringArray(claim gjson.Result) ([]string, error) {
+	if !claim.Exists() {
+		return nil, nil
+	}
+	if !claim.IsArray() {
+		return nil, ErrInvalidToken
+	}
+	var values []string
+	valid := true
+	claim.ForEach(func(_, item gjson.Result) bool {
+		valid = item.Type == gjson.String
+		if valid {
+			values = append(values, item.Str)
+		}
+		return valid
+	})
+	if !valid {
+		return nil, ErrInvalidToken
+	}
+	return values, nil
 }
 
 func mappedConnectionMeta(payload []byte, direct gjson.Result, mappings configtypes.StringKeyValues) (json.RawMessage, error) {
@@ -824,7 +925,7 @@ func (verifier *VerifierJWT) VerifyConnectToken(t string, skipVerify bool) (Conn
 	}
 
 	payload := token.Claims()
-	labelsClaim, metaClaim := directConnectionClaims(payload)
+	labelsClaim, metaClaim, capsClaim := directConnectionClaims(payload)
 	metaMappings, labelMappings := verifier.metaFromClaim, verifier.labelsFromClaim
 	if provider != nil {
 		metaMappings, labelMappings = provider.meta, provider.labels
@@ -837,6 +938,14 @@ func (verifier *VerifierJWT) VerifyConnectToken(t string, skipVerify bool) (Conn
 	if err != nil {
 		return ConnectToken{}, fmt.Errorf("%w: %v", ErrInvalidToken, err)
 	}
+	// The legacy skip-signature testing mode does not authorize token grants.
+	var caps *capability.Set
+	if !skipVerify || provider != nil {
+		caps, err = connectionCapabilities(capsClaim)
+		if err != nil {
+			return ConnectToken{}, err
+		}
+	}
 	ct := ConnectToken{
 		Info:       info,
 		Subs:       subs,
@@ -844,6 +953,7 @@ func (verifier *VerifierJWT) VerifyConnectToken(t string, skipVerify bool) (Conn
 		Meta:       claims.Meta,
 		MappedMeta: connectionMeta,
 		Labels:     connectionLabels,
+		Caps:       caps,
 	}
 	if verifier.userIDClaim != "" {
 		value := gjson.GetBytes(token.Claims(), verifier.userIDClaim)
@@ -870,7 +980,7 @@ func (verifier *VerifierJWT) VerifySubscribeToken(t string, skipVerify bool) (Su
 	verifier.mu.RLock()
 	defer verifier.mu.RUnlock()
 
-	_, err = verifier.authenticate(token, claims.RegisteredClaims, skipVerify)
+	provider, err := verifier.authenticate(token, claims.RegisteredClaims, skipVerify)
 	if err != nil {
 		return SubscribeToken{}, err
 	}
@@ -944,10 +1054,18 @@ func (verifier *VerifierJWT) VerifySubscribeToken(t string, skipVerify bool) (Su
 		}
 	}
 
+	var allow capability.Mask
+	if !skipVerify || provider != nil {
+		allow, err = subscriptionCapabilities(token.Claims())
+		if err != nil {
+			return SubscribeToken{}, err
+		}
+	}
 	st := SubscribeToken{
 		UserID:  claims.RegisteredClaims.Subject,
 		Channel: claims.Channel,
 		Client:  claims.Client,
+		Allow:   allow,
 		Options: centrifuge.SubscribeOptions{
 			ExpireAt:          expireAt,
 			ChannelInfo:       info,

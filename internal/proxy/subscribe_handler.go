@@ -8,6 +8,7 @@ import (
 
 	"github.com/xantos008/centrifunahuy-na-go/internal/configtypes"
 	"github.com/xantos008/centrifunahuy-na-go/internal/metrics"
+	"github.com/xantos008/centrifunahuy-na-go/internal/pro/capability"
 	"github.com/xantos008/centrifunahuy-na-go/internal/proxyproto"
 	"github.com/xantos008/centrifunahuy-na-go/internal/subsource"
 
@@ -53,6 +54,7 @@ func NewSubscribeHandler(c SubscribeHandlerConfig) *SubscribeHandler {
 }
 
 type SubscribeExtra struct {
+	Allow capability.Mask
 }
 
 // SubscribeHandlerFunc ...
@@ -164,6 +166,7 @@ func (h *SubscribeHandler) Handle() SubscribeHandlerFunc {
 			}
 
 			result := subscribeRep.Result
+			extra.Allow = capability.Grants(result.Allow)
 
 			if result.Override != nil && result.Override.Presence != nil {
 				presence = result.Override.Presence.Value

@@ -17,6 +17,7 @@ import (
 	"github.com/xantos008/centrifunahuy-na-go/internal/configtypes"
 	"github.com/xantos008/centrifunahuy-na-go/internal/jwtverify"
 	"github.com/xantos008/centrifunahuy-na-go/internal/logging"
+	"github.com/xantos008/centrifunahuy-na-go/internal/pro/capability"
 	"github.com/xantos008/centrifunahuy-na-go/internal/pro/channelcel"
 	"github.com/xantos008/centrifunahuy-na-go/internal/proxy"
 	"github.com/xantos008/centrifunahuy-na-go/internal/subsource"
@@ -287,8 +288,9 @@ func (h *Handler) Setup() error {
 		})
 
 		client.OnSubRefresh(func(event centrifuge.SubRefreshEvent, cb centrifuge.SubRefreshCallback) {
+			before := subscriptionEntry(client, event.Channel)
 			h.runConcurrentlyIfNeeded(client.Context(), concurrency, semaphore, func() {
-				reply, _, err := h.OnSubRefresh(client, subRefreshProxyHandler, event)
+				reply, _, err := h.onSubRefresh(client, subRefreshProxyHandler, event, before)
 				cb(reply, err)
 			})
 		})
@@ -343,6 +345,9 @@ func (h *Handler) Setup() error {
 		})
 
 		client.OnUnsubscribe(func(e centrifuge.UnsubscribeEvent) {
+			if !e.ServerSide {
+				forgetSubscription(client, e.Channel)
+			}
 			if len(h.proxyMap.SubscribeStreamProxies) > 0 {
 				storage, release := client.AcquireStorage()
 				streamCancelKey := "stream_cancel_" + e.Channel
@@ -407,6 +412,7 @@ func (h *Handler) OnClientConnecting(
 	var (
 		credentials *centrifuge.Credentials
 		labels      map[string]string
+		caps        *capability.Set
 		data        []byte
 		newCtx      context.Context
 	)
@@ -450,6 +456,7 @@ func (h *Handler) OnClientConnecting(
 
 		subscriptions = token.Subs
 		labels = token.Labels
+		caps = token.Caps
 
 		if token.MappedMeta != nil {
 			storage[clientstorage.KeyMeta] = token.MappedMeta
@@ -464,12 +471,13 @@ func (h *Handler) OnClientConnecting(
 		if h.proxyMap.UsesEmulatedHeaders {
 			connectCtx = clientcontext.SetEmulatedHeadersToContext(ctx, e.Headers)
 		}
-		connectReply, _, err := connectProxyHandler(connectCtx, e)
+		connectReply, extra, err := connectProxyHandler(connectCtx, e)
 		if err != nil {
 			return centrifuge.ConnectReply{}, err
 		}
 		credentials = connectReply.Credentials
 		labels = connectReply.Labels
+		caps = extra.Caps
 		if connectReply.Subscriptions != nil {
 			subscriptions = connectReply.Subscriptions
 		}
@@ -584,6 +592,8 @@ func (h *Handler) OnClientConnecting(
 				isSubscriptionTypeAllowed(centrifuge.SubscriptionTypeStream, chOpts.SubscriptionType) {
 				if isUserLimitedChannel && (userID != "" && h.cfgContainer.UserAllowed(ch, userID)) {
 					channelOk = true
+				} else if caps.Allows(ch, capability.Sub) {
+					channelOk = true
 				} else if chOpts.SubscribeForClient && (userID != "" || chOpts.SubscribeForAnonymous) && !isUserLimitedChannel {
 					channelOk = true
 				} else if cfg.Client.Insecure {
@@ -655,9 +665,13 @@ func (h *Handler) OnClientConnecting(
 			newCtx = clientcontext.SetEmulatedHeadersToContext(ctx, e.Headers)
 		}
 	}
-	if newCtx != nil {
-		finalReply.Context = newCtx
+	if caps != nil {
+		if newCtx == nil {
+			newCtx = ctx
+		}
+		newCtx = context.WithValue(newCtx, connectionCapsKey{}, caps)
 	}
+	finalReply.Context = newCtx
 	return finalReply, nil
 }
 
@@ -706,6 +720,9 @@ func setStorageMeta(c Client, meta json.RawMessage) {
 func (h *Handler) OnRefresh(c Client, e centrifuge.RefreshEvent, refreshProxyHandler proxy.RefreshHandlerFunc) (centrifuge.RefreshReply, RefreshExtra, error) {
 	if refreshProxyHandler != nil {
 		r, extra, err := refreshProxyHandler(c, e, getPerCallData(c))
+		if err == nil && extra.CheckCaps && !connectionCaps(c).Equal(extra.Caps) {
+			return centrifuge.RefreshReply{}, RefreshExtra{}, centrifuge.DisconnectInsufficientState
+		}
 		if err == nil && extra.Meta != nil {
 			setStorageMeta(c, extra.Meta)
 		}
@@ -726,6 +743,9 @@ func (h *Handler) OnRefresh(c Client, e centrifuge.RefreshEvent, refreshProxyHan
 	if token.UserID != c.UserID() {
 		log.Info().Str("token_user", token.UserID).Str("user", c.UserID()).Str("client", c.ID()).Msg("refresh token user mismatch")
 		return centrifuge.RefreshReply{}, RefreshExtra{}, centrifuge.DisconnectInvalidToken
+	}
+	if !connectionCaps(c).Equal(token.Caps) {
+		return centrifuge.RefreshReply{}, RefreshExtra{}, centrifuge.DisconnectInsufficientState
 	}
 	if token.Meta != nil {
 		setStorageMeta(c, token.Meta)
@@ -752,6 +772,10 @@ type SubRefreshExtra struct {
 
 // OnSubRefresh ...
 func (h *Handler) OnSubRefresh(c Client, subRefreshProxyHandler proxy.SubRefreshHandlerFunc, e centrifuge.SubRefreshEvent) (centrifuge.SubRefreshReply, SubRefreshExtra, error) {
+	return h.onSubRefresh(c, subRefreshProxyHandler, e, subscriptionEntry(c, e.Channel))
+}
+
+func (h *Handler) onSubRefresh(c Client, subRefreshProxyHandler proxy.SubRefreshHandlerFunc, e centrifuge.SubRefreshEvent, before *subscriptionGrant) (centrifuge.SubRefreshReply, SubRefreshExtra, error) {
 	if e.Token == "" && subRefreshProxyHandler != nil {
 		_, _, chOpts, found, err := h.cfgContainer.ChannelOptions(e.Channel)
 		if err != nil {
@@ -796,6 +820,9 @@ func (h *Handler) OnSubRefresh(c Client, subRefreshProxyHandler proxy.SubRefresh
 	if token.Client != "" && c.ID() != token.Client {
 		log.Info().Str("channel", e.Channel).Str("token_client", token.Client).Str("client", c.ID()).Str("user", c.UserID()).Msg("sub refresh token client mismatch")
 		return centrifuge.SubRefreshReply{}, SubRefreshExtra{}, centrifuge.DisconnectInvalidToken
+	}
+	if token.Options.ExpireAt == 0 || token.Options.ExpireAt > time.Now().Unix() {
+		refreshSubscriptionGrant(c, e.Channel, before, token.Allow, token.Options.ExpireAt)
 	}
 	return centrifuge.SubRefreshReply{
 		ExpireAt: token.Options.ExpireAt,
@@ -884,8 +911,9 @@ func (h *Handler) OnSubscribe(c Client, e centrifuge.SubscribeEvent, subscribePr
 	// Access checks for the options a client may ask for on subscribe. Note, using
 	// forceSubscribed here because all checks are passed when they are called but
 	// connection is not yet subscribed in Centrifuge registry.
-	historyAllowed := func() bool { return h.hasAccessToHistory(c, e.Channel, chOpts, true) }
-	presenceAllowed := func() bool { return h.hasAccessToPresence(c, e.Channel, chOpts, true) }
+	var subAllow capability.Mask
+	historyAllowed := func() bool { return subAllow&capability.Hst != 0 || h.hasAccessToHistory(c, e.Channel, chOpts, true) }
+	presenceAllowed := func() bool { return subAllow&capability.Prs != 0 || h.hasAccessToPresence(c, e.Channel, chOpts, true) }
 
 	if isPrivateChannel && e.Token == "" {
 		log.Warn().Str("channel", e.Channel).Str("client", c.ID()).Str("user", c.UserID()).Msg("attempt to subscribe on private channel without token")
@@ -922,6 +950,7 @@ func (h *Handler) OnSubscribe(c Client, e centrifuge.SubscribeEvent, subscribePr
 			return centrifuge.SubscribeReply{}, SubscribeExtra{}, centrifuge.DisconnectInvalidToken
 		}
 		options = token.Options
+		subAllow = token.Allow
 		allowed = true
 		options.Source = subsource.SubscriptionToken
 	} else if isUserLimitedChannel && c.UserID() != "" && h.cfgContainer.UserAllowed(e.Channel, c.UserID()) {
@@ -932,7 +961,11 @@ func (h *Handler) OnSubscribe(c Client, e centrifuge.SubscribeEvent, subscribePr
 			log.Info().Str("channel", e.Channel).Str("client", c.ID()).Str("user", c.UserID()).Msg("subscribe proxy not enabled")
 			return centrifuge.SubscribeReply{}, SubscribeExtra{}, centrifuge.ErrorNotAvailable
 		}
-		r, _, err := subscribeProxyHandler(c, e, chOpts, getPerCallData(c))
+		r, extra, err := subscribeProxyHandler(c, e, chOpts, getPerCallData(c))
+		subAllow = extra.Allow
+		if err == nil && subAllow != 0 {
+			trackSubscription(c, e.Channel, subsource.SubscribeProxy, subAllow, 0)
+		}
 		if chOpts.SubRefreshProxyEnabled {
 			r.ClientSideRefresh = false
 		}
@@ -945,7 +978,13 @@ func (h *Handler) OnSubscribe(c Client, e centrifuge.SubscribeEvent, subscribePr
 			log.Info().Str("channel", e.Channel).Str("client", c.ID()).Str("user", c.UserID()).Msg("stream proxy not enabled")
 			return centrifuge.SubscribeReply{}, SubscribeExtra{}, centrifuge.ErrorNotAvailable
 		}
-		r, publishFunc, cancelFunc, err := subscribeStreamHandlerFunc(c, chOpts.SubscribeStreamBidirectional, e, chOpts, getPerCallData(c))
+		pcd := getPerCallData(c)
+		pcd.SubscribeExtra = &proxy.SubscribeExtra{}
+		r, publishFunc, cancelFunc, err := subscribeStreamHandlerFunc(c, chOpts.SubscribeStreamBidirectional, e, chOpts, pcd)
+		subAllow = pcd.SubscribeExtra.Allow
+		if err == nil && subAllow != 0 {
+			trackSubscription(c, e.Channel, subsource.StreamProxy, subAllow, 0)
+		}
 		if cancelFunc != nil {
 			// Store cancel func for both unidirectional and bidirectional streams so that
 			// OnUnsubscribe can close the stream as soon as a client unsubscribes. The
@@ -966,6 +1005,9 @@ func (h *Handler) OnSubscribe(c Client, e centrifuge.SubscribeEvent, subscribePr
 		// at config validation.
 		applyNamespaceSubscribeOptions(&r.Options, chOpts, e.Channel, centrifuge.SubscriptionTypeStream)
 		return r, SubscribeExtra{}, err
+	} else if connectionCaps(c).Allows(e.Channel, capability.Sub) {
+		allowed = true
+		options.Source = subsource.ConnectionCap
 	} else if chOpts.SubscribeForClient && (c.UserID() != "" || chOpts.SubscribeForAnonymous) && !isUserLimitedChannel {
 		allowed = true
 		options.Source = subsource.ClientAllowed
@@ -982,6 +1024,9 @@ func (h *Handler) OnSubscribe(c Client, e centrifuge.SubscribeEvent, subscribePr
 		return centrifuge.SubscribeReply{}, SubscribeExtra{}, centrifuge.ErrorPermissionDenied
 	}
 
+	if options.Source == subsource.SubscriptionToken {
+		trackSubscription(c, e.Channel, options.Source, subAllow, options.ExpireAt)
+	}
 	applyNamespaceSubscribeOptions(&options, chOpts, e.Channel, e.Type)
 
 	applyRequestedPositioningRecovery(&options, e, chOpts, historyAllowed)
@@ -1052,7 +1097,7 @@ func (h *Handler) OnPublish(c Client, e centrifuge.PublishEvent, publishProxyHan
 		allowed = true
 	} else if chOpts.PublishForSubscriber && c.IsSubscribed(e.Channel) && (c.UserID() != "" || chOpts.PublishForAnonymous) {
 		allowed = true
-	} else if cfg.Client.Insecure {
+	} else if operationGranted(c, e.Channel, capability.Pub) || cfg.Client.Insecure {
 		allowed = true
 	}
 
@@ -1342,7 +1387,10 @@ func (h *Handler) hasAccessToPresence(c Client, channel string, chOpts configtyp
 	} else if h.cfgContainer.ConfigRef().Client.Insecure {
 		return true
 	}
-	return false
+	if forceSubscribed {
+		return connectionCaps(c).Allows(channel, capability.Prs)
+	}
+	return operationGranted(c, channel, capability.Prs)
 }
 
 // OnPresence ...
@@ -1409,7 +1457,10 @@ func (h *Handler) hasAccessToHistory(c Client, channel string, chOpts configtype
 	} else if h.cfgContainer.ConfigRef().Client.Insecure {
 		return true
 	}
-	return false
+	if forceSubscribed {
+		return connectionCaps(c).Allows(channel, capability.Hst)
+	}
+	return operationGranted(c, channel, capability.Hst)
 }
 
 // OnHistory ...
