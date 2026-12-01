@@ -95,9 +95,39 @@ func TestCS_ACCESS_REVOKE_04(t *testing.T) {
 		requireRevokedConnect(t, a, iat.targetToken(""))
 		requireRevocationSubscribe(t, subscriber, 2, channel, sub.targetToken(channel), revocationTokenExpired)
 
+		memory := strings.HasSuffix(a.Target.Name, "-memory")
+		if memory {
+			a.RestartNodes()
+			awaitRevocationCluster(t, a)
+			awaitRevocationReconciliation(t, a, "user block", func(probe *h.Session) bool {
+				ws := beginRevocationConnect(probe, blocked)
+				defer ws.Close()
+				ws.Next()
+				events := probe.Transcript().Events
+				event := events[len(events)-1]
+				return event.Kind == "ws_close" && event.Code == revocationUserBlocked
+			})
+			for _, rule := range []revocationCase{jti, iat} {
+				token := rule.targetToken("")
+				awaitRevocationReconciliation(t, a, rule.mode+" connection token", func(probe *h.Session) bool {
+					ws := beginRevocationConnect(probe, token)
+					defer ws.Close()
+					reply := readProtocolReply(ws)
+					return reply.GetId() == 1 && reply.GetConnect() == nil && reply.GetError().GetCode() == revocationTokenExpired
+				})
+			}
+			awaitRevocationReconciliation(t, a, "iat subscription token", func(probe *h.Session) bool {
+				ws := openRevocationConnection(probe, sub.replacementToken(""))
+				defer ws.Close()
+				ws.Send(fmt.Sprintf(`{"id":2,"subscribe":{"channel":%q,"token":%q}}`, channel, sub.targetToken(channel)))
+				reply := readProtocolReply(ws)
+				return reply.GetId() == 2 && reply.GetSubscribe() == nil && reply.GetError().GetCode() == revocationTokenExpired
+			})
+		}
+
 		a.RestartNodes(b)
 		expectedSubscriptionError := uint32(revocationTokenExpired)
-		if strings.HasSuffix(a.Target.Name, "-memory") {
+		if memory {
 			openRevocationConnection(a, blocked)
 			openRevocationConnection(a, jti.targetToken(""))
 			openRevocationConnection(a, iat.targetToken(""))
@@ -111,6 +141,20 @@ func TestCS_ACCESS_REVOKE_04(t *testing.T) {
 		subscriber = openRevocationConnection(b, sub.replacementToken(""))
 		requireRevocationSubscribe(t, subscriber, 2, channel, sub.targetToken(channel), expectedSubscriptionError)
 	})
+}
+
+func awaitRevocationReconciliation(t *testing.T, s *h.Session, rule string, enforced func(*h.Session) bool) {
+	t.Helper()
+	deadline := time.Now().Add(2 * h.Deadline)
+	for {
+		if enforced(&h.Session{T: t, Target: s.Target}) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s did not enforce the recovered %s", s.Target.Name, rule)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 }
 
 func withRevocationStores(t *testing.T, check func(*testing.T, *h.Session, *h.Session)) {
