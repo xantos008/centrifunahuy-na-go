@@ -1,0 +1,20 @@
+# Implementation phase 5 — administration and operation rate limits
+
+Phase 5 starts from `c407ff8`, the merge of [phase 4](https://github.com/xantos008/centrifunahuy-na-go/pull/10) into `main`. The [implementation order](../compatibility/feature-matrix.md#implementation-order) defines its scope. The inherited admin handler registers `/admin/init`, `/admin/auth` and `/admin/api` under the configured prefix. The last route dispatches multiple server API actions. Both the HTTP route and the dispatched action matter for authorization.
+
+## Sequence and acceptance
+
+| Step | Matrix rows | Evidence required |
+|---|---|---|
+| 5.1 Admin access policy | OSS-ADM-01, PRO-06.01 | Inventory public and protected routes and every action reachable through the admin dispatcher. Exercise anonymous, viewer and admin access through the mounted handler, including a custom prefix. Verify viewer reads, rejection of mutations before execution and deny-by-default handling for unclassified actions. Compare existing password, token and insecure-mode behavior with the pinned OSS baseline. |
+| 5.2 OIDC and sessions | PRO-05.01–03, PRO-06.01, EXT-07 | Use a development identity provider for discovery, PKCE, claim-based access, role union and default-role cases. Exercise browser and server-side flows, issuer, signature and audience checks, state, nonce, callback binding, cookie flags, CSRF, expiry and logout. Verify startup during an IdP outage and login after recovery. |
+| 5.3 Audit | PRO-06.02, EXT-08 | Check login and privileged actions for actor, role, target and outcome in the process log across log levels. Check the separate server API audit boundary. Exercise request correlation, append-only PostgreSQL storage, sink failure and access to exports. Check captured events for secrets and payloads. |
+| 5.4 Configuration and snapshots | PRO-07.01 (beta), PRO-08.01, EXT-12 | Verify effective configuration and the non-defaults view on the serving node. Check redaction in HTTP responses, including nested credentials and DSNs. Exercise connection and channel snapshots with PostgreSQL and ClickHouse, gather-time label filters, retention, multi-node coverage and one unavailable node. Verify pagination, export and partial results through the versioned extension API for the applicable snapshot and connection views. |
+| 5.5 Tracing and admin UI | PRO-02.01–05, PRO-37.01–03 | Exercise user and channel traces through the documented HTTP endpoint and the UI, including token and API-key access, role checks, audit, CEL filtering, redacted downloads, bounded buffering and shutdown. Test the independent UI with viewer and admin sessions, including inspector actions, instance name before login, status aggregates and custom web assets. Record which inspector data depends on the later push platform. |
+| 5.6 Operation rate limits | PRO-04.01–09 | Exercise per-connection and per-user buckets in memory and per-user limits across two Redis-backed nodes. Verify configuration validation, RPC and namespace overrides, dry-run metrics, error 111, error-limit disconnects and cleanup operations under exhaustion. Measure the enabled and disabled paths under the same load. |
+
+Use the [admin UI decision](../architecture/adr/0016-admin-ui.md), [admin API contracts](../architecture/adr/0025-admin-api-contracts.md) and [threat model](../security/threat-model.md) for all six steps. Use the [pinned inventory](../research/pro-feature-inventory.md) and [open questions](../research/open-questions.md) when a route, response or default is undocumented. Cedrazeka-specific admin endpoints belong under `/admin/x/v1/`.
+
+## Phase exit
+
+Run the OIDC security suite and a route-and-action authorization matrix for all shipped admin entry points, including pagination and export. Exercise each documented role through both the browser and direct HTTP requests. Record the compatibility results for inherited behavior, the storage and two-node scenarios, and the applicable quality gates before opening the phase PR.
