@@ -244,6 +244,7 @@ Two sut nodes against two ref nodes. Each scenario first waits until `info` on b
 
 ### PRO and EXTENSION
 - CS-LABEL-01 drives five WebSockets for one user. Two receive distinct JWT labels, one receives proxy labels and one connection from each authentication source has no labels. The connect backend identifies its transport on tokenless connects. The subscribe backend returns the client ID and labels it received over HTTP on `m` and gRPC on `r`. On `m`, a successful client refresh supplies different labels and both labeled JWT sockets keep their original values. [Pinned label contract](https://github.com/centrifugal/centrifugal.dev/blob/69da71466274f741bfe924bbf4a62a9124ec5776/docs/pro/client_authentication.md#client-labels)
+- CS-LABEL-02 configures global JWT claim mapping on `sut-default` in the same profiles. It checks the HTTP and gRPC subscribe callbacks for collisions, missing paths, JSON conversion, a subscription token and a new connection. Profile `m` also exercises client refresh. Both diff and golden modes compare these observations with the source-derived expectation. [Expected callbacks](../../test/compat/testdata/expected/CS-LABEL-02.json)
 - PRO scenarios are sut-only. Expected transcripts are hand-written from the docs; each file cites the doc path and the docs commit.
 - EXTENSION scenarios are sut-only, plus a check that every UPSTREAM golden transcript is unchanged with default config.
 

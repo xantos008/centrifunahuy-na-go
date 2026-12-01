@@ -306,14 +306,25 @@ services:
     ports: ["127.0.0.1:28100:8000"]
     profiles: [r, rs, rc, rsh, n, p]
   sut-default:
-    # Same binary in default mode (Cedrazeka names), for CS-NAME-01/02.
+    # Same binary in default mode (Cedrazeka names), for CS-NAME-01/02
+    # and CS-LABEL-02.
     # Not on p*: the PG table prefix is cf in both modes, so it would join
     # the sut cluster through the PG controller as a third node.
     <<: *sut
     profiles: [m, r, r-opt, r-lists, rs, rc, rsh, n, n-raw]
     command: ["/opt/cedrazeka/cedrazeka", "-c", "/etc/compat/config.json"]
     # The branding probe must not claim messages intended for the compared node.
-    environment: {CEDRAZEKA_CONSUMERS: "[]"}
+    environment:
+      CEDRAZEKA_CONSUMERS: "[]"
+      CEDRAZEKA_CLIENT_TOKEN_LABELS_FROM_CLAIM: >-
+        [
+          {"key":"region","value":"deployment.region"},
+          {"key":"active","value":"deployment.active"},
+          {"key":"count","value":"deployment.count"},
+          {"key":"settings","value":"deployment.settings"},
+          {"key":"features","value":"deployment.features"},
+          {"key":"missing","value":"deployment.absent"}
+        ]
     ports: ["127.0.0.1:28001:8000"]
 
   redis-ref:

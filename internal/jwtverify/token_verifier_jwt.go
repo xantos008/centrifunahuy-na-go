@@ -12,11 +12,13 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/xantos008/centrifunahuy-na-go/internal/config"
+	"github.com/xantos008/centrifunahuy-na-go/internal/configtypes"
 	"github.com/xantos008/centrifunahuy-na-go/internal/jwks"
 	"github.com/xantos008/centrifunahuy-na-go/internal/pro/labels"
 	"github.com/xantos008/centrifunahuy-na-go/internal/subsource"
@@ -80,6 +82,9 @@ type VerifierConfig struct {
 	// By default, Centrifugo uses "sub" and we recommend keeping the default if possible.
 	UserIDClaim string
 
+	// LabelsFromClaim maps verified connection JWT claims to connection labels.
+	LabelsFromClaim configtypes.StringKeyValues
+
 	// InsecureSkipJWKSEndpointSafetyCheck disables the config-time safety validation of
 	// JWKS endpoint URL templates. This is INSECURE and exists only as a temporary escape
 	// hatch for users upgrading with existing permissive regex patterns. This option will
@@ -127,12 +132,13 @@ func NewTokenVerifierJWT(config VerifierConfig, cfgContainer *config.Container) 
 	}
 
 	verifier := &VerifierJWT{
-		cfgContainer: cfgContainer,
-		issuer:       config.Issuer,
-		issuerRe:     issuerRe,
-		audience:     config.Audience,
-		audienceRe:   audienceRe,
-		userIDClaim:  config.UserIDClaim,
+		cfgContainer:    cfgContainer,
+		issuer:          config.Issuer,
+		issuerRe:        issuerRe,
+		audience:        config.Audience,
+		audienceRe:      audienceRe,
+		userIDClaim:     config.UserIDClaim,
+		labelsFromClaim: slices.Clone(config.LabelsFromClaim),
 	}
 
 	if config.JWKSPublicEndpoint != "" {
@@ -174,6 +180,7 @@ type VerifierJWT struct {
 	issuer                          string
 	issuerRe                        *regexp.Regexp
 	userIDClaim                     string
+	labelsFromClaim                 configtypes.StringKeyValues
 	closeOnce                       sync.Once
 }
 
@@ -561,7 +568,7 @@ func (verifier *VerifierJWT) validateClaims(claims jwt.RegisteredClaims) error {
 	return nil
 }
 
-func labelsFromClaims(payload []byte) (map[string]string, error) {
+func labelsFromClaims(payload []byte, mappings configtypes.StringKeyValues) (map[string]string, error) {
 	var claim gjson.Result
 	// JWT claim names are case-sensitive. For repeated names, keep the last
 	// occurrence, as the standard JSON decoder does for registered claims.
@@ -571,10 +578,25 @@ func labelsFromClaims(payload []byte) (map[string]string, error) {
 		}
 		return true
 	})
-	if claim.Type == gjson.Null {
-		return nil, nil
+	var result map[string]string
+	if claim.Type != gjson.Null {
+		var err error
+		result, err = labels.FromJSON([]byte(claim.Raw))
+		if err != nil {
+			return nil, err
+		}
 	}
-	return labels.FromJSON([]byte(claim.Raw))
+	for _, mapping := range mappings {
+		value := gjson.GetBytes(payload, mapping.Value)
+		if !value.Exists() {
+			continue
+		}
+		if result == nil {
+			result = make(map[string]string)
+		}
+		result[mapping.Key] = value.String()
+	}
+	return result, nil
 }
 
 func (verifier *VerifierJWT) VerifyConnectToken(t string, skipVerify bool) (ConnectToken, error) {
@@ -745,7 +767,7 @@ func (verifier *VerifierJWT) VerifyConnectToken(t string, skipVerify bool) (Conn
 		info = claims.Info
 	}
 
-	connectionLabels, err := labelsFromClaims(token.Claims())
+	connectionLabels, err := labelsFromClaims(token.Claims(), verifier.labelsFromClaim)
 	if err != nil {
 		return ConnectToken{}, fmt.Errorf("%w: %v", ErrInvalidToken, err)
 	}
@@ -922,6 +944,7 @@ func (verifier *VerifierJWT) PrepareReload(config VerifierConfig) (apply func(),
 		verifier.issuer = next.issuer
 		verifier.issuerRe = next.issuerRe
 		verifier.userIDClaim = next.userIDClaim
+		verifier.labelsFromClaim = next.labelsFromClaim
 		verifier.mu.Unlock()
 		_ = closeJWKSManager(prevJWKSManager)
 	}

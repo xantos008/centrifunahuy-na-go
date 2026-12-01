@@ -1,3 +1,5 @@
+// Modified by the Cedrazeka authors, 2026. See NOTICE.
+
 package configtypes
 
 import (
@@ -64,6 +66,8 @@ type Token struct {
 	IssuerRegex                         string `mapstructure:"issuer_regex" json:"issuer_regex" envconfig:"issuer_regex" yaml:"issuer_regex" toml:"issuer_regex" expose:"full" doc:"Regular expression that the JWT issuer claim (<<iss>>) must match. Alternative to issuer for more flexible matching."`
 	UserIDClaim                         string `mapstructure:"user_id_claim" json:"user_id_claim" envconfig:"user_id_claim" yaml:"user_id_claim" toml:"user_id_claim" expose:"full" doc:"JWT claim name to extract the user ID from. When empty, the standard <<sub>> claim is used."`
 	InsecureSkipJWKSEndpointSafetyCheck bool   `mapstructure:"insecure_skip_jwks_endpoint_safety_check" json:"insecure_skip_jwks_endpoint_safety_check" envconfig:"insecure_skip_jwks_endpoint_safety_check" yaml:"insecure_skip_jwks_endpoint_safety_check" toml:"insecure_skip_jwks_endpoint_safety_check" doc:"Disables the safety check that prevents using a JWKS endpoint accessible from the internet without additional protection. Use only in trusted environments."`
+
+	LabelsFromClaim StringKeyValues `mapstructure:"labels_from_claim" json:"labels_from_claim" envconfig:"labels_from_claim" yaml:"labels_from_claim" toml:"labels_from_claim" doc:"Maps connection label keys to dotted JWT claim paths. Keys must start with an ASCII letter or underscore and contain only ASCII letters, digits and underscores. Mapped values override matching keys in the labels claim. Only valid under client.token."`
 }
 
 // SubscriptionToken can be used to set custom configuration for subscription tokens.

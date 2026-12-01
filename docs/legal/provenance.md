@@ -66,6 +66,7 @@ Rules (ADR-0002, user requirement E):
 | `Makefile` (compat targets) | modified: `PROFILE` / `COMPAT_PROFILES` (`m r` since 2.2), new `compat-build` and `compat-all`; `compat-record` requires an explicit `COMPAT_RECORD` list | 2.1, 2.2 | ADR-0028, phase-2 plan |
 | `internal/jwtverify/{token_verifier,token_verifier_jwt}.go`, `internal/client/{client,handler}.go`, `internal/proxy/{client,subscribe_handler}.go`, `internal/tools/test_helpers.go` | Read direct JWT labels after token validation, attach them through the library's connect reply and expose them to the subscribe callback. The test client implements the labels accessor. | 4.1 | PRO-11.01, PRO-11.04, ADR-0029 |
 | `internal/proxy/connect_handler.go`, `internal/client/{handler,handler_test}.go`, `internal/proxyproto/{decode,proxy_test}.go`, `internal/jwtverify/token_verifier_jwt.go` | Attach labels from successful connect callbacks and validate HTTP label values with the JWT label decoder. Exercise token and proxy selection and preserve the other connect reply fields. | 4.1 | PRO-11.03, ADR-0029 |
+| `internal/config/{config_test,validate}.go`, `internal/configtypes/types.go`, `internal/confighelpers/jwt.go`, `internal/jwtverify/{token_verifier_jwt,token_verifier_jwt_race_test}.go` | Load and validate global connection-label mappings and apply them to signed claims, including after verifier reload. | 4.1 | PRO-11.02, ADR-0029 |
 
 ## 4. Attribution files to create at import
 

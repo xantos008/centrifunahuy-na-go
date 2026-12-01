@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/xantos008/centrifunahuy-na-go/internal/brand"
 	p "github.com/xantos008/centrifunahuy-na-go/internal/proxyproto"
 	"google.golang.org/grpc"
 )
@@ -180,6 +181,9 @@ func main() {
 	}
 	server := grpc.NewServer(grpc.StatsHandler(connectStats{}))
 	p.RegisterCentrifugoProxyServer(server, f)
+	cedrazekaProxy := p.CentrifugoProxy_ServiceDesc
+	cedrazekaProxy.ServiceName = brand.ProxyService
+	server.RegisterService(&cedrazekaProxy, f)
 	go func() { log.Fatal(server.Serve(listener)) }()
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /connect", connectHTTP(jsonHandler(f.Connect)))

@@ -4,9 +4,11 @@ package config
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/xantos008/centrifunahuy-na-go/internal/brand"
 	"github.com/xantos008/centrifunahuy-na-go/internal/configtypes"
 
 	"github.com/stretchr/testify/require"
@@ -60,6 +62,143 @@ func TestConfigYAML(t *testing.T) {
 func TestConfigTOML(t *testing.T) {
 	conf, _ := getConfig(t, "testdata/config.toml")
 	checkConfig(t, conf)
+}
+
+func TestConfigLabelsFromClaimFiles(t *testing.T) {
+	tests := []struct {
+		extension string
+		body      string
+	}{
+		{"json", `{"client":{"token":{"labels_from_claim":[{"key":"Deployment_Region","value":"profile.region"}]}}}`},
+		{"yaml", `client:
+  token:
+    labels_from_claim:
+      - key: Deployment_Region
+        value: profile.region
+`},
+		{"toml", `[[client.token.labels_from_claim]]
+key = "Deployment_Region"
+value = "profile.region"
+`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.extension, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config."+tt.extension)
+			require.NoError(t, os.WriteFile(path, []byte(tt.body), 0o600))
+			conf, meta := getConfig(t, path)
+			require.Empty(t, meta.UnknownKeys)
+			require.Equal(t, configtypes.StringKeyValues{
+				{Key: "Deployment_Region", Value: "profile.region"},
+			}, conf.Client.Token.LabelsFromClaim)
+			require.NoError(t, conf.Validate())
+		})
+	}
+}
+
+func TestConfigLabelsFromClaimEnv(t *testing.T) {
+	t.Run("compatibility mode", func(t *testing.T) {
+		t.Setenv("CENTRIFUGO_CLIENT_TOKEN_LABELS_FROM_CLAIM", `[{"key":"Region_ID","value":"profile.region"}]`)
+		conf, meta := getConfig(t, "")
+		require.NotContains(t, meta.UnknownEnvs, "CENTRIFUGO_CLIENT_TOKEN_LABELS_FROM_CLAIM")
+		require.Equal(t, configtypes.StringKeyValues{
+			{Key: "Region_ID", Value: "profile.region"},
+		}, conf.Client.Token.LabelsFromClaim)
+		require.NoError(t, conf.Validate())
+	})
+	t.Run("default mode", func(t *testing.T) {
+		mode := brand.Current()
+		brand.Set(brand.ModeDefault)
+		t.Cleanup(func() { brand.Set(mode) })
+
+		t.Setenv("CEDRAZEKA_CLIENT_TOKEN_LABELS_FROM_CLAIM", `{"Region_ID":"profile.region"}`)
+		conf, meta := getConfig(t, "")
+		require.NotContains(t, meta.UnknownEnvs, "CEDRAZEKA_CLIENT_TOKEN_LABELS_FROM_CLAIM")
+		require.Equal(t, configtypes.StringKeyValues{
+			{Key: "Region_ID", Value: "profile.region"},
+		}, conf.Client.Token.LabelsFromClaim)
+		require.NoError(t, conf.Validate())
+	})
+}
+
+func TestConfigLabelsFromClaimValidation(t *testing.T) {
+	conf, _ := getConfig(t, "")
+	for _, path := range []string{
+		"profile.groups.0.name",
+		`claims.identity\.provider`,
+		`claims.\|\{\}\#\@\*\?\!\(\)\[\]`,
+	} {
+		conf.Client.Token.LabelsFromClaim = configtypes.StringKeyValues{{Key: "_group0", Value: path}}
+		require.NoError(t, conf.Validate(), "path %q", path)
+	}
+
+	for _, key := range []string{"", "1region", "Deployment.Region", "Region-ID", "区域"} {
+		conf.Client.Token.LabelsFromClaim = configtypes.StringKeyValues{{Key: key, Value: "profile.region"}}
+		require.ErrorContains(t, conf.Validate(), "client.token.labels_from_claim[0].key", "key %q", key)
+	}
+
+	for _, path := range []string{
+		"",
+		"profile|region",
+		"{profile,region}",
+		"profile.#",
+		"profile.@reverse",
+		"profile.*",
+		"profile.?",
+		"!true",
+		"profile.(region)",
+		"profile[0]",
+		`profile.\\*`,
+	} {
+		conf.Client.Token.LabelsFromClaim = configtypes.StringKeyValues{{Key: "region", Value: path}}
+		require.ErrorContains(t, conf.Validate(), "client.token.labels_from_claim[0].value", "path %q", path)
+	}
+}
+
+func TestConfigSubscriptionTokenLabelsFromClaim(t *testing.T) {
+	tests := []struct {
+		name        string
+		config      string
+		invalid     bool
+		environment string
+	}{
+		{
+			name:    "enabled",
+			config:  `{"client":{"subscription_token":{"enabled":true,"labels_from_claim":[{"key":"region","value":"profile.region"}]}}}`,
+			invalid: true,
+		},
+		{
+			name:    "disabled",
+			config:  `{"client":{"subscription_token":{"labels_from_claim":[{"key":"region","value":"profile.region"}]}}}`,
+			invalid: true,
+		},
+		{
+			name:   "empty mapping",
+			config: `{"client":{"subscription_token":{"enabled":true,"labels_from_claim":[]}}}`,
+		},
+		{
+			name:        "environment",
+			config:      `{}`,
+			invalid:     true,
+			environment: `{"region":"profile.region"}`,
+		},
+	}
+	const env = "CENTRIFUGO_CLIENT_SUBSCRIPTION_TOKEN_LABELS_FROM_CLAIM"
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv(env, tt.environment)
+			path := filepath.Join(t.TempDir(), "config.json")
+			require.NoError(t, os.WriteFile(path, []byte(tt.config), 0o600))
+			conf, meta := getConfig(t, path)
+			require.Empty(t, meta.UnknownKeys)
+			require.NotContains(t, meta.UnknownEnvs, env)
+			if tt.invalid {
+				require.ErrorContains(t, conf.Validate(), "client.subscription_token.labels_from_claim")
+			} else {
+				require.NoError(t, conf.Validate())
+			}
+		})
+	}
 }
 
 func TestConfigEnvVars(t *testing.T) {

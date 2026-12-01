@@ -13,13 +13,15 @@ Phase 3 reached `main` through [PR #9](https://github.com/xantos008/centrifunahu
 | 4.5 Connection targeting and user status | PRO-12.02, PRO-14.01, PRO-13.01–03 | Select connections on two nodes and verify which clients receive each operation. Cover label filters, CEL selection, all-users targeting and unrelated clients. Verify client/server status updates, online renewal, expiry and deletion on Redis. |
 | 4.6 Blocking and revocation | PRO-15.01–03 | Verify block/unblock, revocation by token ID and invalidation by issue time across two nodes. Cover established connections, new connections, refresh and subscription tokens with each supported store. |
 
-## First implementation slice
+## Step 4.1 progress
 
 The token verifier reads direct JWT labels after its signature and registered-claim checks. The connect handler attaches them with `centrifuge.ConnectReply.Labels`. The subscribe handler uses the library's immutable `Client.Labels()` for both callback transports. CS-LABEL-01 checks concurrent connections for one user, a client refresh on the memory profile and an unlabeled connection. The existing HTTP request-body test checks that the unlabeled subscribe request omits the field. [Usage](../operations/connection-labels.md) · [Expected callback transcript](../../test/compat/testdata/expected/CS-LABEL-01.json)
 
 Tokenless connections now attach the labels supplied by the connect proxy through the same library field. CS-LABEL-01 checks labeled and unlabeled proxy results alongside JWTs for the same user. The client handler tests also cover rejection of an invalid JWT with the proxy enabled.
 
-Claim mapping and propagation to the remaining callbacks are pending. Record proposed label limits under [KD-24](../compatibility/known-differences.md) and the evidence gap under [PRO-OQ-15](../research/open-questions.md) before choosing defaults. The [source register](../research/source-register.md) identifies the pinned authentication and proxy documentation.
+Global `client.token.labels_from_claim` reads claim paths from a verified connection JWT. CS-LABEL-02 observes the result on subscribe callbacks over HTTP and gRPC, checks that a subscription token preserves connection labels, and verifies fresh labels on reconnect. Unit tests cover reload and distinguish missing paths from explicit null. Provider-specific mapping belongs to step 4.2. [Expected callback transcript](../../test/compat/testdata/expected/CS-LABEL-02.json)
+
+Claim-to-meta mapping, propagation of labels to the remaining callbacks and configurable limits are pending in step 4.1. Record proposed label limits under [KD-24](../compatibility/known-differences.md) and the evidence gap under [PRO-OQ-15](../research/open-questions.md) before choosing defaults. The [source register](../research/source-register.md) identifies the pinned authentication and proxy documentation.
 
 ## Phase exit
 

@@ -546,8 +546,20 @@ func validateProxy(name string, p configtypes.Proxy) error {
 // we could support extracting from nested objects using dot syntax, like "centrifugo.user". But for now
 // not using this feature to keep things simple until necessary.
 var customClaimRe = regexp.MustCompile("^[a-zA-Z_]+$")
+var claimMappingKeyRe = regexp.MustCompile("^[A-Za-z_][A-Za-z0-9_]*$")
 
 func validateTokens(cfg Config) error {
+	if len(cfg.Client.SubscriptionToken.LabelsFromClaim) > 0 {
+		return errors.New("client.subscription_token.labels_from_claim is only supported for connection tokens (client.token.labels_from_claim)")
+	}
+	for i, mapping := range cfg.Client.Token.LabelsFromClaim {
+		if !claimMappingKeyRe.MatchString(mapping.Key) {
+			return fmt.Errorf("client.token.labels_from_claim[%d].key must match %s", i, claimMappingKeyRe)
+		}
+		if err := validateClaimPath(mapping.Value); err != nil {
+			return fmt.Errorf("client.token.labels_from_claim[%d].value: %w", i, err)
+		}
+	}
 	if cfg.Client.Token.UserIDClaim != "" {
 		if !customClaimRe.MatchString(cfg.Client.Token.UserIDClaim) {
 			return fmt.Errorf("invalid token custom user ID claim: %s, must match %s regular expression", cfg.Client.Token.UserIDClaim, customClaimRe.String())
@@ -556,6 +568,28 @@ func validateTokens(cfg Config) error {
 	if cfg.Client.SubscriptionToken.UserIDClaim != "" {
 		if !customClaimRe.MatchString(cfg.Client.SubscriptionToken.UserIDClaim) {
 			return fmt.Errorf("invalid subscription token custom user ID claim: %s, must match %s regular expression", cfg.Client.SubscriptionToken.UserIDClaim, customClaimRe.String())
+		}
+	}
+	return nil
+}
+
+// validateClaimPath permits dotted lookup paths with escaped literal characters.
+func validateClaimPath(path string) error {
+	if path == "" {
+		return errors.New("claim path cannot be empty")
+	}
+	escaped := false
+	for _, char := range path {
+		if escaped {
+			escaped = false
+			continue
+		}
+		if char == '\\' {
+			escaped = true
+			continue
+		}
+		if strings.ContainsRune("|{}#@*?!()[]", char) {
+			return fmt.Errorf("claim path contains unescaped %q", char)
 		}
 	}
 	return nil

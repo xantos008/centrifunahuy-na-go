@@ -47,6 +47,7 @@ func MakeVerifierConfig(tokenConf configtypes.Token) (jwtverify.VerifierConfig, 
 	cfg.JWKSPublicEndpoint = tokenConf.JWKSPublicEndpoint
 	cfg.Audience = tokenConf.Audience
 	cfg.AudienceRegex = tokenConf.AudienceRegex
+	cfg.LabelsFromClaim = tokenConf.LabelsFromClaim
 	cfg.Issuer = tokenConf.Issuer
 	cfg.IssuerRegex = tokenConf.IssuerRegex
 	cfg.InsecureSkipJWKSEndpointSafetyCheck = tokenConf.InsecureSkipJWKSEndpointSafetyCheck
