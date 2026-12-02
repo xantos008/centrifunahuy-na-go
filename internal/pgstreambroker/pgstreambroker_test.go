@@ -1471,10 +1471,10 @@ func TestPostgresStreamBroker_PublishCleanupRace(t *testing.T) {
 // tomorrow created_at and verify it lands in the lookahead partition.
 func TestPostgresStreamBroker_DayRolloverWithLookahead(t *testing.T) {
 	t.Parallel()
+	tomorrow := time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, 1)
 	e, _, _ := newTestPostgresStreamBroker(t)
 	ctx := context.Background()
 
-	tomorrow := time.Now().UTC().AddDate(0, 0, 1)
 	tomorrowPartName := fmt.Sprintf("%s_%s", e.names.stream, tomorrow.Format("2006_01_02"))
 
 	// Verify tomorrow's partition exists (created by EnsureSchema's lookahead).
@@ -1489,7 +1489,7 @@ func TestPostgresStreamBroker_DayRolloverWithLookahead(t *testing.T) {
 	_, err = e.pool.Exec(ctx, fmt.Sprintf(`
 		INSERT INTO %s (channel, channel_offset, kind, data, created_at, shard_id)
 		VALUES ($1, 1, 0, '\x'::bytea, $2, 0)
-	`, e.names.stream), "test_day_rollover", tomorrow.Add(time.Hour))
+	`, e.names.stream), "test_day_rollover", tomorrow)
 	require.NoError(t, err, "insert into tomorrow's partition should succeed via lookahead")
 }
 
