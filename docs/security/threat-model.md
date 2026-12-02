@@ -47,7 +47,7 @@ Method: list the trust boundaries, then STRIDE per boundary, then mitigations th
 | 5 | Provider credential theft | Load from file/env/secret manager; never logged; never sent to the UI | PRO-01 |
 | 5 | Template injection in push templating | `text/template` with a fixed variable set, no functions beyond an allowlist, size limit | PRO-01.16 |
 | 6 | Viewer mutating state; missing per-request checks | Authenticated role on the admin command route; explicit viewer allowlist applied to each decoded method before dispatch, including multi-command requests. [Admin access](../operations/admin-access.md) | PRO-06 |
-| 6 | OIDC: code interception, CSRF, session fixation | PKCE, state/nonce, Secure HttpOnly SameSite cookies, rotation on login, CSRF tokens | PRO-05, KD-21 |
+| 6 | OIDC: code interception, CSRF, session fixation | Server-side S256 PKCE, a five-minute browser-bound flow, nonce and client audience checks, fresh host-only encrypted cookies per login and a session-bound CSRF header on command POSTs. Public clients send a signed access JWT. Both modes evaluate claims on each request. [Admin sessions](../operations/admin-access.md#server-side-login-for-a-custom-ui) | PRO-05, KD-21 |
 | 6 | Trace and snapshot data exposure | RBAC, bounded trace buffers, redaction of tokens in frames | PRO-02, PRO-07 |
 | 6 | Repudiation | Audit every privileged mutation (`component=admin_audit`), optional durable sink | PRO-06, KD-22 |
 | 7 | Secrets committed in config examples | Examples use placeholders; `.env` is gitignored; secret scanning in CI | Phase 9 |

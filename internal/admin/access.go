@@ -17,6 +17,7 @@ const (
 	roleAnonymous role = iota
 	roleViewer
 	roleAdmin
+	roleForbidden
 )
 
 func legacyRole(cfg Config, r *http.Request) role {
@@ -40,7 +41,7 @@ func (h *Handler) commandHandler(commands *api.Handler) http.HandlerFunc {
 		case roleViewer:
 			viewer(w, r)
 		case roleAnonymous:
-			if h.config.Secret == "" {
+			if h.config.Secret == "" && !h.config.OIDC.Enabled {
 				log.Error().Msg("no admin secret key found in configuration")
 			}
 			w.WriteHeader(http.StatusUnauthorized)

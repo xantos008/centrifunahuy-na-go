@@ -629,8 +629,8 @@ type Admin struct {
 	HandlerPrefix string `mapstructure:"handler_prefix" json:"handler_prefix" envconfig:"handler_prefix" default:"" yaml:"handler_prefix" toml:"handler_prefix" expose:"full" doc:"URL prefix for the admin web UI. Empty string serves the UI at the root path."`
 	// Password is an admin password.
 	Password string `mapstructure:"password" json:"password" envconfig:"password" yaml:"password" toml:"password" doc:"Password for accessing the admin web UI."`
-	// Secret is a secret to generate auth token for admin requests.
-	Secret string `mapstructure:"secret" json:"secret" envconfig:"secret" yaml:"secret" toml:"secret" doc:"Secret used to sign admin auth tokens. Must be set alongside password."`
+	// Secret signs admin auth tokens and encrypts server-side OIDC sessions.
+	Secret string `mapstructure:"secret" json:"secret" envconfig:"secret" yaml:"secret" toml:"secret" doc:"Secret used to sign admin auth tokens and encrypt server-side OIDC sessions. Required with password or server-side OIDC."`
 	// Insecure turns on insecure mode for admin endpoints - no auth
 	// required to connect to web interface and for requests to admin API.
 	// Admin resources must be protected by firewall rules in production when
@@ -644,7 +644,8 @@ type Admin struct {
 	// development purposes.
 	WebProxyAddress string `mapstructure:"web_proxy_address" json:"web_proxy_address" envconfig:"web_proxy_address" yaml:"web_proxy_address" toml:"web_proxy_address" expose:"full" doc:"Address of a running admin web app to proxy requests to. Used for local development of the admin UI."`
 	// External is a flag to run admin interface on external port.
-	External bool `mapstructure:"external" json:"external" envconfig:"external" yaml:"external" toml:"external" doc:"Serves the admin UI on the external HTTP port instead of the internal port."`
+	External bool      `mapstructure:"external" json:"external" envconfig:"external" yaml:"external" toml:"external" doc:"Serves the admin UI on the external HTTP port instead of the internal port."`
+	OIDC     AdminOIDC `mapstructure:"oidc" json:"oidc" envconfig:"oidc" yaml:"oidc" toml:"oidc" doc:"OpenID Connect authentication and role assignment for the admin web UI."`
 }
 
 type TransformError struct {

@@ -21,6 +21,14 @@ The mounted admin handler resolves the caller's role once per request. Its comma
 
 Step 5.1 passed local acceptance. CS-ADMIN-01 verifies password login, signed-token access, explicit insecure mode and publication delivery on both the pinned OSS server and Cedrazeka. All 53 applicable memory-profile scenarios passed in differential and golden modes. Vet, lint, admin and API tests with and without the race detector, a 30-second viewer-policy fuzz run and vulnerability scans of both Go modules passed. [Recorded reference transcript](../../test/compat/testdata/golden/m/CS-ADMIN-01.json)
 
+## Step 5.2 progress
+
+With OIDC enabled, the public-client flow accepts a signed access JWT from a PKCE client. The confidential flow exchanges the code on the server, checks the ID token and encrypts it in a host-only session cookie. Both paths apply access and role expressions to the verified claims on each request. The signed-password login remains available when OIDC is off. [Operator settings and session routes](../operations/admin-access.md#configure-oidc)
+
+The mounted HTTP tests use a local TLS identity provider. They exercise PKCE exchange, state, nonce, issuer, signature, audience, role fallback and union, CSRF, expiration, logout and login after a discovery outage. They also check the public bootstrap response and re-evaluate a session on a second handler with a different role policy or signing secret. Browser behavior in these tests is modeled by an OAuth client and cookie jar. Step 5.5 covers the built-in browser UI. [Flow tests](../../internal/admin/oidc_flow_test.go)
+
+Step 5.2 passed local acceptance. All 53 applicable memory-profile compatibility scenarios passed in differential and golden modes with OIDC off, including CS-ADMIN-01. The OIDC operator example passed strict CLI configuration validation. Vet, lint, focused unit and race tests, 30-second fuzz runs for OIDC URLs and claims policies, both module vulnerability scans and the license check passed. Step 5.3 covers admin audit events and durable storage.
+
 ## Phase exit
 
 Run the OIDC security suite and a route-and-action authorization matrix for all shipped admin entry points, including pagination and export. Exercise each documented role through both the browser and direct HTTP requests. Record the compatibility results for inherited behavior, the storage and two-node scenarios, and the applicable quality gates before opening the phase PR.

@@ -108,6 +108,9 @@ func (c Config) validate() error {
 	if err := c.GrpcAPI.JWKS.Validate(); err != nil {
 		return fmt.Errorf("grpc_api.jwks.%w", err)
 	}
+	if err := c.Admin.ValidateOIDC(); err != nil {
+		return err
+	}
 	if c.Client.LabelLimits.MaxCount < 0 {
 		return errors.New("client.label_limits.max_count must be non-negative")
 	}

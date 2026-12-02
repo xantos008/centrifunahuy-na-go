@@ -31,6 +31,9 @@ type Handler struct {
 // NewHandler creates new Handler. It returns an error when the admin web reverse
 // proxy can not be created.
 func NewHandler(n *centrifuge.Node, apiExecutor *api.Executor, c Config) (*Handler, error) {
+	if c.OIDC.Enabled {
+		return newOIDCHandler(n, apiExecutor, c, http.DefaultClient)
+	}
 	return newHandler(n, apiExecutor, c, func(r *http.Request) role {
 		return legacyRole(c, r)
 	})
@@ -88,6 +91,10 @@ func (s *Handler) initHandler(w http.ResponseWriter, r *http.Request) {
 		"edition":  "oss",
 	}
 
+	if s.config.OIDC.Enabled {
+		w.Header().Set("Cache-Control", "no-store")
+		resp["oidc"] = oidcLoginSettings(s.config.OIDC)
+	}
 	requestRole := s.authenticate(r)
 	resp["authenticated"] = requestRole == roleAdmin || requestRole == roleViewer
 	_ = json.NewEncoder(w).Encode(resp)
@@ -95,6 +102,10 @@ func (s *Handler) initHandler(w http.ResponseWriter, r *http.Request) {
 
 // authHandler allows to get admin web interface token.
 func (s *Handler) authHandler(w http.ResponseWriter, r *http.Request) {
+	if s.config.OIDC.Enabled {
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1024*1024) // 1MB limit.
 	formPassword := r.FormValue("password")
 

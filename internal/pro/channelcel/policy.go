@@ -99,21 +99,29 @@ func (p *Program) evaluate(parent context.Context, raw []byte, activation map[st
 	deadline, _ := ctx.Deadline()
 	meta := map[string]any{}
 	if len(raw) > 0 {
-		decoder := json.NewDecoder(bytes.NewReader(raw))
-		decoder.UseNumber()
-		if err := decoder.Decode(&meta); err != nil || meta == nil {
-			return false
-		}
-		if _, err := decoder.Token(); err != io.EOF {
-			return false
-		}
-		if _, ok := normalizeNumbers(meta, 0); !ok {
+		var ok bool
+		meta, ok = decodeObject(raw)
+		if !ok {
 			return false
 		}
 	}
 	activation["meta"] = meta
 	result, _, err := p.policy.ContextEval(ctx, activation)
 	return err == nil && result == types.True && ctx.Err() == nil && time.Now().Before(deadline)
+}
+
+func decodeObject(raw []byte) (map[string]any, bool) {
+	var object map[string]any
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if err := decoder.Decode(&object); err != nil || object == nil {
+		return nil, false
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return nil, false
+	}
+	_, ok := normalizeNumbers(object, 0)
+	return object, ok
 }
 
 // Preserve integer precision in permission comparisons, including identifiers
