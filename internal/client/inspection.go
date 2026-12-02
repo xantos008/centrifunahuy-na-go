@@ -74,3 +74,14 @@ func ConnectionApp(c *centrifuge.Client) (string, string) {
 	app, _ := storage[connectionAppKey].(clientApp)
 	return app.name, app.version
 }
+
+// VerifiedConnectionTokenUID returns the ID of the verified connection token.
+func VerifiedConnectionTokenUID(c *centrifuge.Client) string {
+	storage, release := c.AcquireStorage()
+	defer release(storage)
+	token, _ := storage[identityStorageKey].(jwtverify.TokenIdentity)
+	if !token.UIDVerified {
+		return ""
+	}
+	return token.UID
+}

@@ -47,6 +47,16 @@ Local acceptance exercised two production server processes sharing Redis, Postgr
 
 Step 5.4 passed local acceptance. All 53 applicable memory-profile compatibility scenarios passed in each of differential and golden mode. Vet, lint, focused unit and race tests, four 30-second fuzz runs, both module vulnerability scans and the license check passed. The ClickHouse cluster test used one replica per shard. Multi-replica failover remains unverified.
 
+## Step 5.5 progress
+
+Bun 1.4.4 installs the frozen dependency tree and runs the TypeScript checks and Vite build for the embedded React console. Public OIDC exchanges browser-bound codes with S256 PKCE; confidential OIDC uses the existing encrypted session and CSRF header. Password and explicit insecure mode retain the legacy initialization contract. The status view uses node information from the admin dispatcher. The inspector resolves a single user or channel, reports missing node coverage, and confirms mutations before dispatch. Push device counts depend on the later push platform; licensing data is excluded by the compatibility baseline. [Console and inspector](../operations/admin-tracing.md)
+
+The documented trace route accepts an admin session or its own API key. Frames are projected before entering a bounded per-stream queue or crossing nodes. A local producer never evaluates operator CEL or waits for HTTP or cluster I/O. The browser and HTTP client receive the same redacted NDJSON records. [Fields, access rules, sampling and limits](../operations/admin-tracing.md#stream-and-download-a-trace)
+
+Step 5.5 passed local acceptance. Two production processes sharing Redis traced a remote client's commands and outgoing channel publications. Shutdown closed both HTTP streams. The status view matched six server counter families and both client-name gauges. Custom assets and the web proxy served under a custom prefix. Chromium exercised public PKCE as a viewer and confidential OIDC as an admin. The admin confirmed a disconnect, stopped a live trace and downloaded its NDJSON file. The browser checks parsed each downloaded record and checked the selected user.
+
+From `web/admin`, a clean `bun install --frozen-lockfile`, `bun --bun run check` and `bun --bun run build` reproduced the embedded assets. Both Go modules passed vulnerability scans. Vet, lint, focused unit and race tests, license checks and 30-second fuzz runs for trace selectors, trace requests and inspector queries passed. The command benchmark reported zero allocations per operation with tracing disabled, idle and active (`go test -run=^$ -bench=^BenchmarkTraceCommand$ -benchmem -count=3 -cpu=1 ./internal/admintrace`). All 53 applicable memory-profile scenarios passed in each of differential and golden mode, including the legacy admin initialization response.
+
 ## Phase exit
 
 Run the OIDC security suite and a route-and-action authorization matrix for all shipped admin entry points, including pagination and export. Exercise each documented role through both the browser and direct HTTP requests. Record the compatibility results for inherited behavior, the storage and two-node scenarios, and the applicable quality gates before opening the phase PR.

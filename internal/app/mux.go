@@ -362,6 +362,10 @@ func (a *App) Mux(flags HandlerFlag, routes []Route, wtServer *webtransport.Serv
 		if err := adminHandler.MountInspection(cfgContainer, a.inspection, a.snapshots); err != nil {
 			return nil, nil, logFatal(err, "error creating admin inspection routes")
 		}
+		adminHandler.MountTrace(a.traceHub)
+		if err := adminHandler.MountInspector(cfgContainer, a.inspection, a.httpAPIExecutor, a.revocation, a.survey); err != nil {
+			return nil, nil, logFatal(err, "error creating admin inspector")
+		}
 		handle(adminPrefix+"/", basicChain.Then(adminHandler))
 	}
 

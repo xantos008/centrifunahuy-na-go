@@ -1,18 +1,22 @@
 # Admin HTTP access
 
-The paths below are relative to `admin.handler_prefix`. Enable the admin routes with `admin.enabled`. Set `admin.web_path` or `admin.web_proxy_address` to serve your admin UI. The built-in UI is planned for step 5.5.
+The paths below are relative to `admin.handler_prefix`. Enable the admin routes with `admin.enabled`. The default serves the embedded Cedrazeka console. Set `admin.web_path` to serve a custom build or `admin.web_proxy_address` to proxy a running frontend.
 
 With password login, `POST /admin/auth` returns a signed token. Send it in the `Authorization: token <token>` header. Explicit `admin.insecure` mode grants admin access to callers that can reach the listener. OIDC disables password login and requires `admin.insecure` to be off.
 
 | Route | Access |
 |---|---|
-| `GET /admin/init` | Public. Reports the edition, insecure setting and whether the caller is authenticated. Includes public OIDC settings when OIDC is enabled. |
+| `GET /admin/init` | Public. Reports the edition, insecure setting and whether the caller is authenticated. Includes a configured public instance name and public OIDC settings when applicable. |
 | `POST /admin/auth` | Public password login when OIDC is off. Throttles failed attempts per client IP. |
 | `POST /admin/api` | Requires an authenticated role in secure mode. The server checks commands at dispatch. |
 | `GET /admin/x/v1/audit/export` | Admin role. Requires durable audit storage. |
-| `/` and static paths | Serve the configured web proxy or files under `admin.web_path`. With neither configured, the handler returns 404. |
+| `POST /admin/trace` | Admin role. A trace-specific API key is also accepted. |
+| `GET /admin/x/v1/inspect` | Authenticated viewer or admin. |
+| `/` and static paths | Serve the configured web proxy, custom files or the embedded console, in that order. |
 
 See the [configuration, snapshot and live connection routes](admin-snapshots.md) for role permissions, storage settings and paginated exports.
+
+See the [console, inspector and trace guide](admin-tracing.md) for role-specific views, live streams and capacity limits.
 
 ## Command permissions
 

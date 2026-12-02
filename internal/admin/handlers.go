@@ -16,6 +16,8 @@ import (
 	"github.com/xantos008/centrifunahuy-na-go/internal/reverseproxy"
 	"github.com/xantos008/centrifunahuy-na-go/internal/tools"
 
+	adminui "github.com/xantos008/centrifunahuy-na-go/web/admin"
+
 	"github.com/centrifugal/centrifuge"
 	"github.com/gorilla/securecookie"
 	"github.com/rs/zerolog/log"
@@ -86,10 +88,7 @@ func newHandler(n *centrifuge.Node, apiExecutor *api.Executor, c Config, authent
 	} else if c.WebPath != "" {
 		mux.Handle(webPrefix, http.StripPrefix(webPrefix, http.FileServer(http.Dir(c.WebPath))))
 	} else {
-		// The upstream embedded web UI is not shipped (ADR-0016, ADR-0022).
-		mux.HandleFunc(webPrefix, func(w http.ResponseWriter, r *http.Request) {
-			http.Error(w, "admin web UI is not bundled: set admin.web_path or admin.web_proxy_address", http.StatusNotFound)
-		})
+		mux.Handle(webPrefix, http.StripPrefix(webPrefix, http.FileServerFS(adminui.FileSystem())))
 	}
 	h.mux = mux
 	return h, nil
@@ -108,8 +107,11 @@ func (s *Handler) initHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if s.config.OIDC.Enabled {
-		w.Header().Set("Cache-Control", "no-store")
 		resp["oidc"] = oidcLoginSettings(s.config.OIDC)
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	if s.config.InstanceName != "" {
+		resp["instance_name"] = s.config.InstanceName
 	}
 	resp["authenticated"] = s.authenticate(r).authenticated()
 	_ = json.NewEncoder(w).Encode(resp)

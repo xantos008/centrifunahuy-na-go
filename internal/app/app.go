@@ -18,6 +18,7 @@ import (
 
 	"github.com/xantos008/centrifunahuy-na-go/internal/adminaudit"
 	"github.com/xantos008/centrifunahuy-na-go/internal/adminsnapshot"
+	"github.com/xantos008/centrifunahuy-na-go/internal/admintrace"
 	"github.com/xantos008/centrifunahuy-na-go/internal/api"
 	"github.com/xantos008/centrifunahuy-na-go/internal/brand"
 	"github.com/xantos008/centrifunahuy-na-go/internal/build"
@@ -82,6 +83,7 @@ type App struct {
 	survey               *survey.Caller
 	revocation           *revocation.Manager
 	adminAudit           adminaudit.Store
+	traceHub             *admintrace.Hub
 	snapshots            *adminsnapshot.Storage
 	inspection           *adminsnapshot.Gatherer
 	httpAPIExecutor      *api.Executor
@@ -539,6 +541,26 @@ func (a *App) setupHandlers() error {
 	a.clientHandler = client.NewHandler(node, cfgContainer, a.tokenVerifier, a.subTokenVerifier, a.proxyMap)
 
 	a.survey = survey.NewCaller(node, cfg.Connections.Enabled)
+	if cfg.Admin.Enabled {
+		a.traceHub = admintrace.New()
+		a.traceHub.Attach(node)
+		a.traceHub.AttachCluster(node, a.survey)
+		// Stop streams as soon as shutdown begins, before HTTP drains.
+		a.lifecycle.Go("admin traces", func(ctx context.Context) {
+			<-ctx.Done()
+			a.traceHub.Close()
+		})
+		if err := a.metricsRegistry.Register(prometheus.NewCounterFunc(prometheus.CounterOpts{
+			Namespace: brand.Ident(), Name: "admin_trace_dropped_total", Help: "Matching frame copies dropped because an admin trace queue was full.",
+		}, func() float64 { return float64(a.traceHub.Dropped()) })); err != nil {
+			return a.fatal(err, "registering admin trace metric")
+		}
+		if err := a.metricsRegistry.Register(prometheus.NewCounterFunc(prometheus.CounterOpts{
+			Namespace: brand.Ident(), Name: "admin_trace_incomplete_polls_total", Help: "Trace polls with missing or unsuccessful peer replies.",
+		}, func() float64 { return float64(a.traceHub.IncompletePolls()) })); err != nil {
+			return a.fatal(err, "registering admin trace cluster metric")
+		}
+	}
 
 	useAPIOpentelemetry := cfg.OpenTelemetry.Enabled && cfg.OpenTelemetry.API
 	useConsumingOpentelemetry := cfg.OpenTelemetry.Enabled && cfg.OpenTelemetry.Consuming

@@ -36,6 +36,7 @@ func NewCaller(node *centrifuge.Node, connectionsEnabled bool) *Caller {
 		c.incoming = make(chan struct{}, 8)
 		c.outgoing = make(chan struct{}, 8)
 		c.Register("connections", c.respondConnections)
+		c.Register(inspectSessionOperation, c.respondConnectionToken)
 	}
 	c.node.OnSurvey(func(event centrifuge.SurveyEvent, cb centrifuge.SurveyCallback) {
 		h, ok := c.handlers[event.Op]

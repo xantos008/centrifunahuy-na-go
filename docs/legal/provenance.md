@@ -38,6 +38,15 @@ Rules (ADR-0002, user requirement E):
 | PRV-17 | github.com/coreos/go-oidc/v3 and github.com/go-jose/go-jose/v4 | v3.21.0 and v4.1.4 | Apache-2.0 | OIDC discovery, JWT signature verification and signing keys for admin login. Token exchange uses the existing golang.org/x/oauth2 dependency. Both new modules are included in THIRD_PARTY_LICENSES. |
 | PRV-18 | github.com/ClickHouse/clickhouse-go/v2 | v2.50.0 | Apache-2.0 | Native ClickHouse connections for beta snapshot storage. Driver and transitive notices are included in THIRD_PARTY_LICENSES. |
 
+### Bundled console dependencies
+
+| ID | Component | Versions | License | Use |
+|---|---|---|---|---|
+| PRV-19 | React, React DOM, Scheduler | 19.3.1, 19.3.1, 0.28.0 | MIT | Render the independently authored console. |
+| PRV-20 | oidc-client-ts, jwt-decode | 3.5.0, 4.0.0 | Apache-2.0, MIT | Browser OIDC code flow and token processing. |
+
+Bun locks the exact versions in `web/admin/bun.lock`. Vite emits the licenses of the packages in the production bundle into `web/admin/dist/third-party-licenses.txt`; the Go file server serves this file alongside the console.
+
 ## 3. Upstream files modified or deleted
 
 | Path | Change | Step / commit | ADR |
@@ -84,6 +93,8 @@ Rules (ADR-0002, user requirement E):
 | `internal/admin/handlers.go`, `internal/app/mux.go`, `internal/config/validate.go`, `internal/configtypes/types.go`, `go.mod`, `go.sum` | Mount optional OIDC authentication, load and validate admin identity-provider settings, and link the OIDC verifier. | 5.2 | PRO-05, PRO-06.01, EXT-07, ADR-0016 |
 | `internal/admin/handlers.go`, `internal/api/handler_legacy.go`, `internal/app/{app,lifecycle,mux}.go`, `internal/config/validate.go`, `internal/configtypes/types.go`, `internal/logging/logging.go` | Record admin login and command outcomes at the mounted handler, share the configured process output and manage optional audit storage. | 5.3 | PRO-06.02, EXT-08, ADR-0025 |
 | `internal/app/{app,lifecycle,mux}.go`, `internal/client/handler.go`, `internal/config/{config,validate}.go`, `internal/configredact/configredact.go`, `internal/configtypes/{redis,types}.go`, `go.mod`, `go.sum` | Wire effective configuration and snapshot inspection into the admin listener, collect client SDK identity when snapshots are enabled, refine credential masking, register a bounded cluster survey handler in `internal/survey/survey.go` and link native ClickHouse. | 5.4 | PRO-07.01, PRO-08.01, EXT-03, EXT-12 |
+
+| `internal/admin/handlers.go`, `internal/app/{app,mux,node}.go`, `internal/configtypes/types.go`, `internal/jwtverify/{token_verifier,token_verifier_jwt}.go`, `internal/survey/survey.go` | Serve the independent React console, attach redacted frame hooks and cluster collection, and add trace and inspector routes and public instance names. Register a targeted survey for verified token IDs used by the inspector's existing revoke command. UI runtime dependency notices ship with the embedded assets. | 5.5 | PRO-02, PRO-37, ADR-0016 |
 
 ## 4. Attribution files to create at import
 

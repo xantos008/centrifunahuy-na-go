@@ -627,6 +627,8 @@ type Node struct {
 type Admin struct {
 	Enabled       bool   `mapstructure:"enabled" json:"enabled" envconfig:"enabled" yaml:"enabled" toml:"enabled" doc:"Enables the admin web UI and admin API endpoints."`
 	HandlerPrefix string `mapstructure:"handler_prefix" json:"handler_prefix" envconfig:"handler_prefix" default:"" yaml:"handler_prefix" toml:"handler_prefix" expose:"full" doc:"URL prefix for the admin web UI. Empty string serves the UI at the root path."`
+	APIKey        string `mapstructure:"api_key" json:"api_key" envconfig:"api_key" yaml:"api_key" toml:"api_key" doc:"Secret key accepted by the admin trace endpoint."`
+	InstanceName  string `mapstructure:"instance_name" json:"instance_name" envconfig:"instance_name" yaml:"instance_name" toml:"instance_name" expose:"full" doc:"Public instance name shown on the admin login page."`
 	// Password is an admin password.
 	Password string `mapstructure:"password" json:"password" envconfig:"password" yaml:"password" toml:"password" doc:"Password for accessing the admin web UI."`
 	// Secret signs admin auth tokens and encrypts server-side OIDC sessions.
