@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 
 	"github.com/xantos008/centrifunahuy-na-go/internal/adminaudit"
+	"github.com/xantos008/centrifunahuy-na-go/internal/adminsnapshot"
 	"github.com/xantos008/centrifunahuy-na-go/internal/api"
 	"github.com/xantos008/centrifunahuy-na-go/internal/brand"
 	"github.com/xantos008/centrifunahuy-na-go/internal/build"
@@ -81,6 +82,8 @@ type App struct {
 	survey               *survey.Caller
 	revocation           *revocation.Manager
 	adminAudit           adminaudit.Store
+	snapshots            *adminsnapshot.Storage
+	inspection           *adminsnapshot.Gatherer
 	httpAPIExecutor      *api.Executor
 	grpcAPIExecutor      *api.Executor
 	consumingAPIExecutor *api.Executor
@@ -595,6 +598,21 @@ func (a *App) setupHandlers() error {
 func (a *App) setupServices() error {
 	cfg := a.cfg
 	node := a.node
+
+	var writer adminsnapshot.RowWriter
+	if cfg.ClickHouseAnalytics.Snapshots.Enabled {
+		store, err := adminsnapshot.NewStorage(a.lifecycle.Context(), cfg.Database.PostgreSQL.DSN, cfg.ClickHouseAnalytics)
+		if err != nil {
+			return a.fatal(err, "error initializing snapshot storage")
+		}
+		a.lifecycle.OnStop("admin snapshot storage", func(context.Context) error { store.Close(); return nil })
+		a.snapshots = store
+		writer = store
+	}
+	if writer != nil || cfg.Connections.Enabled {
+		a.inspection = adminsnapshot.NewGatherer(node, a.survey, writer, cfg.Connections.Enabled)
+		a.lifecycle.OnStop("admin inspections", a.inspection.Close)
+	}
 
 	if cfg.Admin.Enabled && cfg.Admin.Audit.PostgreSQL.Enabled {
 		store, err := adminaudit.NewPostgres(a.lifecycle.Context(), cfg.Database.PostgreSQL.DSN)

@@ -1,3 +1,5 @@
+// Modified by the Cedrazeka authors, 2026. See NOTICE.
+
 package configtypes
 
 type Redis struct {
@@ -13,7 +15,7 @@ type Redis struct {
 	// that different Centrifugo setups use different prefixes.
 	DB int `mapstructure:"db" json:"db" envconfig:"db" default:"0" yaml:"db" toml:"db" doc:"Redis database number to use. Using a non-zero DB is generally not recommended since Redis PUB/SUB is shared across all databases; if you do, make sure different Centrifugo setups use different prefixes."`
 	// User is a Redis user.
-	User string `mapstructure:"user" json:"user" envconfig:"user" yaml:"user" toml:"user" expose:"full" doc:"Redis user for authentication (Redis ACL)."`
+	User string `mapstructure:"user" json:"user" envconfig:"user" yaml:"user" toml:"user" doc:"Redis user for authentication (Redis ACL)."`
 	// Password is a Redis password.
 	Password string `mapstructure:"password" json:"password" envconfig:"password" yaml:"password" toml:"password" doc:"Redis password for authentication."`
 	// ClientName allows changing a Redis client name used when connecting.
@@ -31,7 +33,7 @@ type Redis struct {
 	// Several Sentinel addresses within one shard may be passed comma-separated.
 	SentinelAddress []string `mapstructure:"sentinel_address" json:"sentinel_address" envconfig:"sentinel_address" yaml:"sentinel_address" toml:"sentinel_address" expose:"url" doc:"List of Redis Sentinel addresses to enable Sentinel mode. Provide several to shard across them using consistent hashing; addresses within one shard may be comma-separated."`
 	// SentinelUser is a Redis Sentinel user.
-	SentinelUser string `mapstructure:"sentinel_user" json:"sentinel_user" envconfig:"sentinel_user" yaml:"sentinel_user" toml:"sentinel_user" expose:"full" doc:"User for authenticating with Redis Sentinel."`
+	SentinelUser string `mapstructure:"sentinel_user" json:"sentinel_user" envconfig:"sentinel_user" yaml:"sentinel_user" toml:"sentinel_user" doc:"User for authenticating with Redis Sentinel."`
 	// SentinelPassword is a Redis Sentinel password.
 	SentinelPassword string `mapstructure:"sentinel_password" json:"sentinel_password" envconfig:"sentinel_password" yaml:"sentinel_password" toml:"sentinel_password" doc:"Password for authenticating with Redis Sentinel."`
 	// SentinelMasterName is a Redis master name in Sentinel setup.

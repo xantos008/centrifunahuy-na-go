@@ -16,24 +16,26 @@ import (
 // Handler can handle survey.
 type Handler func(node *centrifuge.Node, data []byte) centrifuge.SurveyReply
 
+// AsyncHandler handles a survey and can reply after returning.
+type AsyncHandler func(node *centrifuge.Node, data []byte, reply centrifuge.SurveyCallback)
+
 type Caller struct {
 	node     *centrifuge.Node
-	handlers map[string]Handler
+	handlers map[string]AsyncHandler
 	incoming chan struct{}
 	outgoing chan struct{}
 }
 
 func NewCaller(node *centrifuge.Node, connectionsEnabled bool) *Caller {
 	c := &Caller{
-		node: node,
-		handlers: map[string]Handler{
-			"channels": respondChannelsSurvey,
-		},
+		node:     node,
+		handlers: map[string]AsyncHandler{},
 	}
+	c.Register("channels", respondChannelsSurvey)
 	if connectionsEnabled {
 		c.incoming = make(chan struct{}, 8)
 		c.outgoing = make(chan struct{}, 8)
-		c.handlers["connections"] = c.respondConnections
+		c.Register("connections", c.respondConnections)
 	}
 	c.node.OnSurvey(func(event centrifuge.SurveyEvent, cb centrifuge.SurveyCallback) {
 		h, ok := c.handlers[event.Op]
@@ -41,13 +43,21 @@ func NewCaller(node *centrifuge.Node, connectionsEnabled bool) *Caller {
 			cb(centrifuge.SurveyReply{Code: MethodNotFound})
 			return
 		}
-		cb(h(c.node, event.Data))
+		h(c.node, event.Data, cb)
 	})
 	return c
 }
 
 // Register installs a cluster operation during app setup, before Node.Run.
-func (c *Caller) Register(op string, h Handler) { c.handlers[op] = h }
+func (c *Caller) Register(op string, h Handler) {
+	c.RegisterAsync(op, func(node *centrifuge.Node, data []byte, reply centrifuge.SurveyCallback) {
+		reply(h(node, data))
+	})
+}
+
+// RegisterAsync installs a cluster operation during app setup, before Node.Run.
+// The handler owns its concurrency limit and may only reply once.
+func (c *Caller) RegisterAsync(op string, h AsyncHandler) { c.handlers[op] = h }
 
 const (
 	InternalError  uint32 = 1

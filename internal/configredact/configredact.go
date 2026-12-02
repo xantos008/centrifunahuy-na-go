@@ -88,6 +88,7 @@ type Options struct {
 	Peek bool
 	// OmitDocs leaves Node.Doc unset.
 	OmitDocs bool
+	admin    bool
 }
 
 // Build walks the effective config and returns the redacted node tree. defaults
@@ -279,9 +280,16 @@ func node(opts Options, key, path, expose, defaultTag string, val, def reflect.V
 		if val.IsNil() {
 			return Node{Key: key, Kind: "null", Overridden: overridden(val, def, defaultTag)}
 		}
+		if opts.admin && val.Kind() == reflect.Interface {
+			return opaqueAdminNode(key, defaultTag, val, def)
+		}
 		val = val.Elem()
 	}
 	def = derefIfPtr(def)
+	if opts.admin && (val.Kind() == reflect.Map ||
+		((val.Kind() == reflect.Slice || val.Kind() == reflect.Array) && val.Type().Elem().Kind() == reflect.Uint8)) {
+		return opaqueAdminNode(key, defaultTag, val, def)
+	}
 
 	if str, ok := stringerScalar(val); ok {
 		return Node{Key: key, Kind: "string", Value: str, Overridden: overridden(val, def, defaultTag)}
@@ -291,7 +299,11 @@ func node(opts Options, key, path, expose, defaultTag string, val, def reflect.V
 	case reflect.Struct:
 		return Node{Key: key, Kind: "object", Children: structChildren(opts, val, def, path)}
 	case reflect.Slice, reflect.Array:
-		return Node{Key: key, Kind: "array", Items: sliceItems(opts, expose, defaultTag, val, def, path)}
+		n := Node{Key: key, Kind: "array", Items: sliceItems(opts, expose, defaultTag, val, def, path)}
+		if opts.admin {
+			n.Overridden = val.Len() != defaultArrayLength(def, defaultTag)
+		}
+		return n
 	case reflect.Map:
 		return Node{Key: key, Kind: "object", Children: mapChildren(opts, expose, val, def, path)}
 	case reflect.String:
@@ -303,6 +315,9 @@ func node(opts Options, key, path, expose, defaultTag string, val, def reflect.V
 		reflect.Float32, reflect.Float64:
 		return Node{Key: key, Kind: "number", Value: val.Interface(), Overridden: overridden(val, def, defaultTag)}
 	default:
+		if opts.admin {
+			return opaqueAdminNode(key, defaultTag, val, def)
+		}
 		s := fmt.Sprintf("%v", val.Interface())
 		set := s != ""
 		n := Node{Key: key, Kind: "secret", Set: &set, Overridden: overridden(val, def, defaultTag)}
@@ -317,6 +332,14 @@ func node(opts Options, key, path, expose, defaultTag string, val, def reflect.V
 func stringNode(opts Options, key, expose, defaultTag string, val, def reflect.Value) Node {
 	s := val.String()
 	ov := overridden(val, def, defaultTag)
+	if opts.admin {
+		switch {
+		case val.Type() == reflect.TypeFor[configtypes.PEMData]() || strings.Contains(s, "PRIVATE KEY-----"):
+			expose = ""
+		case expose == exposeFull && strings.Contains(s, "://"):
+			expose = exposeURL
+		}
+	}
 	if expose == exposeFull {
 		return Node{Key: key, Kind: "string", Value: s, Overridden: ov}
 	}
@@ -328,7 +351,12 @@ func stringNode(opts Options, key, expose, defaultTag string, val, def reflect.V
 	n := Node{Key: key, Kind: kind, Set: &set, Overridden: ov}
 	if set {
 		if expose == exposeURL {
-			k, d := maskURL(s, opts.Peek)
+			var k, d string
+			if opts.admin {
+				k, d = maskAdminURL(s)
+			} else {
+				k, d = maskURL(s, opts.Peek)
+			}
 			n.Kind = k
 			// An unparsable URL fails closed to a secret: no display without peek.
 			if k == "url" || opts.Peek {
@@ -364,7 +392,7 @@ func joinEnvPath(parent, key string) string {
 // consumers and other arrays of elements with a `name` field) support
 // per-element env vars of the form CENTRIFUGO_<ARRAY>_<NAME>_<FIELD>; an element
 // without a non-empty `name` field reports false, suppressing env for its fields.
-func elementEnvName(v reflect.Value) (string, bool) {
+func elementEnvName(v reflect.Value, requireExposedName bool) (string, bool) {
 	v = derefIfPtr(v)
 	if !v.IsValid() || v.Kind() != reflect.Struct {
 		return "", false
@@ -374,6 +402,9 @@ func elementEnvName(v reflect.Value) (string, bool) {
 		f := t.Field(i)
 		if f.PkgPath != "" || configtypes.JSONKey(f) != "name" {
 			continue
+		}
+		if requireExposedName && f.Tag.Get("expose") != exposeFull {
+			return "", false
 		}
 		fv := v.Field(i)
 		if fv.Kind() != reflect.String || fv.String() == "" {
@@ -422,22 +453,26 @@ func structChildren(opts Options, val, def reflect.Value, path string) []Node {
 		if def.IsValid() && def.Kind() == reflect.Struct {
 			fd = def.Field(i)
 		}
+		expose := f.Tag.Get("expose")
+		key := configtypes.JSONKey(f)
+		if key == "-" || expose == exposeHide || (opts.admin && f.Tag.Get("ignored") == "true") {
+			continue
+		}
 		if configtypes.IsSquash(f) { // flatten embedded/squashed structs (ChannelOptions, …)
 			out = append(out, structChildren(opts, fv, fd, path)...)
 			continue
 		}
-		expose := f.Tag.Get("expose")
-		if expose == exposeHide {
-			continue
-		}
-		key := configtypes.JSONKey(f)
-		if key == "-" {
-			continue
+		defaultTag := f.Tag.Get("default")
+		if opts.admin {
+			defaultTag = brand.MapDefault(defaultTag)
 		}
 		childPath := joinEnvPath(path, key)
-		n := node(opts, key, childPath, expose, f.Tag.Get("default"), fv, fd)
+		n := node(opts, key, childPath, expose, defaultTag, fv, fd)
 		if !opts.OmitDocs {
 			n.Doc = buildDoc(f, childPath)
+			if opts.admin {
+				redactAdminDoc(n.Doc, n.Kind, expose, defaultTag)
+			}
 		}
 		out = append(out, n)
 	}
@@ -467,7 +502,7 @@ func sliceItems(opts Options, expose, defaultTag string, val, def reflect.Value,
 		// collections, where the element's name is part of the var
 		// (CENTRIFUGO_<ARRAY>_<NAME>_<FIELD>). Other elements suppress env.
 		itemPath := envSuppressed
-		if name, ok := elementEnvName(val.Index(i)); ok {
+		if name, ok := elementEnvName(val.Index(i), opts.admin); ok {
 			itemPath = joinEnvPath(path, name)
 		}
 		out = append(out, node(opts, strconv.Itoa(i), itemPath, expose, itemTag, val.Index(i), di))

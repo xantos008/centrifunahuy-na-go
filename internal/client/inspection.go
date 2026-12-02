@@ -66,3 +66,11 @@ func InspectConnection(c *centrifuge.Client) *apiproto.ConnectionInfo {
 		Labels:            c.Labels(),
 	}
 }
+
+// ConnectionApp returns the client SDK identity without reading token or payload state.
+func ConnectionApp(c *centrifuge.Client) (string, string) {
+	storage, release := c.AcquireStorage()
+	defer release(storage)
+	app, _ := storage[connectionAppKey].(clientApp)
+	return app.name, app.version
+}

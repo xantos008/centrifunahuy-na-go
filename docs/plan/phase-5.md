@@ -37,6 +37,16 @@ PostgreSQL 18.7 integration tests exercise the restricted service role, concurre
 
 Step 5.3 passed local acceptance. All 53 applicable memory-profile compatibility scenarios passed in both differential and golden modes, including CS-ADMIN-01 with audit off. Formatting, vet, both project lint targets, unit and race tests, two 30-second fuzz runs (identifier normalization and export filters), both module vulnerability scans and the license check passed.
 
+## Step 5.4 progress
+
+The serving-node config tree masks credentials before serialization, compares against naming-mode defaults without environment overrides, and distinguishes reloaded policies from startup settings. The mounted HTTP suite covers viewer and admin reads, nested credentials and the non-default view after a reload.
+
+Beta snapshots persist metadata in PostgreSQL and capture rows directly from each participating node into native ClickHouse. The stored coverage lists only nodes that acknowledged collection. Live pages resurvey the cluster. Both views support bounded pagination and admin-only JSON download. Anonymous-only capture uses an explicit empty user. [Routes, filters, provisioning and retention](../operations/admin-snapshots.md)
+
+Local acceptance exercised two production server processes sharing Redis, PostgreSQL 16.16 and ClickHouse 25.8.33.6. A suspended server remained in the cluster registry: captures reported two known nodes and one responder, and resuming it restored complete live results. A 30-second retention policy removed the expired capture from listings and returned 404 for metadata and rows. Standalone and two-shard ClickHouse/Keeper storage tests covered native writes, distributed reads, tied timestamps, acknowledged-node filtering and restricted PostgreSQL cleanup.
+
+Step 5.4 passed local acceptance. All 53 applicable memory-profile compatibility scenarios passed in each of differential and golden mode. Vet, lint, focused unit and race tests, four 30-second fuzz runs, both module vulnerability scans and the license check passed. The ClickHouse cluster test used one replica per shard. Multi-replica failover remains unverified.
+
 ## Phase exit
 
 Run the OIDC security suite and a route-and-action authorization matrix for all shipped admin entry points, including pagination and export. Exercise each documented role through both the browser and direct HTTP requests. Record the compatibility results for inherited behavior, the storage and two-node scenarios, and the applicable quality gates before opening the phase PR.

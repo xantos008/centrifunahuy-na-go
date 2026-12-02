@@ -114,6 +114,12 @@ func (c Config) validate() error {
 	if err := c.Admin.ValidateOIDC(); err != nil {
 		return err
 	}
+	if c.ClickHouseAnalytics.Snapshots.Enabled && (!c.Admin.Enabled || !c.Database.Enabled) {
+		return errors.New("snapshots require admin.enabled and database.enabled")
+	}
+	if err := c.ClickHouseAnalytics.ValidateSnapshots(); err != nil {
+		return err
+	}
 	if c.Admin.Audit.PostgreSQL.Enabled {
 		if !c.Admin.Audit.Log.Enabled {
 			return errors.New("admin.audit.postgresql.enabled requires admin.audit.log.enabled")

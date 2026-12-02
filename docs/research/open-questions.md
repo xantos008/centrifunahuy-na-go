@@ -134,7 +134,7 @@ Source annex: [pro-feature-inventory.md](pro-feature-inventory.md) §5 (IDs ther
   - The current docs have no such section.
   - Are the config key names and status still valid?
 - **PRO-OQ-04:** When did release signing start? install_and_run.md says v6.10.3; RN v6.10.0 already lists signed releases and SBOMs. This affects only our own release process.
-- **PRO-OQ-05:** Snapshot creation and listing endpoints are not documented: paths, request/response shapes, permissions. Only the behavior and `label_filter` are described.
+- **PRO-OQ-05:** Snapshot creation and listing endpoints are not documented: paths, request/response shapes, permissions. Only the behavior and `label_filter` are described. Step 5.4 uses the [versioned Cedrazeka routes](../operations/admin-snapshots.md) and records coverage for acknowledged nodes. Upstream wire details remain unverified.
 - **PRO-OQ-06:** Exact client-protocol fields for:
   - the debounce interval in the subscribe result
   - channel compaction negotiation (the id field in push/publication)

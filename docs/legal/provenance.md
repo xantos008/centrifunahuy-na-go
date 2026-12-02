@@ -36,6 +36,7 @@ Rules (ADR-0002, user requirement E):
 | PRV-15 | github.com/quic-go/quic-go, github.com/quic-go/webtransport-go, cloud.google.com/go/pubsub/v2, golang.org/x/net | Same versions as the server module, pinned in `test/compat/go.mod` | MIT (QUIC and WebTransport), Apache-2.0 (Pub/Sub), BSD-3-Clause (x/net) | The compatibility client uses HTTP/3, HTTP/2 framing and the local Pub/Sub emulator. Server dependencies are already covered by PRV-12. |
 | PRV-16 | github.com/Azure/azure-sdk-for-go/sdk/messaging/azservicebus | v1.11.0, same version as the server | MIT | Direct AMQP client for the opt-in local Service Bus comparison. The server module is covered by PRV-12. |
 | PRV-17 | github.com/coreos/go-oidc/v3 and github.com/go-jose/go-jose/v4 | v3.21.0 and v4.1.4 | Apache-2.0 | OIDC discovery, JWT signature verification and signing keys for admin login. Token exchange uses the existing golang.org/x/oauth2 dependency. Both new modules are included in THIRD_PARTY_LICENSES. |
+| PRV-18 | github.com/ClickHouse/clickhouse-go/v2 | v2.50.0 | Apache-2.0 | Native ClickHouse connections for beta snapshot storage. Driver and transitive notices are included in THIRD_PARTY_LICENSES. |
 
 ## 3. Upstream files modified or deleted
 
@@ -82,6 +83,7 @@ Rules (ADR-0002, user requirement E):
 | `internal/admin/{handlers,handlers_test}.go`, `internal/api/handler_legacy.go` | Share admin identity resolution between initialization and protected commands, enforce viewer permissions on decoded commands and exercise the mounted routes. | 5.1 | OSS-ADM-01, PRO-06.01, ADR-0016 |
 | `internal/admin/handlers.go`, `internal/app/mux.go`, `internal/config/validate.go`, `internal/configtypes/types.go`, `go.mod`, `go.sum` | Mount optional OIDC authentication, load and validate admin identity-provider settings, and link the OIDC verifier. | 5.2 | PRO-05, PRO-06.01, EXT-07, ADR-0016 |
 | `internal/admin/handlers.go`, `internal/api/handler_legacy.go`, `internal/app/{app,lifecycle,mux}.go`, `internal/config/validate.go`, `internal/configtypes/types.go`, `internal/logging/logging.go` | Record admin login and command outcomes at the mounted handler, share the configured process output and manage optional audit storage. | 5.3 | PRO-06.02, EXT-08, ADR-0025 |
+| `internal/app/{app,lifecycle,mux}.go`, `internal/client/handler.go`, `internal/config/{config,validate}.go`, `internal/configredact/configredact.go`, `internal/configtypes/{redis,types}.go`, `go.mod`, `go.sum` | Wire effective configuration and snapshot inspection into the admin listener, collect client SDK identity when snapshots are enabled, refine credential masking, register a bounded cluster survey handler in `internal/survey/survey.go` and link native ClickHouse. | 5.4 | PRO-07.01, PRO-08.01, EXT-03, EXT-12 |
 
 ## 4. Attribution files to create at import
 

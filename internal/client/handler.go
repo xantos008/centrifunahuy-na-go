@@ -684,7 +684,7 @@ func (h *Handler) OnClientConnecting(
 		}
 	}
 
-	if cfg.Connections.Enabled && (e.Name != "" || e.Version != "") {
+	if (cfg.Connections.Enabled || cfg.ClickHouseAnalytics.Snapshots.Enabled) && (e.Name != "" || e.Version != "") {
 		storage[connectionAppKey] = clientApp{e.Name, e.Version}
 	}
 	finalReply := centrifuge.ConnectReply{

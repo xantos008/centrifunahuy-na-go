@@ -12,6 +12,8 @@ With password login, `POST /admin/auth` returns a signed token. Send it in the `
 | `GET /admin/x/v1/audit/export` | Admin role. Requires durable audit storage. |
 | `/` and static paths | Serve the configured web proxy or files under `admin.web_path`. With neither configured, the handler returns 404. |
 
+See the [configuration, snapshot and live connection routes](admin-snapshots.md) for role permissions, storage settings and paginated exports.
+
 ## Command permissions
 
 An admin can invoke any enabled command. Password tokens and explicit insecure mode both select this role. OIDC derives the role from verified token claims.
