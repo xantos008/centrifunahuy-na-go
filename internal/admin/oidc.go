@@ -14,6 +14,7 @@ import (
 
 	"github.com/centrifugal/centrifuge"
 	"github.com/coreos/go-oidc/v3/oidc"
+	"github.com/xantos008/centrifunahuy-na-go/internal/adminaudit"
 	"github.com/xantos008/centrifunahuy-na-go/internal/api"
 	"github.com/xantos008/centrifunahuy-na-go/internal/configtypes"
 	"github.com/xantos008/centrifunahuy-na-go/internal/middleware"
@@ -25,9 +26,10 @@ type adminOIDC struct {
 	policy   *oidcPolicy
 	provider *adminProvider
 	cookies  *oidcCookies
+	audit    *auditor
 }
 
-func newOIDCHandler(n *centrifuge.Node, exec *api.Executor, c Config, client *http.Client) (*Handler, error) {
+func newOIDCHandler(n *centrifuge.Node, exec *api.Executor, c Config, client *http.Client, store adminaudit.Store) (*Handler, error) {
 	if err := c.ValidateOIDC(); err != nil {
 		return nil, err
 	}
@@ -46,10 +48,11 @@ func newOIDCHandler(n *centrifuge.Node, exec *api.Executor, c Config, client *ht
 			return nil, err
 		}
 	}
-	h, err := newHandler(n, exec, c, o.authenticate)
+	h, err := newHandler(n, exec, c, o.authenticate, store)
 	if err != nil {
 		return nil, err
 	}
+	o.audit = &h.audit
 	prefix := strings.TrimRight(c.HandlerPrefix, "/")
 	base := prefix + "/admin/x/v1/oidc"
 	h.mux.Handle(base+"/session", middleware.Method(http.MethodGet, http.HandlerFunc(o.sessionInfo)))
@@ -93,38 +96,33 @@ func (o *adminOIDC) oauthConfig(p *oidc.Provider) oauth2.Config {
 		Endpoint: p.Endpoint(), Scopes: oidcLoginSettings(o.cfg).Scopes}
 }
 
-type oidcIdentity struct {
-	role role
-	csrf string
-}
-
-func (o *adminOIDC) identity(r *http.Request) oidcIdentity {
+func (o *adminOIDC) identity(r *http.Request) identity {
 	var raw, csrf string
 	if o.cookies == nil {
 		parts := strings.Fields(r.Header.Get("Authorization"))
 		if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
-			return oidcIdentity{}
+			return identity{auth: "oidc"}
 		}
 		raw = parts[1]
 	} else {
 		var session oidcSession
 		if !o.cookies.read(r, o.cookies.sessionName, &session) || session.Expires <= time.Now().Unix() || session.CSRF == "" {
-			return oidcIdentity{}
+			return identity{auth: "oidc"}
 		}
 		raw, csrf = session.Token, session.CSRF
 	}
 	if raw == "" || len(raw) > maxAdminJWTBytes {
-		return oidcIdentity{}
+		return identity{auth: "oidc"}
 	}
 	p, err := o.provider.get(r.Context())
 	if err != nil {
-		return oidcIdentity{}
+		return identity{auth: "oidc"}
 	}
-	_, assigned, err := o.verify(r.Context(), p, raw)
+	verified, assigned, err := o.verify(r.Context(), p, raw)
 	if err != nil {
-		return oidcIdentity{}
+		return identity{auth: "oidc"}
 	}
-	return oidcIdentity{role: assigned, csrf: csrf}
+	return identity{role: assigned, csrf: csrf, auth: "oidc", actor: verified.Subject}
 }
 
 const maxAdminJWTBytes = 64 << 10
@@ -164,25 +162,29 @@ func (o *adminOIDC) verify(ctx context.Context, p *oidc.Provider, raw string) (*
 	if err = token.Claims(&claims); err != nil {
 		return nil, roleAnonymous, errOIDCIdentity
 	}
-	assigned := o.policy.role(ctx, claims)
-	if assigned == roleAnonymous {
-		return nil, roleAnonymous, errOIDCIdentity
-	}
-	return token, assigned, nil
+	// A verified subject can be attributed even when policy grants no role.
+	return token, o.policy.role(ctx, claims), nil
 }
 
-func (o *adminOIDC) authenticate(r *http.Request) role {
+func (o *adminOIDC) authenticate(r *http.Request) identity {
 	id := o.identity(r)
 	if id.role != roleAnonymous && id.csrf != "" && r.Method != http.MethodGet && r.Method != http.MethodHead &&
 		subtle.ConstantTimeCompare([]byte(id.csrf), []byte(r.Header.Get("X-CSRF-Token"))) != 1 {
-		return roleForbidden
+		id.csrfDenied = true
 	}
-	return id.role
+	return id
 }
 
 func (o *adminOIDC) sessionInfo(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	id := o.identity(r)
+	if o.cookies == nil {
+		result := "ok"
+		if id.role == roleAnonymous {
+			result = "denied"
+		}
+		o.audit.start(w, r).record(r, id, "login", result)
+	}
 	if id.role == roleAnonymous {
 		w.WriteHeader(http.StatusUnauthorized)
 		return

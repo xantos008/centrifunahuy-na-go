@@ -17,37 +17,51 @@ const (
 	roleAnonymous role = iota
 	roleViewer
 	roleAdmin
-	roleForbidden
 )
 
-func legacyRole(cfg Config, r *http.Request) role {
+type identity struct {
+	role              role
+	actor, auth, csrf string
+	csrfDenied        bool
+}
+
+func (id identity) authenticated() bool {
+	return !id.csrfDenied && (id.role == roleAdmin || id.role == roleViewer)
+}
+
+func legacyIdentity(cfg Config, r *http.Request) identity {
 	if cfg.Insecure {
-		return roleAdmin
+		return identity{role: roleAdmin, actor: "admin", auth: "insecure"}
 	}
 	parts := strings.Fields(r.Header.Get("Authorization"))
 	if cfg.Secret != "" && len(parts) == 2 && strings.EqualFold(parts[0], "token") && checkSecureAdminToken(cfg.Secret, parts[1]) {
-		return roleAdmin
+		return identity{role: roleAdmin, actor: "admin", auth: "password"}
 	}
-	return roleAnonymous
+	return identity{auth: "password"}
 }
 
 func (h *Handler) commandHandler(commands *api.Handler) http.HandlerFunc {
-	admin := commands.OldRoute()
-	viewer := commands.FilteredOldRoute(viewerMayRun)
 	return func(w http.ResponseWriter, r *http.Request) {
-		switch h.authenticate(r) {
-		case roleAdmin:
-			admin(w, r)
-		case roleViewer:
-			viewer(w, r)
-		case roleAnonymous:
-			if h.config.Secret == "" && !h.config.OIDC.Enabled {
-				log.Error().Msg("no admin secret key found in configuration")
+		id := h.authenticate(r)
+		audit := h.audit.start(w, r)
+		if !id.authenticated() {
+			audit.record(r, id, "api.access", "denied")
+			if id.role == roleAnonymous {
+				if h.config.Secret == "" && !h.config.OIDC.Enabled {
+					log.Error().Msg("no admin secret key found in configuration")
+				}
+				w.WriteHeader(http.StatusUnauthorized)
+			} else {
+				w.WriteHeader(http.StatusForbidden)
 			}
-			w.WriteHeader(http.StatusUnauthorized)
-		default:
-			w.WriteHeader(http.StatusForbidden)
+			return
 		}
+		allow := func(m api.CommandMethodType) bool { return id.role == roleAdmin || viewerMayRun(m) }
+		var observe func(*api.LegacyCommand, string)
+		if audit != nil {
+			observe = func(cmd *api.LegacyCommand, result string) { audit.command(r, id, cmd, result) }
+		}
+		commands.ServeLegacy(w, r, allow, observe)
 	}
 }
 

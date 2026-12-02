@@ -29,6 +29,14 @@ The mounted HTTP tests use a local TLS identity provider. They exercise PKCE exc
 
 Step 5.2 passed local acceptance. All 53 applicable memory-profile compatibility scenarios passed in differential and golden modes with OIDC off, including CS-ADMIN-01. The OIDC operator example passed strict CLI configuration validation. Vet, lint, focused unit and race tests, 30-second fuzz runs for OIDC URLs and claims policies, both module vulnerability scans and the license check passed. Step 5.3 covers admin audit events and durable storage.
 
+## Step 5.3 progress
+
+Admin login, logout, command and export handlers record audited actions at their authorization and execution boundaries. Mounted tests check the verified actor, role, target, request ID and outcome for password and OIDC access, including viewer denials and failed commands within an HTTP 200 response. They capture process output at info, error and none and check that fixture secrets, publication payloads and server HTTP/gRPC API calls are absent. [Operator settings and examples](../operations/admin-access.md#audit-log)
+
+PostgreSQL 18.7 integration tests exercise the restricted service role, concurrent appends, a fixed export cutoff, filtering, cancellation and database recovery. A separate HTTP run with PostgreSQL 14.20 verified the production executable, schema provisioning, persisted events after an application restart, continued process logging during an outage and successful durable appends after recovery. Retention runs under the schema owner's credentials. [Schema and grants](../../internal/adminaudit/postgres_schema.sql) · [Storage integration tests](../../internal/adminaudit/postgres_test.go)
+
+Step 5.3 passed local acceptance. All 53 applicable memory-profile compatibility scenarios passed in both differential and golden modes, including CS-ADMIN-01 with audit off. Formatting, vet, both project lint targets, unit and race tests, two 30-second fuzz runs (identifier normalization and export filters), both module vulnerability scans and the license check passed.
+
 ## Phase exit
 
 Run the OIDC security suite and a route-and-action authorization matrix for all shipped admin entry points, including pagination and export. Exercise each documented role through both the browser and direct HTTP requests. Record the compatibility results for inherited behavior, the storage and two-node scenarios, and the applicable quality gates before opening the phase PR.

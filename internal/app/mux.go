@@ -355,7 +355,7 @@ func (a *App) Mux(flags HandlerFlag, routes []Route, wtServer *webtransport.Serv
 
 	if flags&HandlerAdmin != 0 {
 		adminPrefix := strings.TrimRight(cfg.Admin.HandlerPrefix, "/")
-		adminHandler, err := admin.NewHandler(n, apiExecutor, cfg.Admin)
+		adminHandler, err := admin.NewHandlerWithAudit(n, apiExecutor, cfg.Admin, a.adminAudit)
 		if err != nil {
 			return nil, nil, logFatal(err, "error creating admin handler")
 		}

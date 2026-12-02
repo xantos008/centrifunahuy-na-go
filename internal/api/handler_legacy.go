@@ -196,11 +196,13 @@ func (s *Handler) OldRoute() http.HandlerFunc {
 // FilteredOldRoute authorizes each decoded method before the executor sees it.
 func (s *Handler) FilteredOldRoute(allow func(CommandMethodType) bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		s.handleAPI(w, r, allow)
+		s.ServeLegacy(w, r, allow, nil)
 	}
 }
 
-func (s *Handler) handleAPI(w http.ResponseWriter, r *http.Request, allow func(CommandMethodType) bool) {
+// ServeLegacy dispatches decoded commands in order. An optional observer receives
+// each attempted command's authorization or execution outcome before dispatch continues.
+func (s *Handler) ServeLegacy(w http.ResponseWriter, r *http.Request, allow func(CommandMethodType) bool, observe func(*LegacyCommand, string)) {
 	select {
 	case <-s.node.NotifyShutdown():
 		w.WriteHeader(http.StatusServiceUnavailable)
@@ -239,6 +241,9 @@ func (s *Handler) handleAPI(w http.ResponseWriter, r *http.Request, allow func(C
 		}
 		if command != nil {
 			if allow == nil || !allow(command.Method) {
+				if observe != nil {
+					observe(command, "denied")
+				}
 				w.WriteHeader(http.StatusForbidden)
 				return
 			}
@@ -247,6 +252,13 @@ func (s *Handler) handleAPI(w http.ResponseWriter, r *http.Request, allow func(C
 				span.SetAttributes(attribute.String("method", Command_MethodType_name[int32(command.Method)]))
 			}
 			rep, err := s.handleAPICommand(r.Context(), command)
+			if observe != nil {
+				result := "ok"
+				if err != nil || rep.Error != nil {
+					result = "error"
+				}
+				observe(command, result)
+			}
 			if err != nil {
 				if s.config.UseOpenTelemetry {
 					span := trace.SpanFromContext(r.Context())

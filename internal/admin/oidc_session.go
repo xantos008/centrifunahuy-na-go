@@ -106,12 +106,14 @@ func (o *adminOIDC) login(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	p, err := o.provider.get(r.Context())
 	if err != nil {
+		o.audit.start(w, r).record(r, identity{auth: "oidc"}, "login", "error")
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
 	expiry := time.Now().Add(oidcLoginTTL)
 	flow := loginAttempt{State: oauth2.GenerateVerifier(), Nonce: oauth2.GenerateVerifier(), Verifier: oauth2.GenerateVerifier(), Expires: expiry.Unix()}
 	if err = o.cookies.set(w, o.cookies.flowName, flow, expiry); err != nil {
+		o.audit.start(w, r).record(r, identity{auth: "oidc"}, "login", "error")
 		w.WriteHeader(http.StatusInternalServerError)
 		return
 	}
@@ -122,6 +124,10 @@ func (o *adminOIDC) login(w http.ResponseWriter, r *http.Request) {
 func (o *adminOIDC) callback(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
+	audit := o.audit.start(w, r)
+	actor := identity{auth: "oidc"}
+	result := "denied"
+	defer func() { audit.record(r, actor, "login", result) }()
 	var flow loginAttempt
 	q := r.URL.Query()
 	if !o.cookies.read(r, o.cookies.flowName, &flow) || time.Now().Unix() >= flow.Expires ||
@@ -136,6 +142,7 @@ func (o *adminOIDC) callback(w http.ResponseWriter, r *http.Request) {
 	}
 	p, err := o.provider.get(r.Context())
 	if err != nil {
+		result = "error"
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
@@ -146,12 +153,18 @@ func (o *adminOIDC) callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	raw, _ := tokens.Extra("id_token").(string)
-	id, _, err := o.verify(r.Context(), p, raw)
+	id, assigned, err := o.verify(r.Context(), p, raw)
 	if err != nil || subtle.ConstantTimeCompare([]byte(id.Nonce), []byte(flow.Nonce)) != 1 ||
 		(id.AccessTokenHash != "" && id.VerifyAccessToken(tokens.AccessToken) != nil) {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
+	actor.role, actor.actor = assigned, id.Subject
+	if assigned == roleAnonymous {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	result = "error"
 	expiry := time.Now().Add(oidcSessionTTL)
 	if id.Expiry.Before(expiry) {
 		expiry = id.Expiry
@@ -160,6 +173,7 @@ func (o *adminOIDC) callback(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "identity token exceeds the admin session cookie limit", http.StatusBadRequest)
 		return
 	}
+	result = "ok"
 	home, _ := url.Parse(o.cfg.RedirectURI)
 	home.Path = strings.TrimSuffix(home.Path, "/admin/oidc/callback") + "/"
 	home.RawQuery = ""
@@ -169,10 +183,19 @@ func (o *adminOIDC) callback(w http.ResponseWriter, r *http.Request) {
 
 func (o *adminOIDC) logout(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	switch o.authenticate(r) {
+	id := o.authenticate(r)
+	audit := o.audit.start(w, r)
+	if id.csrfDenied {
+		audit.record(r, id, "logout", "denied")
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
+	switch id.role {
 	case roleAnonymous:
+		audit.record(r, id, "logout", "denied")
 		w.WriteHeader(http.StatusUnauthorized)
 	case roleAdmin, roleViewer:
+		audit.record(r, id, "logout", "ok")
 		clearOIDCCookie(w, o.cookies.flowName)
 		clearOIDCCookie(w, o.cookies.sessionName)
 		w.WriteHeader(http.StatusNoContent)

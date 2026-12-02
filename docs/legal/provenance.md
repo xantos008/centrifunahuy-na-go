@@ -81,6 +81,7 @@ Rules (ADR-0002, user requirement E):
 | `api/proto/cedrazeka/api.proto`, `internal/api` handlers, `internal/gen` generators, generated API codecs, `internal/app/{app,lifecycle}.go`, `internal/client/handler.go`, `internal/config/{config,validate}.go`, `internal/jwtverify/{token_verifier,token_verifier_jwt}.go`, `internal/survey/survey.go` | Connect opt-in revocation to existing API, JWT verification and session lifecycle. Independently authored storage and replication follow the public access revocation contract. | 4.6 | PRO-15.01–03, ADR-0037 |
 | `internal/admin/{handlers,handlers_test}.go`, `internal/api/handler_legacy.go` | Share admin identity resolution between initialization and protected commands, enforce viewer permissions on decoded commands and exercise the mounted routes. | 5.1 | OSS-ADM-01, PRO-06.01, ADR-0016 |
 | `internal/admin/handlers.go`, `internal/app/mux.go`, `internal/config/validate.go`, `internal/configtypes/types.go`, `go.mod`, `go.sum` | Mount optional OIDC authentication, load and validate admin identity-provider settings, and link the OIDC verifier. | 5.2 | PRO-05, PRO-06.01, EXT-07, ADR-0016 |
+| `internal/admin/handlers.go`, `internal/api/handler_legacy.go`, `internal/app/{app,lifecycle,mux}.go`, `internal/config/validate.go`, `internal/configtypes/types.go`, `internal/logging/logging.go` | Record admin login and command outcomes at the mounted handler, share the configured process output and manage optional audit storage. | 5.3 | PRO-06.02, EXT-08, ADR-0025 |
 
 ## 4. Attribution files to create at import
 

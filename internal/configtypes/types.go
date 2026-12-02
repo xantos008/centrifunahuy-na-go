@@ -644,8 +644,9 @@ type Admin struct {
 	// development purposes.
 	WebProxyAddress string `mapstructure:"web_proxy_address" json:"web_proxy_address" envconfig:"web_proxy_address" yaml:"web_proxy_address" toml:"web_proxy_address" expose:"full" doc:"Address of a running admin web app to proxy requests to. Used for local development of the admin UI."`
 	// External is a flag to run admin interface on external port.
-	External bool      `mapstructure:"external" json:"external" envconfig:"external" yaml:"external" toml:"external" doc:"Serves the admin UI on the external HTTP port instead of the internal port."`
-	OIDC     AdminOIDC `mapstructure:"oidc" json:"oidc" envconfig:"oidc" yaml:"oidc" toml:"oidc" doc:"OpenID Connect authentication and role assignment for the admin web UI."`
+	External bool       `mapstructure:"external" json:"external" envconfig:"external" yaml:"external" toml:"external" doc:"Serves the admin UI on the external HTTP port instead of the internal port."`
+	OIDC     AdminOIDC  `mapstructure:"oidc" json:"oidc" envconfig:"oidc" yaml:"oidc" toml:"oidc" doc:"OpenID Connect authentication and role assignment for the admin web UI."`
+	Audit    AdminAudit `mapstructure:"audit" json:"audit" envconfig:"audit" yaml:"audit" toml:"audit" doc:"Logging and storage for admin audit events."`
 }
 
 type TransformError struct {

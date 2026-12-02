@@ -95,7 +95,7 @@ func TestMountedAdminRoutes(t *testing.T) {
 				{"unrecognized role", role(99), false, http.StatusForbidden},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
-					handler, err := newHandler(node, executor, cfg, func(*http.Request) role { return tc.role })
+					handler, err := newHandler(node, executor, cfg, func(*http.Request) identity { return identity{role: tc.role} }, nil)
 					require.NoError(t, err)
 					checkAdminInit(t, handler, path+"/admin/init", "", false, tc.authenticated)
 					postAdminPassword(t, handler, path+"/admin/auth", "test-password", http.StatusOK)
@@ -171,7 +171,7 @@ var viewerCommandAccess = map[api.CommandMethodType]bool{
 
 func TestViewerCommandInventory(t *testing.T) {
 	node, executor := newAdminTestExecutor(t)
-	handler, err := newHandler(node, executor, Config{}, func(*http.Request) role { return roleViewer })
+	handler, err := newHandler(node, executor, Config{}, func(*http.Request) identity { return identity{role: roleViewer} }, nil)
 	require.NoError(t, err)
 	require.Len(t, viewerCommandAccess, len(api.Command_MethodType_value))
 	require.Len(t, viewerCommandAccess, len(api.Command_MethodType_name))
@@ -197,7 +197,7 @@ func TestViewerCommandInventory(t *testing.T) {
 
 func TestUnclassifiedAdminCommands(t *testing.T) {
 	node, executor := newAdminTestExecutor(t)
-	viewer, err := newHandler(node, executor, Config{}, func(*http.Request) role { return roleViewer })
+	viewer, err := newHandler(node, executor, Config{}, func(*http.Request) identity { return identity{role: roleViewer} }, nil)
 	require.NoError(t, err)
 	admin, err := NewHandler(node, executor, Config{Insecure: true})
 	require.NoError(t, err)
@@ -219,7 +219,7 @@ func TestUnclassifiedAdminCommands(t *testing.T) {
 
 func TestViewerCannotChangePublicationHistory(t *testing.T) {
 	node, executor := newAdminTestExecutor(t)
-	viewer, err := newHandler(node, executor, Config{}, func(*http.Request) role { return roleViewer })
+	viewer, err := newHandler(node, executor, Config{}, func(*http.Request) identity { return identity{role: roleViewer} }, nil)
 	require.NoError(t, err)
 	admin, err := NewHandler(node, executor, Config{Insecure: true})
 	require.NoError(t, err)

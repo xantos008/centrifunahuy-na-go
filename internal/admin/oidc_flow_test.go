@@ -31,7 +31,7 @@ func TestMountedOIDCPublicBearer(t *testing.T) {
 	provider := newTestOIDCProvider(t)
 	cfg := provider.config()
 	node, executor := newAdminTestExecutor(t)
-	handler, err := newOIDCHandler(node, executor, cfg, provider.server.Client())
+	handler, err := newOIDCHandler(node, executor, cfg, provider.server.Client(), nil)
 	require.NoError(t, err)
 
 	t.Run("browser exchanges an authorization code with PKCE", func(t *testing.T) {
@@ -110,7 +110,7 @@ func TestMountedOIDCPublicBearer(t *testing.T) {
 	t.Run("no role policies grants admin", func(t *testing.T) {
 		withoutRoles := cfg
 		withoutRoles.OIDC.Roles = nil
-		handler, err := newOIDCHandler(node, executor, withoutRoles, provider.server.Client())
+		handler, err := newOIDCHandler(node, executor, withoutRoles, provider.server.Client(), nil)
 		require.NoError(t, err)
 		claims := provider.claims(testOIDCAudience)
 		claims.Groups = []string{"unmapped"}
@@ -121,7 +121,7 @@ func TestMountedOIDCPublicBearer(t *testing.T) {
 	t.Run("explicit admin default", func(t *testing.T) {
 		withDefault := cfg
 		withDefault.OIDC.DefaultRole = "admin"
-		handler, err := newOIDCHandler(node, executor, withDefault, provider.server.Client())
+		handler, err := newOIDCHandler(node, executor, withDefault, provider.server.Client(), nil)
 		require.NoError(t, err)
 		claims := provider.claims(testOIDCAudience)
 		claims.Groups = []string{"unmapped"}
@@ -146,7 +146,7 @@ func TestMountedOIDCServerSessions(t *testing.T) {
 	provider := newTestOIDCProvider(t)
 	cfg := provider.confidentialConfig()
 	node, executor := newAdminTestExecutor(t)
-	handler, err := newOIDCHandler(node, executor, cfg, provider.server.Client())
+	handler, err := newOIDCHandler(node, executor, cfg, provider.server.Client(), nil)
 	require.NoError(t, err)
 	requireLegacyCredentialsDenied(t, handler, cfg)
 	require.Equal(t, http.StatusUnauthorized, oidcRequest(t, handler, http.MethodGet, testOIDCSession, "", "").StatusCode)
@@ -196,7 +196,7 @@ func TestMountedOIDCCallbackValidation(t *testing.T) {
 	provider := newTestOIDCProvider(t)
 	cfg := provider.confidentialConfig()
 	node, executor := newAdminTestExecutor(t)
-	handler, err := newOIDCHandler(node, executor, cfg, provider.server.Client())
+	handler, err := newOIDCHandler(node, executor, cfg, provider.server.Client(), nil)
 	require.NoError(t, err)
 
 	t.Run("state and browser binding", func(t *testing.T) {
@@ -262,7 +262,7 @@ func TestMountedOIDCStartupOutageAndRecovery(t *testing.T) {
 	productionHandler, err := NewHandler(node, executor, cfg)
 	require.NoError(t, err)
 	requestAdmin(t, productionHandler, testOIDCAPI, "", testOIDCRead, http.StatusUnauthorized)
-	handler, err := newOIDCHandler(node, executor, cfg, client)
+	handler, err := newOIDCHandler(node, executor, cfg, client, nil)
 	require.NoError(t, err)
 	require.Zero(t, transport.refused.Load(), "admin startup must leave discovery to the login request")
 	offline := oidcRequest(t, handler, http.MethodGet, testOIDCLogin, "", "")
@@ -281,9 +281,9 @@ func TestMountedOIDCAuthenticationExpiry(t *testing.T) {
 	provider := newTestOIDCProvider(t)
 	cfg := provider.confidentialConfig()
 	node, executor := newAdminTestExecutor(t)
-	handler, err := newOIDCHandler(node, executor, cfg, provider.server.Client())
+	handler, err := newOIDCHandler(node, executor, cfg, provider.server.Client(), nil)
 	require.NoError(t, err)
-	bearerHandler, err := newOIDCHandler(node, executor, provider.config(), provider.server.Client())
+	bearerHandler, err := newOIDCHandler(node, executor, provider.config(), provider.server.Client(), nil)
 	require.NoError(t, err)
 
 	expiry := time.Now().Truncate(time.Second).Add(3 * time.Second)
@@ -469,7 +469,7 @@ func TestMountedOIDCLoginSettings(t *testing.T) {
 	for _, cfg := range []Config{provider.config(), provider.confidentialConfig()} {
 		cfg.OIDC.Audience = ""
 		cfg.OIDC.ExtraScopes = []string{"groups", "openid", "groups"}
-		handler, err := newOIDCHandler(nil, nil, cfg, provider.server.Client())
+		handler, err := newOIDCHandler(nil, nil, cfg, provider.server.Client(), nil)
 		require.NoError(t, err)
 		res := oidcRequest(t, handler, http.MethodGet, testOIDCPrefix+"/admin/init", "", "")
 		require.Equal(t, http.StatusOK, res.StatusCode)
@@ -495,16 +495,16 @@ func TestMountedOIDCLoginSettings(t *testing.T) {
 func TestMountedOIDCSessionOnPeer(t *testing.T) {
 	provider := newTestOIDCProvider(t)
 	cfg := provider.confidentialConfig()
-	handler, err := newOIDCHandler(nil, nil, cfg, provider.server.Client())
+	handler, err := newOIDCHandler(nil, nil, cfg, provider.server.Client(), nil)
 	require.NoError(t, err)
 	cookie := completeOIDCLogin(t, handler, provider)
 	// A receiving node applies its own policy to the signed ID token.
 	cfg.OIDC.Roles = cfg.OIDC.Roles[1:]
-	peer, err := newOIDCHandler(nil, nil, cfg, provider.server.Client())
+	peer, err := newOIDCHandler(nil, nil, cfg, provider.server.Client(), nil)
 	require.NoError(t, err)
 	readOIDCSession(t, peer, cookie, "viewer")
 	cfg.Secret = "rotated-local-fixture-admin-secret"
-	rotated, err := newOIDCHandler(nil, nil, cfg, provider.server.Client())
+	rotated, err := newOIDCHandler(nil, nil, cfg, provider.server.Client(), nil)
 	require.NoError(t, err)
 	require.Equal(t, http.StatusUnauthorized, oidcRequest(t, rotated, http.MethodGet, testOIDCSession, "", "", cookie).StatusCode)
 }

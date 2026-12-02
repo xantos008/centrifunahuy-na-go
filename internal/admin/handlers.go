@@ -4,10 +4,12 @@ package admin
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/xantos008/centrifunahuy-na-go/internal/adminaudit"
 	"github.com/xantos008/centrifunahuy-na-go/internal/api"
 	"github.com/xantos008/centrifunahuy-na-go/internal/configtypes"
 	"github.com/xantos008/centrifunahuy-na-go/internal/middleware"
@@ -24,23 +26,33 @@ type Config = configtypes.Admin
 // Handler handles admin web UI endpoints.
 type Handler struct {
 	mux          *http.ServeMux
-	authenticate func(*http.Request) role
+	authenticate func(*http.Request) identity
+	audit        auditor
 	config       configtypes.Admin
 }
 
 // NewHandler creates new Handler. It returns an error when the admin web reverse
 // proxy can not be created.
 func NewHandler(n *centrifuge.Node, apiExecutor *api.Executor, c Config) (*Handler, error) {
-	if c.OIDC.Enabled {
-		return newOIDCHandler(n, apiExecutor, c, http.DefaultClient)
-	}
-	return newHandler(n, apiExecutor, c, func(r *http.Request) role {
-		return legacyRole(c, r)
-	})
+	return NewHandlerWithAudit(n, apiExecutor, c, nil)
 }
 
-func newHandler(n *centrifuge.Node, apiExecutor *api.Executor, c Config, authenticate func(*http.Request) role) (*Handler, error) {
-	h := &Handler{config: c, authenticate: authenticate}
+// NewHandlerWithAudit binds the application's shared durable store to the admin ingress.
+func NewHandlerWithAudit(n *centrifuge.Node, apiExecutor *api.Executor, c Config, store adminaudit.Store) (*Handler, error) {
+	if c.Audit.PostgreSQL.Enabled && (!c.Audit.Log.Enabled || store == nil) {
+		return nil, errors.New("admin audit requires a process log and PostgreSQL store")
+	}
+	if c.OIDC.Enabled {
+		return newOIDCHandler(n, apiExecutor, c, http.DefaultClient, store)
+	}
+	return newHandler(n, apiExecutor, c, func(r *http.Request) identity { return legacyIdentity(c, r) }, store)
+}
+
+func newHandler(n *centrifuge.Node, apiExecutor *api.Executor, c Config, authenticate func(*http.Request) identity, store adminaudit.Store) (*Handler, error) {
+	h := &Handler{config: c, authenticate: authenticate, audit: auditor{enabled: c.Audit.Log.Enabled}}
+	if c.Audit.PostgreSQL.Enabled {
+		h.audit.store = store
+	}
 	mux := http.NewServeMux()
 	prefix := strings.TrimRight(h.config.HandlerPrefix, "/")
 	mux.Handle(prefix+"/admin/init", http.HandlerFunc(h.initHandler))
@@ -55,9 +67,13 @@ func newHandler(n *centrifuge.Node, apiExecutor *api.Executor, c Config, authent
 	// raises the bar for brute-force but is not a substitute for that: the primary
 	// protection of the admin endpoint must be done at the infrastructure level.
 	authThrottle := middleware.NewAuthThrottle(10, time.Minute, nil)
-	mux.Handle(prefix+"/admin/auth", middleware.Post(authThrottle.Middleware(http.HandlerFunc(h.authHandler))))
+	mux.Handle(prefix+"/admin/auth", middleware.Post(h.passwordAudit(authThrottle.Middleware(http.HandlerFunc(h.authHandler)))))
 	commands := api.NewHandler(n, apiExecutor, api.Config{})
 	mux.Handle(prefix+"/admin/api", middleware.Post(h.commandHandler(commands)))
+
+	if c.Audit.PostgreSQL.Enabled {
+		mux.Handle(prefix+"/admin/x/v1/audit/export", middleware.Method(http.MethodGet, http.HandlerFunc(h.exportAudit)))
+	}
 
 	webPrefix := prefix + "/"
 	if c.WebProxyAddress != "" {
@@ -95,8 +111,7 @@ func (s *Handler) initHandler(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		resp["oidc"] = oidcLoginSettings(s.config.OIDC)
 	}
-	requestRole := s.authenticate(r)
-	resp["authenticated"] = requestRole == roleAdmin || requestRole == roleViewer
+	resp["authenticated"] = s.authenticate(r).authenticated()
 	_ = json.NewEncoder(w).Encode(resp)
 }
 

@@ -9,6 +9,7 @@ With password login, `POST /admin/auth` returns a signed token. Send it in the `
 | `GET /admin/init` | Public. Reports the edition, insecure setting and whether the caller is authenticated. Includes public OIDC settings when OIDC is enabled. |
 | `POST /admin/auth` | Public password login when OIDC is off. Throttles failed attempts per client IP. |
 | `POST /admin/api` | Requires an authenticated role in secure mode. The server checks commands at dispatch. |
+| `GET /admin/x/v1/audit/export` | Admin role. Requires durable audit storage. |
 | `/` and static paths | Serve the configured web proxy or files under `admin.web_path`. With neither configured, the handler returns 404. |
 
 ## Command permissions
@@ -81,3 +82,32 @@ Use the same `admin.secret` and OIDC settings on nodes serving one admin origin.
 The login is bound to the browser that started it and expires after five minutes. The session cookie is host-only and encrypted, with `Secure`, `HttpOnly`, and `SameSite=Lax`. Its size is limited to 4 KiB, so scope the claims returned in the ID token to this application. The session expires after eight hours or at ID token expiry, whichever comes first. Start a fresh authorization code login to renew the session. Cedrazeka retains no refresh token.
 
 Cedrazeka can start while the provider is unavailable. A server-side login that cannot discover the provider returns HTTP 503. Start a new login after recovery to retry discovery.
+
+## Audit log
+
+Set `admin.audit.log.enabled` to `true` and restart the server. Each login attempt and each administrative change emits an info-level process record with `component=admin_audit`, even at `log.level=error` or `none`. For example, a viewer attempting to publish produces `action=api.publish`, `role=viewer`, the target channel, and `result=denied`. An executor error produces `result=error` even when the legacy API returns HTTP 200. Successful changes produce `result=ok`. Ordinary inspection and server HTTP/gRPC API calls are outside this stream.
+
+Password tokens identify the shared actor `admin`. OIDC records the verified subject. Anonymous attempts have role `anonymous`, and explicit insecure access has `auth=insecure`. In the public PKCE flow, have the UI call `GET /admin/x/v1/oidc/session` after the exchange. Each such call records the result of presenting the bearer token. The token exchange takes place at the identity provider. The confidential flow records the callback outcome and server-side logout.
+
+The `ip` field comes from the socket peer. When a reverse proxy terminates the connection this is the proxy's address. The server generates `X-Request-ID` for the HTTP response and includes it as `request_id` in all events for that request. Targets come from the command's channel, user and client selectors. Bulk operations record up to 16 identifiers and the total count, and fleet-wide operations record `all_users`. Excessively long identifiers and identifiers with control characters appear as SHA-256 fingerprints. Credentials, payloads, token IDs, free-form filters and RPC parameters are excluded. Restrict access to process logs and exports because actor, IP and target fields can identify people.
+
+### Durable storage and retention
+
+To keep a PostgreSQL copy, enable `admin.audit.postgresql.enabled` together with `admin.audit.log.enabled`, `database.enabled` and the shared `database.postgresql.dsn`. These settings take effect on restart. Provision storage before enabling the copy.
+
+1. As a cluster administrator, create the group role once with `CREATE ROLE cedrazeka_audit_service NOLOGIN`.
+2. Apply the migration in the feature database as a dedicated schema owner. Grant the group role to the application's database login with `GRANT cedrazeka_audit_service TO your_application_login`. Use a login that has no ownership or elevated role in the audit schema. Its other feature grants can remain in their own schemas. [Audit schema and grants](../../internal/adminaudit/postgres_schema.sql)
+3. Schedule retention as the schema owner using your database scheduler. For a 90-day policy, run the following statement. Without a scheduled retention policy rows accumulate until the database owner removes them.
+
+```sql
+DELETE FROM cedrazeka_audit.events
+WHERE scope = 'default' AND event_time < now() - interval '90 days';
+```
+
+The service can append and read the deployment's audit events. The database enforces restrictions on direct inserts, edits, deletions and truncation by the service role. Each action goes to the process log first. A failed PostgreSQL append leaves the administrative result intact and emits an error with `component=admin_audit_sink` and the request ID. Appends share a two-second budget per request and resume on subsequent requests. A gap during an outage can be investigated in the process log. There is no automatic replay.
+
+### Export
+
+An admin can read `GET /admin/x/v1/audit/export` under the configured prefix when durable storage is enabled. The endpoint returns HTTP 401 for a missing identity, 403 for a viewer, 400 for invalid parameters and 503 when the store cannot serve the query. Export attempts also produce audit records.
+
+Use `actor` and `action` for exact matches. `limit` defaults to 100 and accepts 1–500. Rows are ordered by ascending ID. For example, `GET /admin/x/v1/audit/export?action=api.publish&limit=100` returns `events` and an inclusive upper ID named `through`. When the response includes `next_after`, keep the filters and `through` and send `after=<next_after>` for the next page. Holding `through` fixed excludes later events, including the export's own audit record. Retention can remove expired rows between requests.
