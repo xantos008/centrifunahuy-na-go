@@ -46,7 +46,7 @@ Method: list the trust boundaries, then STRIDE per boundary, then mitigations th
 | 5 | SSRF through JWKS URLs (templated from claims, OSS dynamic JWKS) | Upstream template safety rule, fixed HTTPS provider URLs, same-origin redirects and a decoded response cap. Optional dial-time IP restrictions cover client and server API JWKS (KD-20) | OSS-AUTH (JWKS), PRO-10 |
 | 5 | Provider credential theft | Load from file/env/secret manager; never logged; never sent to the UI | PRO-01 |
 | 5 | Template injection in push templating | `text/template` with a fixed variable set, no functions beyond an allowlist, size limit | PRO-01.16 |
-| 6 | Viewer mutating state; missing per-request checks | One authorization middleware, deny by default, per-action allowlist; tests enumerate every admin route | PRO-06 |
+| 6 | Viewer mutating state; missing per-request checks | Authenticated role on the admin command route; explicit viewer allowlist applied to each decoded method before dispatch, including multi-command requests. [Admin access](../operations/admin-access.md) | PRO-06 |
 | 6 | OIDC: code interception, CSRF, session fixation | PKCE, state/nonce, Secure HttpOnly SameSite cookies, rotation on login, CSRF tokens | PRO-05, KD-21 |
 | 6 | Trace and snapshot data exposure | RBAC, bounded trace buffers, redaction of tokens in frames | PRO-02, PRO-07 |
 | 6 | Repudiation | Audit every privileged mutation (`component=admin_audit`), optional durable sink | PRO-06, KD-22 |

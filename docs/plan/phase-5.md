@@ -15,6 +15,12 @@ Phase 5 starts from `c407ff8`, the merge of [phase 4](https://github.com/xantos0
 
 Use the [admin UI decision](../architecture/adr/0016-admin-ui.md), [admin API contracts](../architecture/adr/0025-admin-api-contracts.md) and [threat model](../security/threat-model.md) for all six steps. Use the [pinned inventory](../research/pro-feature-inventory.md) and [open questions](../research/open-questions.md) when a route, response or default is undocumented. Cedrazeka-specific admin endpoints belong under `/admin/x/v1/`.
 
+## Step 5.1 progress
+
+The mounted admin handler resolves the caller's role once per request. Its command dispatcher checks each decoded method against the viewer read allowlist before executing it. Tests inventory all 39 legacy method IDs, including reserved values with names, and cover both numeric and text forms. A memory-backed history test observes the result of admin writes and checks that denied viewer commands leave publications intact. Route tests exercise the default and custom prefixes. Viewer tests supply the role at the authentication boundary. Operator login as a viewer depends on OIDC in step 5.2. [Admin access](../operations/admin-access.md)
+
+Step 5.1 passed local acceptance. CS-ADMIN-01 verifies password login, signed-token access, explicit insecure mode and publication delivery on both the pinned OSS server and Cedrazeka. All 53 applicable memory-profile scenarios passed in differential and golden modes. Vet, lint, admin and API tests with and without the race detector, a 30-second viewer-policy fuzz run and vulnerability scans of both Go modules passed. [Recorded reference transcript](../../test/compat/testdata/golden/m/CS-ADMIN-01.json)
+
 ## Phase exit
 
 Run the OIDC security suite and a route-and-action authorization matrix for all shipped admin entry points, including pagination and export. Exercise each documented role through both the browser and direct HTTP requests. Record the compatibility results for inherited behavior, the storage and two-node scenarios, and the applicable quality gates before opening the phase PR.

@@ -23,18 +23,21 @@ type Config = configtypes.Admin
 
 // Handler handles admin web UI endpoints.
 type Handler struct {
-	mux    *http.ServeMux
-	node   *centrifuge.Node
-	config configtypes.Admin
+	mux          *http.ServeMux
+	authenticate func(*http.Request) role
+	config       configtypes.Admin
 }
 
 // NewHandler creates new Handler. It returns an error when the admin web reverse
 // proxy can not be created.
 func NewHandler(n *centrifuge.Node, apiExecutor *api.Executor, c Config) (*Handler, error) {
-	h := &Handler{
-		node:   n,
-		config: c,
-	}
+	return newHandler(n, apiExecutor, c, func(r *http.Request) role {
+		return legacyRole(c, r)
+	})
+}
+
+func newHandler(n *centrifuge.Node, apiExecutor *api.Executor, c Config, authenticate func(*http.Request) role) (*Handler, error) {
+	h := &Handler{config: c, authenticate: authenticate}
 	mux := http.NewServeMux()
 	prefix := strings.TrimRight(h.config.HandlerPrefix, "/")
 	mux.Handle(prefix+"/admin/init", http.HandlerFunc(h.initHandler))
@@ -50,7 +53,8 @@ func NewHandler(n *centrifuge.Node, apiExecutor *api.Executor, c Config) (*Handl
 	// protection of the admin endpoint must be done at the infrastructure level.
 	authThrottle := middleware.NewAuthThrottle(10, time.Minute, nil)
 	mux.Handle(prefix+"/admin/auth", middleware.Post(authThrottle.Middleware(http.HandlerFunc(h.authHandler))))
-	mux.Handle(prefix+"/admin/api", middleware.Post(h.adminSecureTokenAuth(api.NewHandler(n, apiExecutor, api.Config{}).OldRoute())))
+	commands := api.NewHandler(n, apiExecutor, api.Config{})
+	mux.Handle(prefix+"/admin/api", middleware.Post(h.commandHandler(commands)))
 
 	webPrefix := prefix + "/"
 	if c.WebProxyAddress != "" {
@@ -76,47 +80,6 @@ func (s *Handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	s.mux.ServeHTTP(rw, r)
 }
 
-func (s *Handler) adminSecureTokenAuth(h http.Handler) http.Handler {
-	secret := s.config.Secret
-	insecure := s.config.Insecure
-
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if insecure {
-			h.ServeHTTP(w, r)
-			return
-		}
-
-		if secret == "" {
-			log.Error().Msg("no admin secret key found in configuration")
-			w.WriteHeader(http.StatusUnauthorized)
-			return
-		}
-
-		var token string
-
-		authorization := r.Header.Get("Authorization")
-		if authorization != "" {
-			parts := strings.Fields(authorization)
-			if len(parts) != 2 {
-				w.WriteHeader(http.StatusUnauthorized)
-				return
-			}
-			authMethod := strings.ToLower(parts[0])
-			if authMethod != "token" {
-				w.WriteHeader(http.StatusUnauthorized)
-				return
-			}
-			token = parts[1]
-		}
-
-		if token == "" || !checkSecureAdminToken(secret, token) {
-			w.WriteHeader(http.StatusUnauthorized)
-			return
-		}
-		h.ServeHTTP(w, r)
-	})
-}
-
 // initHandler allows to get admin web interface settings.
 func (s *Handler) initHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
@@ -125,25 +88,8 @@ func (s *Handler) initHandler(w http.ResponseWriter, r *http.Request) {
 		"edition":  "oss",
 	}
 
-	secret := s.config.Secret
-	authenticated := false
-
-	if s.config.Insecure {
-		authenticated = true
-	} else if secret != "" {
-		var token string
-		authorization := r.Header.Get("Authorization")
-		if authorization != "" {
-			parts := strings.Fields(authorization)
-			if len(parts) == 2 && strings.ToLower(parts[0]) == "token" {
-				token = parts[1]
-			}
-		}
-		if token != "" && checkSecureAdminToken(secret, token) {
-			authenticated = true
-		}
-	}
-	resp["authenticated"] = authenticated
+	requestRole := s.authenticate(r)
+	resp["authenticated"] = requestRole == roleAdmin || requestRole == roleViewer
 	_ = json.NewEncoder(w).Encode(resp)
 }
 

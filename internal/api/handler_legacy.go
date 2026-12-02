@@ -190,10 +190,17 @@ func (d *JSONCommandDecoder) Decode() (*LegacyCommand, error) {
 // OldRoute handles all methods inside one /api handler.
 // The plan is to remove it in Centrifugo v7.
 func (s *Handler) OldRoute() http.HandlerFunc {
-	return s.handleAPI
+	return s.FilteredOldRoute(func(CommandMethodType) bool { return true })
 }
 
-func (s *Handler) handleAPI(w http.ResponseWriter, r *http.Request) {
+// FilteredOldRoute authorizes each decoded method before the executor sees it.
+func (s *Handler) FilteredOldRoute(allow func(CommandMethodType) bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		s.handleAPI(w, r, allow)
+	}
+}
+
+func (s *Handler) handleAPI(w http.ResponseWriter, r *http.Request, allow func(CommandMethodType) bool) {
 	select {
 	case <-s.node.NotifyShutdown():
 		w.WriteHeader(http.StatusServiceUnavailable)
@@ -231,6 +238,10 @@ func (s *Handler) handleAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if command != nil {
+			if allow == nil || !allow(command.Method) {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
 			if s.config.UseOpenTelemetry {
 				span := trace.SpanFromContext(r.Context())
 				span.SetAttributes(attribute.String("method", Command_MethodType_name[int32(command.Method)]))

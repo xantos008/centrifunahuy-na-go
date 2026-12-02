@@ -68,7 +68,7 @@ Normalization replaces **only** these values with stable placeholders (`<client:
 | timestamps (`time`, `expires`, `ttl` countdowns) | wall clock |
 | order of map-valued results (presence, channels) | unordered upstream |
 | `Server`/`Date` HTTP headers | per process (headers are not recorded at all) |
-| `token` values in sent commands | tokens embed `exp` times and random ECDSA signatures; only the server's reaction is compared |
+| `token` values in client commands and admin login replies | client tokens can contain expiry times and random ECDSA signatures. Admin login tokens contain signing timestamps and are replayed unchanged in subsequent authenticated requests. |
 | the per-run suffix of channel names (`Session.Ch`) → `RUN` | keeps long-running targets' memory state (history, presence) apart between runs |
 | keys of maps keyed by client ID (presence results) | numbered like `client` values, in a stable order (by `user`, then ID) |
 | `info`: `metrics` and `uptime` dropped, all other values reduced to their type (`KeysOnly`) | node counters and observed-metric sets depend on process history; `uptime` is omitted (zero) while a node is younger than 1 s, so its presence depends on timing |
@@ -172,6 +172,10 @@ Each scenario lists the engine profiles it runs on: `M` memory, `R` Redis, `N` N
 - CS-API-03: the 21 OSS methods over the keyed gRPC API on M. The harness reuses CS-API-02 inputs and the generated service descriptor. An unauthenticated Info gets status 16. All 19 PRO-only methods return status 12 and their HTTP paths return 404 on the pinned reference. The loopback endpoints for ref and sut default to ports 18010 and 28010 and can be overridden with `COMPAT_REF_GRPC_ADDR` and `COMPAT_SUT_GRPC_ADDR`.
 - CS-API-04: `error_mode` variants; `disconnect`, `unsubscribe`, `refresh` by user across 2 nodes. M R
 - CS-API-05 compares plaintext on `m` with verified TLS on `rsh`. It checks reflection, the unary Publish descriptor, default and per-request error handling, and gRPC status details.
+
+### CS-ADMIN: admin HTTP API (OSS-ADM-01)
+
+- CS-ADMIN-01 compares anonymous initialization, password login, authenticated initialization and an admin API publication delivered to a WebSocket subscriber. The memory profile mounts the routes under `/ops`. Separate loopback services explicitly enable insecure mode and exercise initialization and delivery without a token. Their default ports are 18009 and 28009. Isolated stacks can override the endpoints with `COMPAT_REF_ADMIN_INSECURE_URL` and `COMPAT_SUT_ADMIN_INSECURE_URL`.
 
 ### CS-RPC: client RPC (phase 3)
 

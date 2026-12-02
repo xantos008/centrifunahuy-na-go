@@ -39,7 +39,7 @@ var volatileKeys = map[string]bool{
 	"version": true, // server version
 	"uptime":  true,
 	"time":    true, // wall-clock timestamps
-	"token":   true, // tokens sent by scenarios embed exp times and random ECDSA signatures
+	"token":   true, // client and admin tokens contain timestamps or nondeterministic signatures
 }
 
 // Normalize returns a copy of tr with volatile values replaced.
