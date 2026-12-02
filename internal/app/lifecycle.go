@@ -866,6 +866,11 @@ func reloadConfig(
 	if err := checkRevocationReload(old, &newCfg); err != nil {
 		return err
 	}
+	if !reflect.DeepEqual(old.Client.RateLimit, newCfg.Client.RateLimit) ||
+		old.Client.RateLimit.RedisUserCommand.Enabled && !reflect.DeepEqual(old.RateLimitRedis(), newCfg.RateLimitRedis()) ||
+		old.Prometheus.ChannelNamespaceResolution != newCfg.Prometheus.ChannelNamespaceResolution {
+		return errors.New("operation rate limits and metric namespace resolution require a restart")
+	}
 	if err := checkUserStatusReload(old, &newCfg); err != nil {
 		return err
 	}

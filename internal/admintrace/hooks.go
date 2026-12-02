@@ -9,8 +9,8 @@ import (
 
 // Attach installs observability hooks before the node starts. A processed
 // connect has a verified user ID; pre-authentication credentials are never read.
-func (h *Hub) Attach(node *centrifuge.Node) {
-	node.OnCommandProcessed(func(c *centrifuge.Client, evt centrifuge.CommandProcessedEvent) {
+func (h *Hub) Attach(node *centrifuge.Node, after centrifuge.CommandProcessedHandler) {
+	processed := func(c *centrifuge.Client, evt centrifuge.CommandProcessedEvent) {
 		if h.active.Load() == 0 || evt.Command == nil {
 			return
 		}
@@ -20,7 +20,15 @@ func (h *Hub) Attach(node *centrifuge.Node) {
 			e.Code = evt.Reply.Error.Code
 		}
 		h.Emit(e)
-	})
+	}
+	if after == nil {
+		node.OnCommandProcessed(processed)
+	} else {
+		node.OnCommandProcessed(func(c *centrifuge.Client, e centrifuge.CommandProcessedEvent) {
+			processed(c, e)
+			after(c, e)
+		})
+	}
 	node.OnTransportWrite(func(c *centrifuge.Client, evt centrifuge.TransportWriteEvent) bool {
 		if h.active.Load() != 0 {
 			h.Emit(Event{Type: evt.FrameType.String(), Channel: evt.Channel, Direction: "out", User: c.UserID(), Client: c.ID(), Node: node.ID()})

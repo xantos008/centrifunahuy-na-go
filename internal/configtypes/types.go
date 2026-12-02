@@ -366,8 +366,9 @@ type UsageStats struct {
 }
 
 type Prometheus struct {
-	Enabled       bool   `mapstructure:"enabled" json:"enabled" envconfig:"enabled" yaml:"enabled" toml:"enabled" doc:"Enables the Prometheus metrics endpoint."`
-	HandlerPrefix string `mapstructure:"handler_prefix" json:"handler_prefix" envconfig:"handler_prefix" default:"/metrics" yaml:"handler_prefix" toml:"handler_prefix" expose:"full" doc:"URL prefix for the Prometheus metrics handler. Default <</metrics>>."`
+	ChannelNamespaceResolution bool   `mapstructure:"channel_namespace_resolution" json:"channel_namespace_resolution" envconfig:"channel_namespace_resolution" yaml:"channel_namespace_resolution" toml:"channel_namespace_resolution" doc:"Resolves channel namespaces in metric labels."`
+	Enabled                    bool   `mapstructure:"enabled" json:"enabled" envconfig:"enabled" yaml:"enabled" toml:"enabled" doc:"Enables the Prometheus metrics endpoint."`
+	HandlerPrefix              string `mapstructure:"handler_prefix" json:"handler_prefix" envconfig:"handler_prefix" default:"/metrics" yaml:"handler_prefix" toml:"handler_prefix" expose:"full" doc:"URL prefix for the Prometheus metrics handler. Default <</metrics>>."`
 	// InstrumentHTTPHandlers enables additional instrumentation of HTTP handlers
 	// (extra middleware to track status codes). Optional since adds some overhead.
 	InstrumentHTTPHandlers bool `mapstructure:"instrument_http_handlers" json:"instrument_http_handlers" envconfig:"instrument_http_handlers" yaml:"instrument_http_handlers" toml:"instrument_http_handlers" doc:"Enables extra Prometheus instrumentation of HTTP handlers to track response status codes. Adds some overhead."`
@@ -437,6 +438,7 @@ type Client struct {
 	// used for connection tokens.
 	SubscriptionToken SubscriptionToken `mapstructure:"subscription_token" json:"subscription_token" envconfig:"subscription_token" yaml:"subscription_token" toml:"subscription_token" doc:"Separate JWT token verification configuration for subscription tokens. When enabled, connection tokens still use the main token configuration."`
 	LabelLimits       LabelLimits       `mapstructure:"label_limits" json:"label_limits" envconfig:"label_limits" yaml:"label_limits" toml:"label_limits" doc:"Limits applied to connection labels from JWTs and connect proxies."`
+	RateLimit         ClientRateLimit   `mapstructure:"rate_limit" json:"rate_limit" envconfig:"rate_limit" yaml:"rate_limit" toml:"rate_limit" doc:"Limits client command and error rates."`
 	// AllowAnonymousConnectWithoutToken allows to connect to Centrifugo without a token. In this case connection will
 	// be accepted but client will be anonymous (i.e. will have empty user ID).
 	AllowAnonymousConnectWithoutToken bool `mapstructure:"allow_anonymous_connect_without_token" json:"allow_anonymous_connect_without_token" envconfig:"allow_anonymous_connect_without_token" yaml:"allow_anonymous_connect_without_token" toml:"allow_anonymous_connect_without_token" doc:"Allows clients to connect without a token. Such connections will be anonymous (empty user ID)."`

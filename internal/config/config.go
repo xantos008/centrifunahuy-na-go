@@ -186,7 +186,8 @@ func DefineFlags(rootCmd *cobra.Command) {
 }
 
 func GetConfig(cmd *cobra.Command, configFile string) (Config, Meta, error) {
-	v := viper.NewWithOptions(viper.WithDecodeHook(mapstructure.ComposeDecodeHookFunc(
+	rateDecoder := &rateLimitDecoder{registry: viper.NewCodecRegistry()}
+	v := viper.NewWithOptions(viper.WithDecoderRegistry(rateDecoder), viper.WithDecodeHook(mapstructure.ComposeDecodeHookFunc(
 		mapstructure.StringToTimeDurationHookFunc(),
 		configtypes.StringToDurationHookFunc(),
 		configtypes.StringToPEMDataHookFunc(),
@@ -230,6 +231,11 @@ func GetConfig(cmd *cobra.Command, configFile string) (Config, Meta, error) {
 	err := v.Unmarshal(conf)
 	if err != nil {
 		return Config{}, Meta{}, fmt.Errorf("error unmarshalling config: %w", err)
+	}
+
+	rateDecoder.apply(conf)
+	if err := rejectUnsupportedRateLimitEnvs(os.LookupEnv); err != nil {
+		return Config{}, Meta{}, err
 	}
 
 	var flagsSet []string
@@ -284,7 +290,7 @@ func GetConfig(cmd *cobra.Command, configFile string) (Config, Meta, error) {
 		extendKnownEnvVars(knownEnvVars, varInfo)
 	}
 
-	meta.UnknownKeys = findUnknownKeys(v.AllSettings(), conf, "")
+	meta.UnknownKeys = append(findUnknownKeys(v.AllSettings(), conf, ""), rateDecoder.unknown...)
 	if err := rejectRevocationRedisReuse(meta.UnknownKeys); err != nil {
 		return Config{}, Meta{}, err
 	}

@@ -95,6 +95,7 @@ Bun locks the exact versions in `web/admin/bun.lock`. Vite emits the licenses of
 | `internal/app/{app,lifecycle,mux}.go`, `internal/client/handler.go`, `internal/config/{config,validate}.go`, `internal/configredact/configredact.go`, `internal/configtypes/{redis,types}.go`, `go.mod`, `go.sum` | Wire effective configuration and snapshot inspection into the admin listener, collect client SDK identity when snapshots are enabled, refine credential masking, register a bounded cluster survey handler in `internal/survey/survey.go` and link native ClickHouse. | 5.4 | PRO-07.01, PRO-08.01, EXT-03, EXT-12 |
 
 | `internal/admin/handlers.go`, `internal/app/{app,mux,node}.go`, `internal/configtypes/types.go`, `internal/jwtverify/{token_verifier,token_verifier_jwt}.go`, `internal/survey/survey.go` | Serve the independent React console, attach redacted frame hooks and cluster collection, and add trace and inspector routes and public instance names. Register a targeted survey for verified token IDs used by the inspector's existing revoke command. UI runtime dependency notices ship with the embedded assets. | 5.5 | PRO-02, PRO-37, ADR-0016 |
+| `internal/app/{app,lifecycle,node}.go`, `internal/client/handler.go`, `internal/config/{config,container,migrations,validate}.go`, `internal/configtypes/types.go` | Wire operation limits into authenticated connect and command dispatch, resolve bounded namespaces and validate startup policies and legacy configuration. | 5.6 | PRO-04.01–09, KD-14 |
 
 ## 4. Attribution files to create at import
 

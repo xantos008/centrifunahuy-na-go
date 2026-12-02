@@ -121,6 +121,15 @@ func (n *Container) ChannelOptions(ch string) (string, string, configtypes.Chann
 	return nsName, rest, *chOpts, ok, nil
 }
 
+// OperationNamespace returns a bounded label and whether the namespace uses keyed subscriptions.
+func (n *Container) OperationNamespace(ch string) (string, bool) {
+	ns, _, opts, ok := n.channelOptions(ch)
+	if !ok {
+		return "?", false
+	}
+	return ns, opts.SubscriptionType == "shared_poll"
+}
+
 // ChannelOptionsRef is ChannelOptions for hot paths. It returns the options by
 // reference rather than copying them out: they are large, and a copy costs
 // stack space in every frame it passes through - enough for a goroutine which

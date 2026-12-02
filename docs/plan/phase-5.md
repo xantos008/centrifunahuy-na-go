@@ -57,6 +57,36 @@ Step 5.5 passed local acceptance. Two production processes sharing Redis traced 
 
 From `web/admin`, a clean `bun install --frozen-lockfile`, `bun --bun run check` and `bun --bun run build` reproduced the embedded assets. Both Go modules passed vulnerability scans. Vet, lint, focused unit and race tests, license checks and 30-second fuzz runs for trace selectors, trace requests and inspector queries passed. The command benchmark reported zero allocations per operation with tracing disabled, idle and active (`go test -run=^$ -bench=^BenchmarkTraceCommand$ -benchmem -count=3 -cpu=1 ./internal/admintrace`). All 53 applicable memory-profile scenarios passed in each of differential and golden mode, including the legacy admin initialization response.
 
+## Step 5.6 progress
+
+Client operations check connection, local user and distributed user budgets in that order. Each memory layer applies its total after the command rule. A single atomic Redis operation evaluates all intervals of the selected rule. The mounted WebSocket tests check a method override shared by two connections, namespace dry-run accounting, protocol error 111, and internal errors that leave the client's error budget intact. With three subscriptions and an exhausted total, the server acknowledged all three unsubscribes and released their channels before closing with code 3509. With one shared-poll tracking slot, a client could track a new key after an over-budget untrack. [Operator settings](../operations/operation-rate-limits.md) · [WebSocket tests](../../internal/app/rate_limit_test.go)
+
+The JSON, YAML and TOML round trips preserve the case and punctuation of legacy RPC method names. Strict CLI validation passed for the operator example in both naming modes. CS-RATE-01 compares publish replies against a source-derived transcript and checks delivery independently at a subscriber. The compared OSS reference and SUT use their original configurations. [Expected replies](../../test/compat/testdata/expected/CS-RATE-01.json)
+
+The two-node acceptance used separate Cedrazeka processes on loopback with Redis 8.4.0. It ran once with engine connection reuse and once with a separate Redis server for rate limits. Two connections for one user shared connect, publish and RPC budgets. The subscriber observed the accepted publications, a second user retained its own budget and unsubscribe succeeded under exhaustion. Store tests exercised concurrent debits, cancellation, failure, refill and idle expiry. [Redis integration test](../../internal/pro/ratelimit/redis_test.go)
+
+To repeat the Go and compatibility checks, run the following commands.
+
+```sh
+go vet ./...
+make lint
+go test -count=1 ./internal/admin ./internal/admintrace ./internal/app ./internal/client ./internal/config/... ./internal/configtypes ./internal/pro/ratelimit
+go test -race -count=1 ./internal/admin ./internal/admintrace ./internal/app ./internal/client ./internal/config/... ./internal/configtypes ./internal/pro/ratelimit
+go test -run='^$' -fuzz='^FuzzRateLimitFileDecode$' -fuzztime=30s -parallel=2 ./internal/config
+go test -run='^$' -fuzz='^FuzzOperationBucket$' -fuzztime=30s -parallel=2 ./internal/pro/ratelimit
+go test -run='^$' -bench='^BenchmarkOperationRPC$' -benchmem -count=3 -cpu=1 ./internal/pro/ratelimit
+.bin/govulncheck ./...
+(cd test/compat && ../../.bin/govulncheck ./...)
+make licenses-check
+make compat-all COMPAT_PROFILES=m
+```
+
+Set `CEDRAZEKA_TEST_RATE_LIMIT_REDIS_ADDRESS` to an isolated local Redis address to include the store test in the normal and race runs. The memory compatibility runs used the equivalent isolated Compose profile and explicit loopback ports.
+
+On an Apple M3 Pro with Go 1.27.4 and one CPU, the median cost of the same successful in-process RPC across three runs was 742.9 ns/op with limits disabled, 941.4 ns/op with a connection bucket and 1,001 ns/op with both connection and local user buckets. All three measured 176 B/op and four allocations per operation. This benchmark measures dispatch and memory checks. Redis latency depends on the network and store.
+
+Step 5.6 passed local acceptance. All 54 applicable CS scenarios and the additional HTTP/2 WebSocket regression passed in both differential and golden runs on the memory profile. The eight focused Go packages passed ordinary and race tests. Vet, lint for both modules, license verification and both vulnerability scans passed. The two 30-second fuzz runs completed 242,879 configuration decodes and 186,791 bucket cases. The distributed checks used standalone Redis instances. Sentinel and Cluster failover were outside this step's two-node acceptance run.
+
 ## Phase exit
 
 Run the OIDC security suite and a route-and-action authorization matrix for all shipped admin entry points, including pagination and export. Exercise each documented role through both the browser and direct HTTP requests. Record the compatibility results for inherited behavior, the storage and two-node scenarios, and the applicable quality gates before opening the phase PR.

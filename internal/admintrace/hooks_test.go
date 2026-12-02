@@ -22,7 +22,7 @@ func BenchmarkTraceCommand(b *testing.B) {
 			h := New()
 			defer h.Close()
 			if mode != "off" {
-				h.Attach(n)
+				h.Attach(n, nil)
 			}
 			if mode == "active" {
 				s, err := h.Subscribe("user", "bench", "")

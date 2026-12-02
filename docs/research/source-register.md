@@ -202,3 +202,7 @@ The pinned admin UI guide describes a serving-node configuration tree with inlin
 ## Step 5.5 sources checked on 2026-12-03
 
 The pinned trace guide specifies the user and channel selectors, the password token and trace API key, and saving an open stream to disk. The format is unstable. The inspector guide lists capability-dependent widgets, user actions, pre-login instance names and node aggregates. The release inventory dates the CEL filter and shutdown fix. [Trace guide](https://github.com/centrifugal/centrifugal.dev/blob/69da71466274f741bfe924bbf4a62a9124ec5776/docs/pro/tracing.md) · [Inspector and status](https://github.com/centrifugal/centrifugal.dev/blob/69da71466274f741bfe924bbf4a62a9124ec5776/docs/pro/admin_ui.md#inspector) · [Release inventory](pro-feature-inventory.md#pro-02-tracing-tracingmd--docsprotracing)
+
+## Step 5.6 sources checked on 2026-12-03
+
+The pinned operation limit guide specifies per-command defaults, the order of total and user checks, cleanup exceptions, dry-run accounting, override fallback and metric labels. The OSS protocol encodes map writes in publish frames and keyed track/untrack in subscription refresh frames. These are client operations even though they have no top-level protocol fields. [Operation limits](https://github.com/centrifugal/centrifugal.dev/blob/69da71466274f741bfe924bbf4a62a9124ec5776/docs/pro/rate_limiting.md) · [Client dispatch](https://github.com/centrifugal/centrifuge/blob/ae446d43faf0/client.go)

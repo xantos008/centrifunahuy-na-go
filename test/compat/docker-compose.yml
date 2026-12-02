@@ -326,6 +326,9 @@ services:
     # The branding probe must not claim messages intended for the compared node.
     environment:
       CEDRAZEKA_CONSUMERS: "[]"
+      CEDRAZEKA_CLIENT_RATE_LIMIT_CLIENT_COMMAND_ENABLED: "true"
+      CEDRAZEKA_CLIENT_RATE_LIMIT_CLIENT_COMMAND_PUBLISH_NAMESPACE_OVERRIDES: >-
+        [{"namespace_name":"pub","enabled":true,"buckets":[{"rate":1,"interval":"1h"}]}]
       CEDRAZEKA_CLIENT_LABEL_LIMITS_MAX_COUNT: "8"
       CEDRAZEKA_CLIENT_LABEL_LIMITS_MAX_KEY_BYTES: "16"
       CEDRAZEKA_CLIENT_LABEL_LIMITS_MAX_VALUE_BYTES: "48"

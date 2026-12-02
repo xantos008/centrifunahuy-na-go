@@ -540,10 +540,14 @@ func (a *App) setupHandlers() error {
 
 	a.clientHandler = client.NewHandler(node, cfgContainer, a.tokenVerifier, a.subTokenVerifier, a.proxyMap)
 
+	processed, err := a.configureRateLimit()
+	if err != nil {
+		return a.fatal(err, "configuring operation rate limits")
+	}
 	a.survey = survey.NewCaller(node, cfg.Connections.Enabled)
 	if cfg.Admin.Enabled {
 		a.traceHub = admintrace.New()
-		a.traceHub.Attach(node)
+		a.traceHub.Attach(node, processed)
 		a.traceHub.AttachCluster(node, a.survey)
 		// Stop streams as soon as shutdown begins, before HTTP drains.
 		a.lifecycle.Go("admin traces", func(ctx context.Context) {
@@ -560,6 +564,8 @@ func (a *App) setupHandlers() error {
 		}, func() float64 { return float64(a.traceHub.IncompletePolls()) })); err != nil {
 			return a.fatal(err, "registering admin trace cluster metric")
 		}
+	} else if processed != nil {
+		node.OnCommandProcessed(processed)
 	}
 
 	useAPIOpentelemetry := cfg.OpenTelemetry.Enabled && cfg.OpenTelemetry.API

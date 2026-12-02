@@ -65,6 +65,8 @@ Cache and state callbacks identify a channel and carry no subscriber credentials
 
 Payload size; channel name length (255); channels per connection (128); connections per user; queue bytes (1 MiB); labels (count and size, KD-24); `meta` size; history page (300); presence response size; API batch size; `broadcast` channel count; consumer batch; CEL cost; push batch sizes (FCM 500, HMS 1000, APNs/WebPush 100 per docs); ClickHouse buffer (1e6 rows); trace buffer.
 
+Operation limits charge authenticated users across connections. Redis shares a budget across application nodes and expires idle keys. Connection balances and the bounded local user table use configured rule identities. Channel names, arbitrary RPC methods and user IDs cannot create metric series. An enforced distributed check fails closed on a storage error, and cleanup remains available under exhaustion. [Configuration and failure behavior](../operations/operation-rate-limits.md)
+
 ## Tenant isolation
 
 Upstream has no first-class tenant; only patterns (ADR-0014). Per DEC-02 (deployment-per-tenant in v1), isolation means:
