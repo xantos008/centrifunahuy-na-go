@@ -169,9 +169,18 @@ var viewerCommandAccess = map[api.CommandMethodType]bool{
 	api.Command_SHARED_POLL_PUBLISH:    false,
 }
 
-func TestViewerCommandInventory(t *testing.T) {
+func TestAdminCommandRoleInventory(t *testing.T) {
 	node, executor := newAdminTestExecutor(t)
-	handler, err := newHandler(node, executor, Config{}, func(*http.Request) identity { return identity{role: roleViewer} }, nil)
+	handler, err := newHandler(node, executor, Config{}, func(r *http.Request) identity {
+		switch r.Header.Get("Authorization") {
+		case "viewer":
+			return identity{role: roleViewer}
+		case "admin":
+			return identity{role: roleAdmin}
+		default:
+			return identity{}
+		}
+	}, nil)
 	require.NoError(t, err)
 	require.Len(t, viewerCommandAccess, len(api.Command_MethodType_value))
 	require.Len(t, viewerCommandAccess, len(api.Command_MethodType_name))
@@ -186,7 +195,10 @@ func TestViewerCommandInventory(t *testing.T) {
 			}
 			for _, encodedMethod := range []string{fmt.Sprint(method), fmt.Sprintf("%q", strings.ToLower(name))} {
 				body := fmt.Sprintf(`{"id":1,"method":%s,"params":{"channel":"admin-policy"}}`, encodedMethod)
-				reply := requestAdmin(t, handler, "/admin/api", "", body, status)
+				requestAdmin(t, handler, "/admin/api", "", body, http.StatusUnauthorized)
+				adminReply := requestAdmin(t, handler, "/admin/api", "admin", body, http.StatusOK)
+				require.EqualValues(t, 1, adminReply.Id)
+				reply := requestAdmin(t, handler, "/admin/api", "viewer", body, status)
 				if allowed {
 					require.EqualValues(t, 1, reply.Id)
 				}

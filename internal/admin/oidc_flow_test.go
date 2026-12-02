@@ -173,6 +173,7 @@ func TestMountedOIDCServerSessions(t *testing.T) {
 	require.Equal(t, http.StatusForbidden, oidcRequest(t, handler, http.MethodPost, testOIDCAPI, testOIDCPublish, viewerSession.CSRFToken, viewerCookie).StatusCode)
 	requireOIDCHistory(t, handler, viewerSession.CSRFToken, viewerCookie, 1)
 
+	require.Equal(t, http.StatusUnauthorized, oidcRequest(t, handler, http.MethodPost, testOIDCLogout, "", "").StatusCode)
 	require.Equal(t, http.StatusForbidden, oidcRequest(t, handler, http.MethodPost, testOIDCLogout, "", viewerSession.CSRFToken, adminCookie).StatusCode)
 	readOIDCSession(t, handler, adminCookie, "admin")
 	logout := oidcRequest(t, handler, http.MethodPost, testOIDCLogout, "", session.CSRFToken, adminCookie)
@@ -190,6 +191,9 @@ func TestMountedOIDCServerSessions(t *testing.T) {
 	require.Empty(t, browser.Cookies(apiURL))
 	require.Equal(t, http.StatusUnauthorized, oidcRequest(t, handler, http.MethodPost, testOIDCAPI, testOIDCRead, session.CSRFToken, browser.Cookies(apiURL)...).StatusCode)
 	readOIDCSession(t, handler, viewerCookie, "viewer")
+	viewerLogout := oidcRequest(t, handler, http.MethodPost, testOIDCLogout, "", viewerSession.CSRFToken, viewerCookie)
+	require.Equal(t, http.StatusNoContent, viewerLogout.StatusCode)
+	require.True(t, isOIDCDeletion(viewerLogout, viewerCookie), "viewer logout must expire the session cookie")
 }
 
 func TestMountedOIDCCallbackValidation(t *testing.T) {

@@ -90,3 +90,9 @@ Step 5.6 passed local acceptance. All 54 applicable CS scenarios and the additio
 ## Phase exit
 
 Run the OIDC security suite and a route-and-action authorization matrix for all shipped admin entry points, including pagination and export. Exercise each documented role through both the browser and direct HTTP requests. Record the compatibility results for inherited behavior, the storage and two-node scenarios, and the applicable quality gates before opening the phase PR.
+
+Local acceptance for all six steps completed on 2026-12-03 on `phase-5/admin`. The final mounted tests exercised anonymous, viewer and admin requests for all 39 legacy command IDs in both numeric and text form. Confidential OIDC sessions exercised the snapshot and live-connection routes, including authorization for subsequent pages and exports. The admin suite also covered both OIDC flows, CSRF, logout, expiry, provider recovery, redacted config, audit export, tracing and inspector access. The ordinary and race runs both passed. [Command inventory](../../internal/admin/access_test.go) · [Inspection matrix](../../internal/admin/snapshots_test.go)
+
+The browser evidence comes from the step 5.5 Chromium runs. The PostgreSQL, ClickHouse and partial-node evidence comes from steps 5.3 and 5.4. Step 5.6 adds the two-node Redis results and final memory compatibility suite above. Push-device inspection depends on the later push platform. Snapshot replication across multiple ClickHouse replicas remains unverified.
+
+Publication handoff is one PR from `phase-5/admin` to `main` titled **Phase 5: operator administration and client operation rate limits**. At handoff remote `main` was at `c407ff8`. Phase closure and the phase 6 branch depend on that PR reaching remote `main` and synchronizing local `main`.
