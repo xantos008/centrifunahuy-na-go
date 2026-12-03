@@ -72,3 +72,33 @@ HTTP transports retain only configured HTTP headers (case-insensitive). The unid
 The Cedrazeka extension `clickhouse_analytics.suppress_fields` clears the named export columns before buffering or storage. For example, suppress `user`, `client`, `channel`, `method`, `recipient`, `device_id`, `headers`, `metadata` or `labels`. Suppression applies wherever a named column appears. Suppress `namespace` as well if a derived namespace should be hidden. Suppressed strings, numbers, times and maps use their column defaults. Event `time` and deployment `scope` are required. The scope is the constant `default` for this release. Separate databases and accounts provide tenant isolation. [Validated field names](../../internal/configtypes/analytics_export.go)
 
 Run the disposable acceptance suite with `bash test/analytics/run.sh`. It starts two local ClickHouse shards with Keeper, a native TLS listener and PostgreSQL. [Integration tests](../../internal/analytics/storage_integration_test.go)
+
+## Query stored events in the console
+
+Open **Analytics** in the admin console. Trends uses the exports enabled on this node. Operations power activity and error charts, user and channel explorers and operation timelines. Connection samples supply profiles, RTT and active-user gauges. Subscriptions, publications and notifications supply their respective series. Configure `clickhouse_analytics.flight_recorder.enabled` and enable the operations export to expose the experimental recorder and its CSV download. Changes to active analytics settings take effect after restart. The recorder switch and query routes are Cedrazeka extensions. [Admin access](admin-access.md) · [Public dashboard guide](https://github.com/centrifugal/centrifugal.dev/blob/69da71466274f741bfe924bbf4a62a9124ec5776/docs/pro/admin_ui.md#analytics-dashboards)
+
+Select a time range and a metric, or open a user or channel from a leaderboard. Each event chart groups records by their event time. The UI can display counts as rates per second. Sample-based connection and subscription gauges count distinct identities observed within a bucket. Event counts fill empty retained buckets with zero. Sample-based charts leave missing observations blank. The four leaderboards rank entities by window total or busiest bucket. For subscriber rankings, each bucket counts distinct observed clients, so the same client can contribute in more than one bucket.
+
+The delivered-message figure estimates fan-out. For each publication the reader sums each node's latest observed subscriber count for that channel within the preceding 20 seconds. A missing audience sample makes the estimate partial. Subscribers joining or leaving between samples and lost analytics rows affect these totals. Per-user and per-connection timelines show retained operations in timestamp order. Events with the same stored second use a stable tie-break by their recorded fields. Their precise order within that second cannot be recovered.
+
+### Direct queries
+
+Use the configured admin handler prefix followed by `/admin/x/v1/analytics/`. Authenticate with the same admin session as the console. Cookie-authenticated POST requests also require the session CSRF header. All reads use the node's fixed deployment scope. The server selects the database, table, SQL expressions and scope. Client input supplies only filters and other bounded query values.
+
+| Route | Request | Result |
+|---|---|---|
+| `GET capabilities` | No parameters | Enabled exports and recorder availability |
+| `POST trends` | Metric, interval, optional filters | Aligned series for a selected metric, up to 20 series |
+| `POST leaderboard` | Ranking metric, interval, optional filters, order | Up to ten entities with total, peak and bucket counts |
+| `POST user`, `POST channel` | Exact user or channel, interval | Summary, trend points and recent errors or disconnects. Channel results include available publishers and subscribers |
+| `POST connection` | Exact client ID, interval | Connection summary, recent errors or disconnects and available profile |
+| `POST recorder` | Exactly one user or client, interval, optional noise filter | Experimental timeline with available profiles |
+| `POST export` | Same selector as recorder | Admin-only, formula-protected CSV in UTC |
+
+Supply a JSON object with whole-second RFC 3339 `from` (inclusive) and `to` (exclusive) up to 30 days apart. For example, a Trends request can contain `{"from":"2026-12-03T08:00:00Z","to":"2026-12-03T09:00:00Z","metric":"operations_by_namespace","namespace":"chat"}`. JSON detail views default to 100 events and allow up to 500. The recorder CSV defaults to 5,000 rows and stops at 4 MiB on a complete row. CSV duration is in nanoseconds. The console displays dates in the browser's local zone. A `truncated` response or `X-Analytics-Truncated: true` download means a result cap was reached. Narrow the interval to inspect it in more detail.
+
+A `partial` response or `X-Analytics-Partial: true` means a required sample, optional export or part of the selected retention window is unavailable for that result. The reader applies the configured TTL even before a background merge deletes expired rows. Keep this setting in sync with operator-managed table TTLs. Collection outages, filtered events and data deleted separately can also leave gaps whose cause cannot be inferred from stored events alone.
+
+Two dashboard queries can run concurrently per node. A third receives HTTP 429. Each request shares one eight-second deadline across all of its database reads. Each database statement has a six-second execution limit and scan and memory budgets. HTTP 400 indicates an unsupported filter or range, HTTP 404 an unavailable feature or export, and HTTP 503 an unsuccessful backend read. During an outage, narrowing an expensive range or restoring database connectivity allows a fresh query. When admin audit logging is enabled it records the action, principal and outcome. Search identifiers and result bodies are excluded from the audit entry.
+
+With managed initialization, each local operations table has an aggregate projection named `analytics_operation_counts`. New parts materialize counts per scope and second. ClickHouse can combine those counts with older, unmaterialized parts. Restricted runtime accounts can read existing raw data without provisioning a projection. To accelerate historical parts, a provisioning account can run `ALTER TABLE events.operations MATERIALIZE PROJECTION analytics_operation_counts` after adding the projection. Plan the resulting background mutation for the size of the deployment. [ClickHouse projections](https://clickhouse.com/docs/data-modeling/projections)

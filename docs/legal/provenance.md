@@ -109,6 +109,7 @@ Bun locks the exact versions in `web/admin/bun.lock`. Vite emits the licenses of
 | `.github/workflows/test.yml` | Run the isolated ClickHouse analytics and snapshot fixture in a dedicated CI job. | 6.5 | PRO-03, PRO-07 |
 | `third_party/centrifuge/{client,hub,node}.go` | Visit active local clients one hub shard at a time, observe locally accepted broker publications, and supply command metadata for unidirectional connects and typed command errors. | 6.6 | PRO-03.02, ADR-0012 |
 | `internal/app/{app,mux}.go`, `internal/client/handler.go`, `internal/config/container.go`, `internal/proxy/subscribe_stream_handler.go` | Mount optional analytics event producers, select handshake headers, capture client SDK identity, resolve RPC namespaces from the current configuration, and observe direct subscribe stream writes. | 6.6 | PRO-03.02, PRO-03.06, ADR-0012 |
+| `internal/app/{app,mux}.go` | Mount deployment-scoped analytics reads on the admin router. Cedrazeka owns the query engine, recorder flag, authorization, console and export formats. | 6.7 | PRO-03.08–09, ADR-0012, ADR-0025 |
 
 ## 4. Attribution files to create at import
 

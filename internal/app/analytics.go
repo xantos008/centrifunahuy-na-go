@@ -26,6 +26,7 @@ func (a *App) setupAnalytics() error {
 	if len(kinds) == 0 {
 		return nil
 	}
+	a.analyticsReader = store
 	a.analyticsProjector, err = analytics.NewProjector(cfg, func(channel string) string {
 		ns, _ := a.container.OperationNamespace(channel)
 		return ns

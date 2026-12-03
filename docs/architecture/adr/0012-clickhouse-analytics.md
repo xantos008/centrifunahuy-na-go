@@ -1,6 +1,6 @@
 # ADR-0012: ClickHouse analytics pipeline
 
-- Status: accepted for export storage and delivery in steps 6.5–6.6
+- Status: accepted for export storage, delivery and dashboard reads in steps 6.5–6.7
 - Date: 2026-11-15
 - Feature IDs: PRO-03, PRO-07, PRO-01.19
 
@@ -32,3 +32,7 @@ Each worker retries once immediately and keeps an unacknowledged batch for its n
 
 ## Sources
 docs/pro/analytics.md, docs/pro/admin_ui.md.
+
+## Dashboard reads
+
+Use native ClickHouse queries with a fixed set of fields, bound filter values and the server's deployment scope. Share the verified database and distributed-table selection with the writer. Bound the total request time, concurrent reads, scan volume and response size. Materialize operation counts per scope and second as a MergeTree aggregate projection. Its lifecycle follows the source parts, including TTL merges. Late data goes into its original event-time bucket. The optimizer can combine historical parts with and without the projection. Keep the public admin features on Cedrazeka-owned routes under the versioned extension prefix. [Admin contract](0025-admin-api-contracts.md) · [ClickHouse projections](https://clickhouse.com/docs/data-modeling/projections)

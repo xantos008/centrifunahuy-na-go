@@ -43,6 +43,7 @@ func TestAnalyticsConfig(t *testing.T) {
 			require.Equal(t, []string{"fixture-user"}, ch.Export.Connections.ExportUsers)
 			require.Equal(t, []string{"Origin"}, ch.Export.Connections.HTTPHeaders)
 			require.Equal(t, []string{"labels"}, ch.SuppressFields)
+			require.False(t, ch.FlightRecorderEnabled())
 			defaults, err := ViewDefaults()
 			require.NoError(t, err)
 			for _, view := range []configredact.Response{configredact.Build(cfg, defaults, configredact.Options{}), configredact.BuildAdmin(cfg, defaults, true)} {
@@ -54,4 +55,30 @@ func TestAnalyticsConfig(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAnalyticsFlightRecorderConfig(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "config.json")
+	require.NoError(t, os.WriteFile(file, []byte(`{
+		"clickhouse_analytics": {
+			"enabled":true, "clickhouse_dsn":["tcp://127.0.0.1:9000/events"],
+			"flight_recorder":{"enabled":true}
+		}
+	}`), 0600))
+	cfg, meta := getConfig(t, file)
+	require.Empty(t, meta.UnknownKeys)
+	require.NoError(t, cfg.Validate())
+	require.True(t, cfg.ClickHouseAnalytics.FlightRecorder.Enabled)
+	require.False(t, cfg.ClickHouseAnalytics.FlightRecorderEnabled())
+
+	t.Setenv(brand.EnvVar("CLICKHOUSE_ANALYTICS_EXPORT_OPERATIONS_ENABLED"), "true")
+	cfg, meta = getConfig(t, file)
+	require.Empty(t, meta.UnknownEnvs)
+	require.NoError(t, cfg.Validate())
+	require.True(t, cfg.ClickHouseAnalytics.FlightRecorderEnabled())
+
+	t.Setenv(brand.EnvVar("CLICKHOUSE_ANALYTICS_FLIGHT_RECORDER_ENABLED"), "false")
+	cfg, meta = getConfig(t, file)
+	require.Empty(t, meta.UnknownEnvs)
+	require.False(t, cfg.ClickHouseAnalytics.FlightRecorderEnabled())
 }

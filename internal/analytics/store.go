@@ -16,8 +16,12 @@ import (
 )
 
 type Store struct {
-	conn    driver.Conn
-	inserts map[string]string
+	conn       driver.Conn
+	inserts    map[string]string
+	deployment deployment
+	config     configtypes.ClickHouseAnalytics
+	reads      chan struct{}
+	privacy    *Projector
 }
 
 // Open verifies the schema of each enabled export before accepting writes.
@@ -38,7 +42,12 @@ func Open(ctx context.Context, cfg configtypes.ClickHouseAnalytics) (*Store, err
 	if err != nil {
 		return nil, err
 	}
-	s := &Store{conn: conn, inserts: make(map[string]string)}
+	privacy, err := NewProjector(cfg, nil, nil)
+	if err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	s := &Store{conn: conn, inserts: make(map[string]string), deployment: deployment{db, cfg.ClickHouseCluster}, config: cfg, reads: make(chan struct{}, 2), privacy: privacy}
 	if err := s.prepare(ctx, cfg, deployment{db, cfg.ClickHouseCluster}); err != nil {
 		_ = conn.Close()
 		return nil, err
@@ -86,6 +95,12 @@ func (s *Store) prepare(ctx context.Context, cfg configtypes.ClickHouseAnalytics
 				return err
 			}
 			changes = append(changes, action)
+		}
+		if manage && kind == configtypes.AnalyticsOperations {
+			ddl := "ALTER TABLE " + d.qualified(kind) + d.onCluster() + " ADD PROJECTION IF NOT EXISTS analytics_operation_counts (SELECT scope, time, count() GROUP BY scope, time)"
+			if err := s.conn.Exec(ctx, ddl); err != nil {
+				return schemaAction(ddl)
+			}
 		}
 		if manage && version == 0 {
 			if err := s.conn.Exec(ctx, "INSERT INTO "+ledger+" (kind,version) VALUES (?,1)", kind); err != nil {

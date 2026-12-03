@@ -37,7 +37,7 @@ Status values:
 | KD-13 | Push device ID format | Upstream format is not public (PRO-OQ-16). Ours is opaque and sortable | proposed |
 | KD-14 | Singleflight, shared position sync, rate-limit internals | We match the documented observable result, not the internal algorithm | accepted (CLAUDE.md) |
 | KD-15 | Admin UI look and text | Our own design and copy. The inherited embedded upstream UI (`internal/webui`) is removed from the build | accepted (CLAUDE.md, ADR-0016, ADR-0022) |
-| KD-16 | Admin HTTP API shape | OSS admin endpoints inherited unchanged; documented PRO endpoints implemented to the docs; anything else only under `/admin/x/v1/*` and labeled EXTENSION | accepted (DEC-07, ADR-0025) |
+| KD-16 | Admin HTTP API shape | OSS admin endpoints inherited unchanged; documented PRO endpoints implemented to the docs; anything else only under `/admin/x/v1/*` and labeled EXTENSION. The experimental recorder and its CSV require the Cedrazeka setting `clickhouse_analytics.flight_recorder.enabled`. [Dashboard behavior](../operations/clickhouse-analytics.md#query-stored-events-in-the-console) | accepted (DEC-07, ADR-0025) |
 | KD-17 | Product names | Default mode uses own names (`CEDRAZEKA_*` env, `cedrazeka_*` metrics, own gRPC packages and Kafka headers). `compat: centrifugo` restores `CENTRIFUGO_*`, `centrifugo_*`, and the upstream gRPC service names and Kafka headers | accepted (DEC-04, ADR-0022); names per DEC-12 |
 
 ## Stricter than upstream (security hardening beyond the docs)
@@ -66,7 +66,7 @@ Status values:
 |---|---|---|
 | KD-30 | Readiness endpoint with backend checks | Upstream `/health` always returns 200 `{}` (INFRA-CONFLICT-18). We keep `/health` identical and add a separate readiness path |
 | KD-31 | Snapshot coverage fields (`nodes_responded`, `nodes_known`, partial flag) | SPEC requires them; not documented upstream |
-| KD-32 | Analytics field suppression / PII controls beyond `export_users`/`export_channels` | Cedrazeka clears configured columns before storage and filters sensitive header names and values. [Privacy settings](../operations/clickhouse-analytics.md#select-and-suppress-event-data) |
+| KD-32 | Analytics field suppression / PII controls beyond `export_users`/`export_channels` | Cedrazeka clears configured columns before storage and filters sensitive header names and values. The dashboard also enforces suppression when reading historical rows. [Privacy settings](../operations/clickhouse-analytics.md#select-and-suppress-event-data) |
 | KD-33 | Multi-tenancy | Upstream has no first-class tenant, only patterns. v1 is deployment-per-tenant. New PRO storage carries a constant `scope` (EXT-05) so full multi-tenancy stays possible (DEC-02, ADR-0014) |
 | KD-34 | Server-controlled tags on personal gRPC proxy streams (EXT-19) | The owner requested hot refresh and enforcement on both direct stream directions. The pinned direct writer bypasses hub filtering. [ADR-0035](../architecture/adr/0035-direct-stream-tags-filter.md) |
 | KD-35 | Connection inspection opt-in | The owner chose `connections.enabled` (default false) to preserve OSS HTTP 404 and gRPC Unimplemented. Enable it on each node for the PRO listing. Cedrazeka bounds scans and response size. [Settings](../operations/connections.md) |

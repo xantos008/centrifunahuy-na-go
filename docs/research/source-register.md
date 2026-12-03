@@ -253,3 +253,7 @@ The storage adapter binds projected rows through clickhouse-go v2.50.0. It uses 
 ## Step 6.6 sources checked on 2026-12-03
 
 The public analytics guide defines per-export row and batch limits, one immediate retry, periodic connection and subscription samples, per-command operation fields and the names and labels of flush metrics. It describes the transition to one row per subscription and namespace resolution for channels and RPC methods. The v6.10.3 release notes specify a final flush during graceful shutdown. [Pinned analytics guide](https://github.com/centrifugal/centrifugal.dev/blob/69da71466274f741bfe924bbf4a62a9124ec5776/docs/pro/analytics.md) · [PRO v6.10.3 release](https://github.com/centrifugal/centrifugo-pro/releases/tag/v6.10.3)
+
+## Step 6.7 sources checked on 2026-12-03
+
+The public admin guide describes the trend catalog, four leaderboards, user and channel explorers and the experimental recorder. Its recorder uses browser-local time and exports UTC timestamps. The guide specifies export dependencies and retention gaps. Cedrazeka owns the query and CSV routes, opt-in recorder switch and access controls. [Pinned dashboard guide](https://github.com/centrifugal/centrifugal.dev/blob/69da71466274f741bfe924bbf4a62a9124ec5776/docs/pro/admin_ui.md#analytics-dashboards) · [Pinned export guide](https://github.com/centrifugal/centrifugal.dev/blob/69da71466274f741bfe924bbf4a62a9124ec5776/docs/pro/analytics.md)

@@ -16,6 +16,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/xantos008/centrifunahuy-na-go/internal/admin"
 	"github.com/xantos008/centrifunahuy-na-go/internal/adminaudit"
 	"github.com/xantos008/centrifunahuy-na-go/internal/adminsnapshot"
 	"github.com/xantos008/centrifunahuy-na-go/internal/admintrace"
@@ -86,6 +87,7 @@ type App struct {
 	revocation           *revocation.Manager
 	analyticsExporter    *analytics.Exporter
 	analyticsProjector   *analytics.Projector
+	analyticsReader      admin.AnalyticsReader
 	adminAudit           adminaudit.Store
 	traceHub             *admintrace.Hub
 	snapshots            *adminsnapshot.Storage

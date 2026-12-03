@@ -13,19 +13,31 @@ import (
 	"time"
 )
 
-// ClickHouseAnalytics holds native ClickHouse connectivity and the beta snapshot settings.
+// ClickHouseAnalytics holds native ClickHouse connectivity and analytics settings.
 type ClickHouseAnalytics struct {
-	Enabled                  bool             `mapstructure:"enabled" json:"enabled" yaml:"enabled" toml:"enabled" envconfig:"enabled" expose:"full" doc:"Enables the ClickHouse analytics integration."`
-	ClickHouseDSN            []string         `mapstructure:"clickhouse_dsn" json:"clickhouse_dsn" yaml:"clickhouse_dsn" toml:"clickhouse_dsn" envconfig:"clickhouse_dsn" doc:"Native TCP connection addresses for the ClickHouse deployment."`
-	ClickHouseDatabase       string           `mapstructure:"clickhouse_database" json:"clickhouse_database" yaml:"clickhouse_database" toml:"clickhouse_database" envconfig:"clickhouse_database" expose:"full" doc:"Precreated ClickHouse database name. When empty, use the database in the native TCP DSN path."`
-	ClickHouseCluster        string           `mapstructure:"clickhouse_cluster" json:"clickhouse_cluster" yaml:"clickhouse_cluster" toml:"clickhouse_cluster" envconfig:"clickhouse_cluster" expose:"full" doc:"Optional ClickHouse cluster name."`
-	TLS                      TLSConfig        `mapstructure:"tls" json:"tls" yaml:"tls" toml:"tls" envconfig:"tls" doc:"TLS settings for native ClickHouse connections."`
-	SkipSchemaInitialization bool             `mapstructure:"skip_schema_initialization" json:"skip_schema_initialization" yaml:"skip_schema_initialization" toml:"skip_schema_initialization" envconfig:"skip_schema_initialization" expose:"full" doc:"Use tables provisioned separately."`
-	SkipPingOnStart          bool             `mapstructure:"skip_ping_on_start" json:"skip_ping_on_start" yaml:"skip_ping_on_start" toml:"skip_ping_on_start" envconfig:"skip_ping_on_start" expose:"full" doc:"Skip the startup ClickHouse ping."`
-	Snapshots                SnapshotOptions  `mapstructure:"snapshots" json:"snapshots" yaml:"snapshots" toml:"snapshots" envconfig:"snapshots" doc:"Beta connection and channel snapshot storage."`
-	Export                   AnalyticsExports `mapstructure:"export" json:"export" yaml:"export" toml:"export" envconfig:"export" doc:"Settings for each optional event export."`
-	SuppressFields           []string         `mapstructure:"suppress_fields" json:"suppress_fields" yaml:"suppress_fields" toml:"suppress_fields" envconfig:"suppress_fields" doc:"Analytics columns to clear before enqueue, excluding time and scope."`
+	Enabled                  bool                  `mapstructure:"enabled" json:"enabled" yaml:"enabled" toml:"enabled" envconfig:"enabled" expose:"full" doc:"Enables the ClickHouse analytics integration."`
+	ClickHouseDSN            []string              `mapstructure:"clickhouse_dsn" json:"clickhouse_dsn" yaml:"clickhouse_dsn" toml:"clickhouse_dsn" envconfig:"clickhouse_dsn" doc:"Native TCP connection addresses for the ClickHouse deployment."`
+	ClickHouseDatabase       string                `mapstructure:"clickhouse_database" json:"clickhouse_database" yaml:"clickhouse_database" toml:"clickhouse_database" envconfig:"clickhouse_database" expose:"full" doc:"Precreated ClickHouse database name. When empty, use the database in the native TCP DSN path."`
+	ClickHouseCluster        string                `mapstructure:"clickhouse_cluster" json:"clickhouse_cluster" yaml:"clickhouse_cluster" toml:"clickhouse_cluster" envconfig:"clickhouse_cluster" expose:"full" doc:"Optional ClickHouse cluster name."`
+	TLS                      TLSConfig             `mapstructure:"tls" json:"tls" yaml:"tls" toml:"tls" envconfig:"tls" doc:"TLS settings for native ClickHouse connections."`
+	SkipSchemaInitialization bool                  `mapstructure:"skip_schema_initialization" json:"skip_schema_initialization" yaml:"skip_schema_initialization" toml:"skip_schema_initialization" envconfig:"skip_schema_initialization" expose:"full" doc:"Use tables provisioned separately."`
+	SkipPingOnStart          bool                  `mapstructure:"skip_ping_on_start" json:"skip_ping_on_start" yaml:"skip_ping_on_start" toml:"skip_ping_on_start" envconfig:"skip_ping_on_start" expose:"full" doc:"Skip the startup ClickHouse ping."`
+	Snapshots                SnapshotOptions       `mapstructure:"snapshots" json:"snapshots" yaml:"snapshots" toml:"snapshots" envconfig:"snapshots" doc:"Beta connection and channel snapshot storage."`
+	Export                   AnalyticsExports      `mapstructure:"export" json:"export" yaml:"export" toml:"export" envconfig:"export" doc:"Settings for each optional event export."`
+	FlightRecorder           FlightRecorderOptions `mapstructure:"flight_recorder" json:"flight_recorder" yaml:"flight_recorder" toml:"flight_recorder" envconfig:"flight_recorder" doc:"Experimental Cedrazeka flight recorder settings."`
+	SuppressFields           []string              `mapstructure:"suppress_fields" json:"suppress_fields" yaml:"suppress_fields" toml:"suppress_fields" envconfig:"suppress_fields" doc:"Analytics columns to clear before enqueue, excluding time and scope."`
 }
+
+// FlightRecorderOptions configures the experimental Cedrazeka flight recorder.
+type FlightRecorderOptions struct {
+	Enabled bool `mapstructure:"enabled" json:"enabled" yaml:"enabled" toml:"enabled" envconfig:"enabled" expose:"full" doc:"Enables the experimental Cedrazeka flight recorder when the operations export is enabled."`
+}
+
+// FlightRecorderEnabled reports whether the recorder can read stored operations.
+func (cfg ClickHouseAnalytics) FlightRecorderEnabled() bool {
+	return cfg.Enabled && cfg.Export.Operations.Enabled && cfg.FlightRecorder.Enabled
+}
+
 type SnapshotOptions struct {
 	Enabled bool   `mapstructure:"enabled" json:"enabled" yaml:"enabled" toml:"enabled" envconfig:"enabled" expose:"full" doc:"Enables cluster snapshots."`
 	TTL     string `mapstructure:"ttl" json:"ttl" yaml:"ttl" toml:"ttl" envconfig:"ttl" default:"14 DAY" expose:"full" doc:"Retention for a newly created snapshot."`
