@@ -90,7 +90,7 @@ func (s *Session) GRPC() func(method, body string, authenticated bool, want code
 			s.T.Fatal(err)
 		}
 		if method == "info" {
-			result = shape(omit(result, []string{"metrics", "uptime"}))
+			result = s.ossInfoShape(result)
 		}
 		s.tr.add(Event{Kind: "grpc_reply", Body: result})
 	}

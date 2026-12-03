@@ -134,7 +134,7 @@ Min PRO version notes:
 | PRO-37.01 | Inspector (channel/user) | GA | 6.9.1 | none | Shows resolved namespace/pattern options, presence/history/map widgets, user block state, device count, connections, actions with an in-memory/durable badge |
 | PRO-37.02 | `admin.instance_name` | GA | 6.10.0 | `admin.instance_name` | Shown before login |
 | PRO-37.03 | Status page extras | GA | 6.2.1 (aggregates), 6.10.0 (license) | `node.info_metrics_aggregate_interval` (OSS key) | Client-name distribution and frame/connect/subscribe/API/publication rates |
-| PRO-09.05 | CPU/RSS per node | GA | unknown | — | process_stats.md. Also exposed in the `info` API (field names undocumented) |
+| PRO-09.05 | CPU/RSS per node | GA | unknown | — | process_stats.md and the [pinned public API schema](https://github.com/centrifugal/centrifugo/blob/v6.10.3/internal/apiproto/api.proto#L750-L788) specify per-node `process.cpu` (percent) and `process.rss` (bytes). |
 
 ### PRO-09 / PRO-28 Observability (observability_enhancements.md → /docs/pro/observability_enhancements)
 
@@ -606,7 +606,7 @@ The `/pro` JSON-LD `featureList` also includes "Idle connection memory tuning". 
   - state/nonce handling, logout, `cookie_domain` (appears only in RN v6.10.0), session expiry
   - the CSRF model for server-side flow
   - viewer access to tracing and config
-- **OQ-12:** The `info` API fields for PRO CPU/RSS process stats.
+- **OQ-12, resolved in 6.4.** The [pinned public API schema](https://github.com/centrifugal/centrifugo/blob/v6.10.3/internal/apiproto/api.proto#L750-L788) defines the optional `process` object on each node. It contains CPU percent as a double and RSS bytes as an int64.
 - **OQ-13:** Status of `update_push_status`. It is marked experimental with no promotion note. Treat it as experimental.
 - **OQ-14:** Client JWKS provider cache behavior: refresh interval, TTL, behavior when the endpoint is unavailable, allowed algorithms. Only the server API JWKS behavior is documented.
 - **OQ-15:** Label key/value validation and size limits, and the max number of labels.

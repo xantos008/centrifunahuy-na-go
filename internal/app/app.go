@@ -31,6 +31,7 @@ import (
 	"github.com/xantos008/centrifunahuy-na-go/internal/metrics"
 	"github.com/xantos008/centrifunahuy-na-go/internal/notify"
 	"github.com/xantos008/centrifunahuy-na-go/internal/pro/revocation"
+	"github.com/xantos008/centrifunahuy-na-go/internal/sentryreport"
 	"github.com/xantos008/centrifunahuy-na-go/internal/service"
 	"github.com/xantos008/centrifunahuy-na-go/internal/survey"
 	"github.com/xantos008/centrifunahuy-na-go/internal/telemetry"
@@ -330,7 +331,16 @@ func (a *App) setupConfigAndLogging() error {
 		return a.fatal(err, "error setting up log writers")
 	}
 
-	logHandler, logCloseFn, err := logging.Setup(cfg, logging.Options{Writers: writers})
+	loggingOpts := logging.Options{Writers: writers}
+	reporter, err := sentryreport.New(cfg.Sentry)
+	if err != nil {
+		return a.fatal(err, "error configuring Sentry")
+	}
+	if reporter != nil {
+		loggingOpts.ErrorWriter = reporter
+		a.lifecycle.OnStop("sentry", reporter.Shutdown)
+	}
+	logHandler, logCloseFn, err := logging.Setup(cfg, loggingOpts)
 	if err != nil {
 		return a.fatal(err, "error opening log file")
 	}
@@ -459,6 +469,7 @@ func (a *App) setupNode() error {
 	if err != nil {
 		return a.fatal(err, "error creating Centrifuge Node")
 	}
+	a.setupProcessStats()
 
 	if cfg.OpenTelemetry.Enabled {
 		stopTelemetry, err := telemetry.Setup(context.Background(), cfg.OpenTelemetry, a.node.ID(), a.metricsRegistry)

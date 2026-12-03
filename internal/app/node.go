@@ -12,9 +12,17 @@ import (
 	"github.com/xantos008/centrifunahuy-na-go/internal/config"
 	"github.com/xantos008/centrifunahuy-na-go/internal/logging"
 	"github.com/xantos008/centrifunahuy-na-go/internal/pro/metriclabels"
+	"github.com/xantos008/centrifunahuy-na-go/internal/pro/processstats"
 
 	"github.com/centrifugal/centrifuge"
 )
+
+func (a *App) setupProcessStats() {
+	sampler := processstats.New()
+	a.node.OnNodeInfoSend(func() centrifuge.NodeInfoSendReply {
+		return centrifuge.NodeInfoSendReply{Data: sampler.NodeData()}
+	})
+}
 
 // centrifugeNodeConfig builds the node config from options.
 func (a *App) centrifugeNodeConfig() centrifuge.Config {

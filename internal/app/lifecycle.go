@@ -871,6 +871,9 @@ func reloadConfig(
 		old.Prometheus.ChannelNamespaceResolution != newCfg.Prometheus.ChannelNamespaceResolution {
 		return errors.New("operation rate limits and metric namespace resolution require a restart")
 	}
+	if old.Sentry != newCfg.Sentry {
+		return errors.New("changes to Sentry configuration require a restart")
+	}
 	if !reflect.DeepEqual(old.OpenTelemetry, newCfg.OpenTelemetry) || old.Prometheus.NativeHistograms != newCfg.Prometheus.NativeHistograms {
 		return errors.New("OpenTelemetry and histogram configuration changes require a restart")
 	}

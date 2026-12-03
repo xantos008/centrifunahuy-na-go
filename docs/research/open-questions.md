@@ -148,7 +148,7 @@ Source annex: [pro-feature-inventory.md](pro-feature-inventory.md) §5 (IDs ther
   - state/nonce handling, logout, `cookie_domain` (appears only in RN v6.10.0), session expiry
   - the CSRF model for server-side flow
   - exact viewer access to tracing and config. Cedrazeka grants redacted config reads and reserves traces for admins (KD-38).
-- **PRO-OQ-12:** The `info` API fields for PRO CPU/RSS process stats.
+- **PRO-OQ-12, resolved in 6.4.** The [pinned public API schema](https://github.com/centrifugal/centrifugo/blob/v6.10.3/internal/apiproto/api.proto#L750-L788) defines the optional `process` object on each node. It contains CPU percent as a double and RSS bytes as an int64.
 - **PRO-OQ-13:** Status of `update_push_status`. It is marked experimental with no promotion note. Treat it as experimental.
 - **PRO-OQ-14:** Client JWKS provider cache behavior: refresh interval, TTL, behavior when the endpoint is unavailable, allowed algorithms. Only the server API JWKS behavior is documented. Cedrazeka provider caches follow the OSS client fetch policy, with an independent cache per provider. See [operator settings](../operations/jwks-providers.md).
 - **PRO-OQ-15:** The public docs specify a string map but do not give maximum key/value sizes or a label count. The upstream limits remain unknown. Cedrazeka exposes each cap as an opt-in setting under [KD-24](../compatibility/known-differences.md).

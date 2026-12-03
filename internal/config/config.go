@@ -27,7 +27,8 @@ import (
 // Config contains configuration options of Centrifugo.
 type Config struct {
 	// HTTP is a configuration for Centrifugo HTTP server.
-	HTTP configtypes.HTTPServer `mapstructure:"http_server" json:"http_server" envconfig:"http_server" toml:"http_server" yaml:"http_server" doc:"Configures the main HTTP server: listen address, ports, and the internal endpoints port."`
+	HTTP   configtypes.HTTPServer `mapstructure:"http_server" json:"http_server" envconfig:"http_server" toml:"http_server" yaml:"http_server" doc:"Configures the main HTTP server: listen address, ports, and the internal endpoints port."`
+	Sentry configtypes.Sentry     `mapstructure:"sentry" json:"sentry" envconfig:"sentry" toml:"sentry" yaml:"sentry" doc:"Configures Sentry error reporting."`
 	// Log is a configuration for logging.
 	Log configtypes.Log `mapstructure:"log" json:"log" envconfig:"log" toml:"log" yaml:"log" doc:"Configures logging: level and optional log file."`
 	// Engine is a configuration for Centrifugo engine. It's a handy combination of Broker and PresenceManager.
@@ -247,8 +248,14 @@ func GetConfig(cmd *cobra.Command, configFile string) (Config, Meta, error) {
 		})
 	}
 
+	// An explicit file value of zero disables Sentry. Preserve it when
+	// envconfig would otherwise apply the default of one to a zero-value field.
+	envExclusions := flagsSet
+	if v.InConfig("sentry.sample_rate") && os.Getenv(brand.EnvVar("SENTRY_SAMPLE_RATE")) == "" {
+		envExclusions = append(envExclusions, "sentry.sample_rate")
+	}
 	knownEnvVars := map[string]envconfig.VarInfo{}
-	varInfo, err := envconfig.ProcessWithoutNestedKeys(brand.EnvPrefix(), conf, flagsSet)
+	varInfo, err := envconfig.ProcessWithoutNestedKeys(brand.EnvPrefix(), conf, envExclusions)
 	if err != nil {
 		return Config{}, Meta{}, fmt.Errorf("error processing env: %w", err)
 	}

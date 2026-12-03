@@ -41,6 +41,9 @@ func TestReloadConfigAllOrNothing(t *testing.T) {
 		modify func(cfg *config.Config)
 	}{
 		{"ok", func(cfg *config.Config) {}},
+		{"Sentry changes require restart", func(cfg *config.Config) {
+			cfg.Sentry.SampleRate = 0.5
+		}},
 		{"telemetry metrics require restart", func(cfg *config.Config) {
 			cfg.OpenTelemetry.Metrics = true
 		}},

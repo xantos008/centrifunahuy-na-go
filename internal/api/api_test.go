@@ -581,6 +581,8 @@ func TestInfoAPI(t *testing.T) {
 	api := NewExecutor(node, cfgContainer, &testSurveyCaller{}, ExecutorConfig{Protocol: "test", UseOpenTelemetry: false})
 	resp := api.Info(context.Background(), &InfoRequest{})
 	require.Nil(t, resp.Error)
+	require.Len(t, resp.GetResult().GetNodes(), 1)
+	require.Nil(t, resp.GetResult().GetNodes()[0].GetProcess())
 }
 
 // configWithNamespace returns a DefaultConfig with a single namespace having the

@@ -58,6 +58,7 @@ Status values:
 | ID | Upstream observation | Cedrazeka behavior | Status |
 |---|---|---|---|
 | KD-28 | The OSS library at the pinned revision omits the channel from successful subscribe timing and resolves the namespace again during inflight subscription removal. The public PRO guide specifies opt-in namespace resolution. | Successful stream and map client subscribe timing includes the channel namespace when enabled. Each inflight subscription decrements the same namespace series that recorded its increment, including across routing reloads. [Namespace rules](../operations/namespace-metrics.md) | accepted ([ADR-0038](../architecture/adr/0038-bounded-metric-dimensions.md)) |
+| KD-29 | The pinned OSS server defines the optional `NodeResult.process` protobuf field and leaves it unset. The public PRO guide describes per-node readings. | The authenticated info API includes a sample after two successful reads. An older peer or an unavailable sample leaves the field absent. The admin Status view shows CPU percent and RSS in MiB. [Process stats](../operations/process-and-error-reporting.md) | implemented (6.4) |
 
 ## Extensions (additive, off by default or invisible to compatible clients)
 

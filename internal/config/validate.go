@@ -28,6 +28,9 @@ func (c Config) Validate() error {
 }
 
 func (c *Config) prepareValidated() error {
+	if err := c.Sentry.Validate(); err != nil {
+		return err
+	}
 	for i, detector := range c.OpenTelemetry.ResourceDetectors {
 		if detector != "gcp" && detector != "aws" || slices.Contains(c.OpenTelemetry.ResourceDetectors[:i], detector) {
 			return fmt.Errorf("opentelemetry.resource_detectors[%d] must be a unique gcp or aws entry", i)

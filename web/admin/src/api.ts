@@ -92,11 +92,12 @@ export async function command<T>(
   session: Session,
   method: string,
   params = {},
+  signal?: AbortSignal,
 ) {
   const reply = await read<{
     result?: T;
     error?: { code: number; message: string };
-  }>("admin/api", session, post({ method, params }));
+  }>("admin/api", session, { ...post({ method, params }), signal });
   if (reply.error)
     throw new Error(`${reply.error.message} (code ${reply.error.code})`);
   return reply.result;

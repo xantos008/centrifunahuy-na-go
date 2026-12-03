@@ -15,6 +15,7 @@ import (
 	"github.com/xantos008/centrifunahuy-na-go/internal/configtypes"
 	"github.com/xantos008/centrifunahuy-na-go/internal/metrics"
 	"github.com/xantos008/centrifunahuy-na-go/internal/pro/labels"
+	"github.com/xantos008/centrifunahuy-na-go/internal/pro/processstats"
 	"github.com/xantos008/centrifunahuy-na-go/internal/subsource"
 
 	"github.com/centrifugal/centrifuge"
@@ -942,7 +943,9 @@ func (h *Executor) Info(_ context.Context, _ *InfoRequest) *InfoResponse {
 			NumSubs:     node.NumSubs,
 			NumChannels: node.NumChannels,
 			Uptime:      node.Uptime,
-			Process:     nil,
+		}
+		if cpu, rss, ok := processstats.Decode(node.Data); ok {
+			res.Process = &Process{Cpu: cpu, Rss: rss}
 		}
 		if node.Metrics != nil {
 			res.Metrics = &Metrics{
