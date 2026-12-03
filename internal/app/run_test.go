@@ -41,6 +41,12 @@ func TestReloadConfigAllOrNothing(t *testing.T) {
 		modify func(cfg *config.Config)
 	}{
 		{"ok", func(cfg *config.Config) {}},
+		{"registered client names require restart", func(cfg *config.Config) {
+			cfg.Prometheus.AdditionalClientNames = []string{"desktop"}
+		}},
+		{"transport protocol dimension requires restart", func(cfg *config.Config) {
+			cfg.Prometheus.ExposeTransportAcceptProtocol = true
+		}},
 		{"invalid subscription token public key", func(cfg *config.Config) {
 			cfg.Client.SubscriptionToken.RSAPublicKey = "invalid"
 		}},

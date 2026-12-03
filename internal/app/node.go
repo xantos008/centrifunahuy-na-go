@@ -24,6 +24,8 @@ func (a *App) centrifugeNodeConfig() centrifuge.Config {
 	cfg.Version = version + " " + strings.ToUpper(edition)
 	cfg.Metrics = centrifuge.MetricsConfig{
 		MetricsNamespace:                     brand.Ident(),
+		RegisteredClientNames:                append([]string{"js", "go", "swift", "java", "dart", "python", "rust", "csharp"}, appCfg.Prometheus.AdditionalClientNames...),
+		ExposeTransportAcceptProtocol:        appCfg.Prometheus.ExposeTransportAcceptProtocol,
 		EnableRecoveredPublicationsHistogram: appCfg.Prometheus.RecoveredPublicationsHistogram,
 		EnableNativeHistograms:               appCfg.Prometheus.NativeHistograms,
 		RegistererGatherer:                   a.metricsRegistry,

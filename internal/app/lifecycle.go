@@ -871,6 +871,10 @@ func reloadConfig(
 		old.Prometheus.ChannelNamespaceResolution != newCfg.Prometheus.ChannelNamespaceResolution {
 		return errors.New("operation rate limits and metric namespace resolution require a restart")
 	}
+	if old.Prometheus.ExposeTransportAcceptProtocol != newCfg.Prometheus.ExposeTransportAcceptProtocol ||
+		!slices.Equal(old.Prometheus.AdditionalClientNames, newCfg.Prometheus.AdditionalClientNames) {
+		return errors.New("client name and transport protocol metric dimensions require a restart")
+	}
 	if err := checkUserStatusReload(old, &newCfg); err != nil {
 		return err
 	}
