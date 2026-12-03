@@ -1,0 +1,25 @@
+<clickhouse>
+    <logger>
+        <level>warning</level>
+    </logger>
+    <background_schedule_pool_size>32</background_schedule_pool_size>
+    <remote_servers>
+        <analytics_test>
+            <shard>
+                <internal_replication>true</internal_replication>
+                <replica><host>clickhouse1</host><port>9000</port></replica>
+            </shard>
+            <shard>
+                <internal_replication>true</internal_replication>
+                <replica><host>clickhouse2</host><port>9000</port></replica>
+            </shard>
+        </analytics_test>
+    </remote_servers>
+    <macros>
+        <shard from_env="ANALYTICS_SHARD"/>
+        <replica from_env="HOSTNAME"/>
+    </macros>
+    <zookeeper>
+        <node><host>clickhouse1</host><port>9181</port></node>
+    </zookeeper>
+</clickhouse>

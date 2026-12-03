@@ -135,6 +135,14 @@ func (c Config) validate() error {
 	if err := c.ClickHouseAnalytics.ValidateSnapshots(); err != nil {
 		return err
 	}
+	if c.ClickHouseAnalytics.Enabled {
+		if err := c.ClickHouseAnalytics.ValidateConnectivity(); err != nil {
+			return err
+		}
+	}
+	if err := c.ClickHouseAnalytics.ValidateExports(); err != nil {
+		return err
+	}
 	if c.Admin.Audit.PostgreSQL.Enabled {
 		if !c.Admin.Audit.Log.Enabled {
 			return errors.New("admin.audit.postgresql.enabled requires admin.audit.log.enabled")

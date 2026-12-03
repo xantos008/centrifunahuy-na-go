@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
+	"github.com/xantos008/centrifunahuy-na-go/internal/chstore"
 	"github.com/xantos008/centrifunahuy-na-go/internal/configtypes"
 )
 
@@ -75,6 +75,7 @@ func TestSnapshotStorageIntegration(t *testing.T) {
 	require.NoError(t, err)
 	pgCleanup("DROP SCHEMA cedrazeka_snapshot CASCADE")
 	cleanSnapshotTestClickHouse(t, ctx, cfg)
+	prepareSnapshotTestEarlierSchema(t, ctx, cfg)
 	workerAddress := *pgAddress
 	workerAddress.User = url.UserPassword("snapshot_worker", "local_test")
 	s, err := NewStorage(ctx, workerAddress.String(), cfg)
@@ -177,6 +178,33 @@ func TestSnapshotStorageIntegration(t *testing.T) {
 	require.Error(t, err)
 }
 
+func prepareSnapshotTestEarlierSchema(t *testing.T, ctx context.Context, cfg configtypes.ClickHouseAnalytics) {
+	t.Helper()
+	ch, _, err := openSnapshotClickHouse(ctx, cfg)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, ch.Close()) }()
+
+	database, err := cfg.DatabaseName()
+	require.NoError(t, err)
+	unmanaged := cfg
+	unmanaged.SkipSchemaInitialization = true
+	unmanaged.SkipPingOnStart = true
+	tables := []string{snapshotConnectionsTable}
+	if cfg.ClickHouseCluster != "" {
+		tables = []string{snapshotConnectionsTable + "_distributed", snapshotConnectionsTable}
+	}
+	for _, table := range tables {
+		// Remove the column only in the dedicated test database.
+		ddl := "ALTER TABLE `" + database + "`." + table + snapshotOnCluster(cfg.ClickHouseCluster) + " DROP COLUMN labels"
+		require.NoError(t, ch.Exec(ctx, ddl))
+		unexpected, _, err := openSnapshotClickHouse(ctx, unmanaged)
+		if unexpected != nil {
+			_ = unexpected.Close()
+		}
+		require.ErrorContains(t, err, table+".labels requires Map(String, String)")
+	}
+}
+
 func requireSnapshotTestLoopback(t *testing.T, address string) *url.URL {
 	t.Helper()
 	u, err := url.Parse(address)
@@ -188,13 +216,15 @@ func requireSnapshotTestLoopback(t *testing.T, address string) *url.URL {
 func cleanSnapshotTestClickHouse(t *testing.T, ctx context.Context, cfg configtypes.ClickHouseAnalytics) {
 	t.Helper()
 	require.NoError(t, cfg.ValidateSnapshots())
-	options, err := snapshotClickHouseOptions(cfg)
+	database, err := cfg.DatabaseName()
 	require.NoError(t, err)
+	cfg.ClickHouseDatabase = database
+	cfg.SkipPingOnStart = true
 	names := []string{"snapshot_connections_distributed", "snapshot_channels_distributed", "snapshot_connections", "snapshot_channels"}
-	for _, address := range options.Addr {
-		only := options
-		only.Addr = []string{address}
-		ch, err := clickhouse.Open(&only)
+	for _, address := range cfg.ClickHouseDSN {
+		only := cfg
+		only.ClickHouseDSN = []string{address}
+		ch, err := chstore.Open(ctx, only)
 		require.NoError(t, err)
 		var count uint64
 		err = ch.QueryRow(ctx, "SELECT count() FROM system.tables WHERE database = ? AND has(?, name)", cfg.ClickHouseDatabase, names).Scan(&count)
@@ -205,7 +235,7 @@ func cleanSnapshotTestClickHouse(t *testing.T, ctx context.Context, cfg configty
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		ch, err := clickhouse.Open(&options)
+		ch, err := chstore.Open(ctx, cfg)
 		require.NoError(t, err)
 		defer func() { require.NoError(t, ch.Close()) }()
 		for _, name := range names {

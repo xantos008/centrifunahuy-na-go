@@ -853,8 +853,11 @@ func reloadConfig(
 	tokenVerifier *jwtverify.VerifierJWT, subTokenVerifier *jwtverify.VerifierJWT,
 ) (err error) {
 	old := cfgContainer.ConfigRef()
+	if (old.ClickHouseAnalytics.Enabled || newCfg.ClickHouseAnalytics.Enabled) && !reflect.DeepEqual(old.ClickHouseAnalytics, newCfg.ClickHouseAnalytics) {
+		return errors.New("changes to ClickHouse analytics require a restart")
+	}
 	if (old.ClickHouseAnalytics.Snapshots.Enabled || newCfg.ClickHouseAnalytics.Snapshots.Enabled) &&
-		(!reflect.DeepEqual(old.ClickHouseAnalytics, newCfg.ClickHouseAnalytics) || old.Database != newCfg.Database || old.Admin.Enabled != newCfg.Admin.Enabled) {
+		(old.Database != newCfg.Database || old.Admin.Enabled != newCfg.Admin.Enabled) {
 		return errors.New("admin snapshot configuration changed and requires a restart")
 	}
 	if old.Connections.Enabled != newCfg.Connections.Enabled {

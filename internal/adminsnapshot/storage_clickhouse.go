@@ -6,16 +6,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/url"
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 
+	"github.com/xantos008/centrifunahuy-na-go/internal/chstore"
 	"github.com/xantos008/centrifunahuy-na-go/internal/configtypes"
 )
 
 const clickHouseInitTimeout = 30 * time.Second
+const snapshotConnectionsTable = "snapshot_connections"
 
 type snapshotTables struct {
 	connections string
@@ -23,85 +24,70 @@ type snapshotTables struct {
 }
 
 func openSnapshotClickHouse(ctx context.Context, cfg configtypes.ClickHouseAnalytics) (driver.Conn, snapshotTables, error) {
-	options, err := snapshotClickHouseOptions(cfg)
+	database, err := cfg.DatabaseName()
 	if err != nil {
 		return nil, snapshotTables{}, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, clickHouseInitTimeout)
 	defer cancel()
-	if !cfg.SkipPingOnStart {
-		for _, address := range options.Addr {
-			only := options
-			only.Addr = []string{address}
-			if err := pingSnapshotClickHouse(ctx, only); err != nil {
-				return nil, snapshotTables{}, err
-			}
-		}
-	}
-	ch, err := clickhouse.Open(&options)
+	ch, err := chstore.Open(ctx, cfg)
 	if err != nil {
-		return nil, snapshotTables{}, snapshotStorageError("open ClickHouse snapshot storage", err)
+		return nil, snapshotTables{}, err
 	}
-	connections, connectionDDL := snapshotClickHouseSchema(cfg.ClickHouseDatabase, cfg.ClickHouseCluster,
-		"snapshot_connections", "client", `
+	tables, err := initializeSnapshotClickHouse(ctx, ch, database, cfg.ClickHouseCluster, !cfg.SkipSchemaInitialization)
+	if err != nil {
+		_ = ch.Close()
+		return nil, snapshotTables{}, err
+	}
+	return ch, tables, nil
+}
+
+func initializeSnapshotClickHouse(ctx context.Context, ch driver.Conn, database, cluster string, manageSchema bool) (snapshotTables, error) {
+	connections, connectionDDL := snapshotClickHouseSchema(database, cluster,
+		snapshotConnectionsTable, "client", `
     user String,
-    labels Map(String, String),
+    labels Map(String, String) DEFAULT map(),
     channels Array(String),
     transport LowCardinality(String),
     app_name String,
     app_version String`)
-	channels, channelDDL := snapshotClickHouseSchema(cfg.ClickHouseDatabase, cfg.ClickHouseCluster,
+	channels, channelDDL := snapshotClickHouseSchema(database, cluster,
 		"snapshot_channels", "channel", "    num_clients UInt64")
-	if !cfg.SkipSchemaInitialization {
+	if manageSchema {
 		for _, query := range append(connectionDDL, channelDDL...) {
 			if err := ch.Exec(ctx, query); err != nil {
-				_ = ch.Close()
-				return nil, snapshotTables{}, snapshotStorageError("initialize ClickHouse snapshot schema", err)
+				return snapshotTables{}, snapshotStorageError("initialize ClickHouse snapshot schema", err)
 			}
 		}
 	}
-	return ch, snapshotTables{connections: connections, channels: channels}, nil
-}
-
-func snapshotClickHouseOptions(cfg configtypes.ClickHouseAnalytics) (clickhouse.Options, error) {
-	tlsConfig, err := cfg.TLS.ToGoTLSConfig("ClickHouse snapshot storage")
-	if err != nil {
-		return clickhouse.Options{}, snapshotStorageError("initialize ClickHouse snapshot TLS", err)
+	connectionTables := []string{snapshotConnectionsTable}
+	if cluster != "" {
+		connectionTables = append(connectionTables, snapshotConnectionsTable+"_distributed")
 	}
-	options := clickhouse.Options{
-		Protocol:             clickhouse.Native,
-		TLS:                  tlsConfig,
-		Auth:                 clickhouse.Auth{Database: cfg.ClickHouseDatabase},
-		Addr:                 make([]string, 0, len(cfg.ClickHouseDSN)),
-		DialTimeout:          storageTimeout,
-		ReadTimeout:          storageTimeout,
-		MaxOpenConns:         storageMaxConnections,
-		MaxIdleConns:         2,
-		ConnOpenStrategy:     clickhouse.ConnOpenInOrder,
-		FreeBufOnConnRelease: true,
-	}
-	for _, dsn := range cfg.ClickHouseDSN {
-		u, err := url.Parse(dsn)
-		if err != nil {
-			return clickhouse.Options{}, errors.New("invalid native ClickHouse snapshot address")
+	for _, table := range connectionTables {
+		if err := ensureSnapshotLabels(ctx, ch, database, cluster, table, manageSchema); err != nil {
+			return snapshotTables{}, err
 		}
-		options.Addr = append(options.Addr, u.Host)
-		options.Auth.Username = u.User.Username()
-		options.Auth.Password, _ = u.User.Password()
 	}
-	return options, nil
+	return snapshotTables{connections: connections, channels: channels}, nil
 }
 
-func pingSnapshotClickHouse(ctx context.Context, options clickhouse.Options) error {
-	ch, err := clickhouse.Open(&options)
-	if err != nil {
-		return snapshotStorageError("open ClickHouse snapshot storage", err)
+func ensureSnapshotLabels(ctx context.Context, ch driver.Conn, database, cluster, table string, manageSchema bool) error {
+	const labelsType = "Map(String, String)"
+	if manageSchema {
+		ddl := fmt.Sprintf("ALTER TABLE `%s`.%s%s ADD COLUMN IF NOT EXISTS labels %s DEFAULT map()",
+			database, table, snapshotOnCluster(cluster), labelsType)
+		if err := ch.Exec(ctx, ddl); err != nil {
+			return snapshotStorageError("add ClickHouse snapshot labels column", err)
+		}
 	}
-	defer func() { _ = ch.Close() }()
-	ctx, cancel := context.WithTimeout(ctx, storageTimeout)
-	defer cancel()
-	if err := ch.Ping(ctx); err != nil {
-		return snapshotStorageError("ping ClickHouse snapshot storage", err)
+	var columnType string
+	if err := ch.QueryRow(ctx, "SELECT any(type) FROM system.columns WHERE database = ? AND table = ? AND name = 'labels'",
+		database, table).Scan(&columnType); err != nil {
+		return snapshotStorageError("check ClickHouse snapshot labels column", err)
+	}
+	if columnType != labelsType {
+		return fmt.Errorf("incompatible ClickHouse snapshot schema: %s.labels requires %s", table, labelsType)
 	}
 	return nil
 }
@@ -111,10 +97,9 @@ func pingSnapshotClickHouse(ctx context.Context, options clickhouse.Options) err
 func snapshotClickHouseSchema(database, cluster, name, key, payload string) (string, []string) {
 	table := fmt.Sprintf("`%s`.%s", database, name)
 	engine := "ReplacingMergeTree()"
-	onCluster := ""
+	onCluster := snapshotOnCluster(cluster)
 	if cluster != "" {
 		engine = "ReplicatedReplacingMergeTree('/clickhouse/tables/{shard}/{database}/{table}', '{replica}')"
-		onCluster = " ON CLUSTER `" + cluster + "`"
 	}
 	local := fmt.Sprintf(`
 CREATE TABLE IF NOT EXISTS %s%s (
@@ -140,6 +125,13 @@ CREATE TABLE IF NOT EXISTS %s%s AS %s
 ENGINE = Distributed('%s', '%s', '%s', cityHash64(snapshot_id, node))
 `, distributedTable, onCluster, table, cluster, database, name)
 	return distributedTable, []string{local, distributed}
+}
+
+func snapshotOnCluster(cluster string) string {
+	if cluster == "" {
+		return ""
+	}
+	return " ON CLUSTER `" + cluster + "`"
 }
 
 func (s *Storage) WriteRows(ctx context.Context, meta Meta, node string, rows []Row) error {

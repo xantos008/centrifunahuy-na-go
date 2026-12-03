@@ -101,6 +101,15 @@ The compatibility suite starts queue providers in a dedicated Compose project. E
 
 The opt-in Azure profile requires operator acceptance of the Microsoft terms for both images. SQL Server uses Developer edition and a new password for each local run.
 
+### Phase 6 analytics and snapshot test images
+
+The [analytics fixture](../../test/analytics/compose.yml) runs two ClickHouse shards with Keeper and a separate PostgreSQL database for snapshot metadata. The [runner](../../test/analytics/run.sh) creates an isolated project with ephemeral loopback ports and a test TLS certificate per run. It removes the project and its volumes on exit.
+
+| Image | Observed version | Pinned manifest |
+|---|---|---|
+| `clickhouse/clickhouse-server:25.8-alpine` | 25.8.33.6 | `sha256:87e0a5b72f5465b18eacca7c76850e7ff551c9795c50e451f5646299e5e24146` |
+| `postgres:16` | 16.16 | `sha256:63e83b5a3dc36a917dccb76fe1bd2ac51f1ec9c1deb47ff20d4f04233bf6eae9` |
+
 ## Shared project skills
 
 The instructions live in `.claude/skills/`. Each corresponding directory in `.agents/skills/` is a relative symlink for Codex discovery. ADR-0026 continues to govern project-local tooling. These instructions are authored in this repository and have no executable hooks, credentials, network permissions, or third-party packages.

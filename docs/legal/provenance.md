@@ -37,7 +37,7 @@ Rules (ADR-0002, user requirement E):
 | PRV-15 | github.com/quic-go/quic-go, github.com/quic-go/webtransport-go, cloud.google.com/go/pubsub/v2, golang.org/x/net | Same versions as the server module, pinned in `test/compat/go.mod` | MIT (QUIC and WebTransport), Apache-2.0 (Pub/Sub), BSD-3-Clause (x/net) | The compatibility client uses HTTP/3, HTTP/2 framing and the local Pub/Sub emulator. Server dependencies are already covered by PRV-12. |
 | PRV-16 | github.com/Azure/azure-sdk-for-go/sdk/messaging/azservicebus | v1.11.0, same version as the server | MIT | Direct AMQP client for the opt-in local Service Bus comparison. The server module is covered by PRV-12. |
 | PRV-17 | github.com/coreos/go-oidc/v3 and github.com/go-jose/go-jose/v4 | v3.21.0 and v4.1.4 | Apache-2.0 | OIDC discovery, JWT signature verification and signing keys for admin login. Token exchange uses the existing golang.org/x/oauth2 dependency. Both new modules are included in THIRD_PARTY_LICENSES. |
-| PRV-18 | github.com/ClickHouse/clickhouse-go/v2 | v2.50.0 | Apache-2.0 | Native ClickHouse connections for beta snapshot storage. Driver and transitive notices are included in THIRD_PARTY_LICENSES. |
+| PRV-18 | github.com/ClickHouse/clickhouse-go/v2 | v2.50.0 | Apache-2.0 | Native ClickHouse connections for beta snapshot storage and analytics exports. Driver and transitive notices are included in THIRD_PARTY_LICENSES. |
 
 ### Bundled console dependencies
 
@@ -105,6 +105,8 @@ Bun locks the exact versions in `web/admin/bun.lock`. Vite emits the licenses of
 | `go.mod`, `misc/snapshot/go.mod`, `test/compat/go.mod`, `Makefile` | Resolve the pinned library to the local module. Exercise it with the original library test inventory and include the upstream module version in advisory checks. | 6.2 | ADR-0038 |
 | `internal/app/{app,lifecycle,run_test}.go`, `internal/config/{config,validate}.go`, `internal/configtypes/types.go`, `internal/telemetry/{detectors,provider,shutdown_test}.go` | Wire opt-in OTLP metrics to the application registry. Share cloud identity, ADC and lifecycle with traces. Validate resource detector names and restart-only settings. New exporter and ECS adapters reside in the same telemetry package. Go module licenses ship in `THIRD_PARTY_LICENSES`. | 6.3 | PRO-09.06–09, PRO-38, ADR-0018 |
 | `internal/api/{api,api_test}.go`, `internal/app/{app,node,lifecycle,run_test}.go`, `internal/config/{config,validate}.go`, `internal/logging/logging.go` | Populate the optional public process fields from node heartbeats. Route server error severity and the compiled call site into a bounded Sentry worker. The new adapters in `internal/pro/processstats` and `internal/sentryreport` are Cedrazeka code. The Sentry Go SDK is MIT-licensed and included in `THIRD_PARTY_LICENSES`. | 6.4 | PRO-09.05, PRO-35, ADR-0018 |
+| `internal/app/{app,lifecycle,run_test}.go`, `internal/config/validate.go` | Open and close opt-in ClickHouse analytics storage with the application. Validate the public export settings and require a restart for active storage changes. Schema, connectivity and privacy projection are Cedrazeka code using the existing PRV-18 driver. | 6.5 | PRO-03.01–03, PRO-03.05, EXT-04 |
+| `.github/workflows/test.yml` | Run the isolated ClickHouse analytics and snapshot fixture in a dedicated CI job. | 6.5 | PRO-03, PRO-07 |
 
 ## 4. Attribution files to create at import
 

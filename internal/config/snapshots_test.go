@@ -27,13 +27,15 @@ func TestSnapshotConfig(t *testing.T) {
 	ttl, err := opts.Snapshots.Retention()
 	require.NoError(t, err)
 	require.Equal(t, 14*24*time.Hour, ttl)
-	for _, bad := range []string{"http://user:fixture@localhost:8123", "tcp://localhost", "tcp://localhost:0", "tcp://localhost:9000/db", "tcp://localhost:9000?password=fixture"} {
+	for _, bad := range []string{"http://user:fixture@localhost:8123", "tcp://localhost", "tcp://localhost:0", "tcp://localhost:9000/db/table", "tcp://localhost:9000?password=fixture"} {
 		opts.ClickHouseDSN = []string{bad}
 		err := c.Validate()
 		require.Error(t, err)
 		require.NotContains(t, err.Error(), "fixture")
 	}
-	opts.ClickHouseDSN = []string{"tcp://localhost:9000"}
+	opts.ClickHouseDatabase = ""
+	opts.ClickHouseDSN = []string{"tcp://localhost:9000/snapshots"}
+	require.NoError(t, c.Validate())
 	for _, bad := range []string{"0 DAY", "-1 DAY", "10 YEARS", "2 DAY + 3 DAY", "99999999999 WEEK"} {
 		opts.Snapshots.TTL = bad
 		require.ErrorContains(t, c.Validate(), "snapshots.ttl")

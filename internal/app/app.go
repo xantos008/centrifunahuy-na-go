@@ -19,6 +19,7 @@ import (
 	"github.com/xantos008/centrifunahuy-na-go/internal/adminaudit"
 	"github.com/xantos008/centrifunahuy-na-go/internal/adminsnapshot"
 	"github.com/xantos008/centrifunahuy-na-go/internal/admintrace"
+	"github.com/xantos008/centrifunahuy-na-go/internal/analytics"
 	"github.com/xantos008/centrifunahuy-na-go/internal/api"
 	"github.com/xantos008/centrifunahuy-na-go/internal/brand"
 	"github.com/xantos008/centrifunahuy-na-go/internal/build"
@@ -637,6 +638,14 @@ func (a *App) setupServices() error {
 	node := a.node
 
 	var writer adminsnapshot.RowWriter
+	// A snapshot-only deployment already opens and pings its ClickHouse pool.
+	if cfg.ClickHouseAnalytics.Enabled && (!cfg.ClickHouseAnalytics.Snapshots.Enabled || len(cfg.ClickHouseAnalytics.Export.EnabledKinds()) > 0) {
+		store, err := analytics.Open(a.lifecycle.Context(), cfg.ClickHouseAnalytics)
+		if err != nil {
+			return a.fatal(err, "error initializing ClickHouse analytics")
+		}
+		a.lifecycle.OnStop("ClickHouse analytics", func(context.Context) error { return store.Close() })
+	}
 	if cfg.ClickHouseAnalytics.Snapshots.Enabled {
 		store, err := adminsnapshot.NewStorage(a.lifecycle.Context(), cfg.Database.PostgreSQL.DSN, cfg.ClickHouseAnalytics)
 		if err != nil {

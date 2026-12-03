@@ -138,6 +138,20 @@ jobs:
       - name: Integration tests
         run: make test-integration TEST_PACKAGES="${{ steps.packages.outputs.integration }}"
 
+  analytics:
+    name: ClickHouse analytics and snapshot storage
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+          cache-dependency-path: go.sum
+      - name: Test native TLS, migration, privacy and two-shard storage
+        run: bash test/analytics/run.sh
+
   compat:
     name: Compatibility suite, profile ${{ matrix.profile }} (ref centrifugo v6.10.3 vs sut)
     runs-on: ubuntu-latest

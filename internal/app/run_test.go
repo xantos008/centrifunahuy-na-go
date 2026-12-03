@@ -41,6 +41,10 @@ func TestReloadConfigAllOrNothing(t *testing.T) {
 		modify func(cfg *config.Config)
 	}{
 		{"ok", func(cfg *config.Config) {}},
+		{"ClickHouse changes require restart", func(cfg *config.Config) {
+			cfg.ClickHouseAnalytics.Enabled = true
+			cfg.ClickHouseAnalytics.ClickHouseDSN = []string{"tcp://localhost:9000/events"}
+		}},
 		{"Sentry changes require restart", func(cfg *config.Config) {
 			cfg.Sentry.SampleRate = 0.5
 		}},
