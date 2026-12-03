@@ -45,10 +45,6 @@ func TestCS_API_02(t *testing.T) {
 			s.API(h.APIRequest{Path: "/api/" + c.method, Body: c.valid})
 			s.API(h.APIRequest{Path: "/api/" + c.method, Body: c.invalid})
 		}
-		// info carries per-process numbers (counts): compare its shape only. uptime
-		// is dropped: it is omitted while a node is younger than one second.
-		// metrics.items keys appear as metrics are first observed, so they depend on
-		// the process history and are dropped.
-		s.API(h.APIRequest{Path: "/api/info", Body: `{}`, KeysOnly: true, Omit: []string{"metrics", "uptime"}})
+		s.API(h.APIRequest{Path: "/api/info", Body: `{}`, KeysOnly: true})
 	})
 }

@@ -6,7 +6,7 @@ Status: **proposed**, revised 2026-11-15 after user decisions DEC-01…DEC-09. N
 
 | DEC | Decision | ADR |
 |---|---|---|
-| 01 | Fork Centrifugo OSS v6.10.3 (Apache-2.0); `centrifuge` stays an unmodified dependency; PRO equivalents are written by us from public docs | [0002](adr/0002-reuse-vs-independent-core.md), [0029](adr/0029-upstream-sync-and-pro-integration.md) |
+| 01 | Fork Centrifugo OSS v6.10.3 (Apache-2.0) and implement PRO equivalents from public docs. Step 6.2 uses the local Centrifuge extension permitted by DEC-01 for metric labels and namespace accounting. | [0002](adr/0002-reuse-vs-independent-core.md), [0029](adr/0029-upstream-sync-and-pro-integration.md), [0038](adr/0038-bounded-metric-dimensions.md) |
 | 02 | Deployment-per-tenant in v1; nothing may block a first-class tenant later | [0014](adr/0014-multi-tenancy.md) |
 | 03 | No bidirectional gRPC client transport | [0021](adr/0021-no-bidirectional-grpc-transport.md) |
 | 04 | Own names by default plus an opt-in `compat: centrifugo` mode | [0022](adr/0022-naming-and-compatibility-mode.md) |
@@ -61,19 +61,21 @@ Upstream packages are listed as they exist at v6.10.3 (verified tree listing). N
 | Names | `internal/brand` | NEW | default names, compatibility mode (ADR-0022) |
 | Config / CLI | `internal/config`, `configtypes`, `confighelpers`, `configredact`, `cli` | U | viper + envconfig, `defaultconfig`/`configdoc`, redaction. PRO keys are added to `configtypes` |
 | Transports | `internal/websocket`, `uniws`, `unisse`, `unihttpstream`, `unigrpc`, `wt` (+ centrifuge HTTP-stream/SSE) | U | framing only |
-| Core | `github.com/centrifugal/centrifuge` (module) | U, unmodified | node, sessions, hub, recovery, delta, engine interfaces |
+| Core | `github.com/centrifugal/centrifuge` (local replacement in `third_party/centrifuge`) | U, metrics changes in ADR-0038 | node, sessions, hub, recovery, delta, engine interfaces |
 | Engines | centrifuge memory/redis; `internal/natsbroker`, `redisnatsbroker`, `pgstreambroker`, `pgmapbroker`, `pgschema`, `pgshard`, `redisshard`, `redisiam`, `controllers` | U | Broker, PresenceManager, MapBroker, Controller implementations |
 | Auth | `internal/jwtverify`, `jwks`, `jwtutils` | U | JWT and JWKS |
 | Proxy | `internal/proxy`, `proxyproto` | U | backend calls |
 | Server API | `internal/api`, `apiproto` | U | HTTP and gRPC executor |
 | Consumers | `internal/consuming`, `pgoutbox`, `redisqueue` | U | async consumers |
 | Admin | `internal/admin` | U | OSS admin endpoints |
-| Observability | `internal/metrics`, `logging`, `telemetry` | U | Prometheus, zerolog, OTel |
+| Observability | `internal/metrics`, `logging`, `telemetry`, `internal/pro/metriclabels` | U and NEW | Prometheus, zerolog, OTel, bounded client-label projection |
 | PRO modules | `internal/pro/{authz, labels, cel, patterns, blocking, userstatus, connections, ratelimit, tracing, snapshots, configview, oidc, rbac, audit, analytics, engines, controller, push, …}` | NEW | one package per PRO feature group (ADR-0029) |
 | Admin UI | `web/admin` | NEW | our SPA (phase 5) |
 | Compatibility suite | `test/compat` | NEW, separate module | ADR-0028 |
 
 Interfaces are added only where at least two implementations or a test seam are known (CLAUDE.md "explicit interfaces" together with "no speculative abstractions").
+
+When client labels are enabled for metrics, the composition root installs a per-node projector before connection registration. Centrifuge caches the bounded tuple for client and transport collectors. Application policy and inspection read the original connection labels. The channel router resolves metric namespaces, and the hub retains the namespace assigned to an inflight subscription until it removes that subscription. [Metrics decisions](adr/0038-bounded-metric-dimensions.md) · [Component provenance](../legal/provenance.md)
 
 ## 3. Hot path: a publication reaches subscribers (inherited)
 
@@ -91,7 +93,7 @@ Delivery and ordering are as in `docs/getting-started/design.md`:
 
 ## 4. Recovery (inherited)
 
-The centrifuge implementation is used as is. The externally visible results are:
+Recovery follows the inherited Centrifuge lifecycle. The externally visible results are:
 - the missed publications with `recovered: true`;
 - `recovered: false` plus a new position (gap, limit or epoch change);
 - the latest publication in cache mode.
@@ -145,7 +147,7 @@ See the [feature matrix implementation order](../compatibility/feature-matrix.md
 |---|---|---|
 | R-MERGE | Upstream upgrades conflict with our edits | minimal edits, hooks first, marked wiring points, upgrade procedure (ADR-0029) |
 | R-LEGAL | Naming and trademark use in compatibility mode; license mix | naming-and-trademarks.md, legal review before release, DEC-10/12 |
-| R-LIB | A PRO feature needs a `centrifuge` change | check upstream hooks first; vendor fork only via ADR |
+| R-LIB | A PRO feature needs a `centrifuge` change | Check upstream hooks first and record local patches and rollback in an ADR. The step 6.2 metrics fork is documented in [ADR-0038](adr/0038-bounded-metric-dimensions.md). |
 | R-SPEC | PRO behavior is under-documented (snapshots, OIDC sessions, ClickHouse DDL, push device IDs) | DEC-06: open question, never guessed; EXTENSION label |
 | R-SEC | Push SSRF, OIDC, CEL bounds, admin RBAC | threat model, fuzz, deny-by-default tests |
 | R-PERF | PRO hooks on the hot path (rate limits, tracing) slow fan-out | benchmarks before and after each hook; hooks off by default |

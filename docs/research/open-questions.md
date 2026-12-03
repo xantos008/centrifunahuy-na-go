@@ -115,7 +115,7 @@ Source annex: [oss-infra-research.md](oss-infra-research.md) §7.
 - **OQ-PROXY-04** Sub-refresh scheduling granularity ("up to one minute").
 - **OQ-CONS-01** Exact at-least-once guarantees per consumer after a crash, as opposed to a graceful shutdown. Docs: "in many cases reliable at least once". Must not be claimed as exactly-once.
 - **OQ-CONS-02** CS-CONS-02 confirmed on `p-notify` that the outbox removes an unknown command committed between two successful publishes. Other application errors and interrupted batches remain open.
-- **OQ-OBS-01, resolved for command dispatch.** With OpenTelemetry and consumer tracing enabled, a publish command annotates its existing span with the channel. A rejected API publish sets error status even when the consumer acknowledges the command. With consumer tracing disabled, the span keeps its original attributes and status. `TestConsumerTelemetryAnnotatesDispatchSpan` confirmed these cases on Centrifugo OSS v6.10.3 and Cedrazeka. End-to-end OTLP export belongs to phase 6.
+- **OQ-OBS-01, resolved for command dispatch.** With OpenTelemetry and consumer tracing enabled, a publish command annotates its existing span with the channel. A rejected API publish sets error status even when the consumer acknowledges the command. With consumer tracing disabled, the span keeps its original attributes and status. `TestConsumerTelemetryAnnotatesDispatchSpan` confirmed these cases on Centrifugo OSS v6.10.3 and Cedrazeka. Step 6.3 verified end-to-end OTLP export to local HTTP and gRPC collectors. [Step evidence](../plan/phase-6.md#step-63-progress)
 - **OQ-OBS-02** Full label sets for `client_recovered_publications` and the exact histogram buckets. Not fully documented.
 - **OQ-OPS-01** Helm chart values and contract live in a separate repo (`centrifugal/helm-charts`) that is not cloned. A separate research pass is needed if Helm parity is in scope.
 
@@ -143,14 +143,12 @@ Source annex: [pro-feature-inventory.md](pro-feature-inventory.md) §5 (IDs ther
 - **PRO-OQ-07:** Wire details of channel compaction for the JSON protocol.
 - **PRO-OQ-08:** The idle-connections blog calls `websocket.use_write_buffer_pool` and `websocket.read_buffer_size` PRO options, but the OSS docs document them. Treat them as OSS?
 - **PRO-OQ-09:** The full `distributed_rate_limit` configuration block. Only `.enabled` and `.storage_type` (=redis) appear. Redis address and reuse keys are undocumented.
-- **PRO-OQ-10:** ClickHouse table DDL.
-  - analytics.md shows only `SHOW CREATE TABLE` commands, not the column lists. Exact columns are known only for the v6.8.2 additions.
-  - Need column lists, engines and partition keys.
+- **PRO-OQ-10:** ClickHouse table DDL, clarified during phase 6. The [pinned analytics guide](https://github.com/centrifugal/centrifugal.dev/blob/69da71466274f741bfe924bbf4a62a9124ec5776/docs/pro/analytics.md) gives example columns, engines, partitions and distributed tables for all five exports, plus migration statements for v6.8.2. Exact schema parity across deployments remains unverified. See KD-12.
 - **PRO-OQ-11:** Admin OIDC details are not documented:
   - state/nonce handling, logout, `cookie_domain` (appears only in RN v6.10.0), session expiry
   - the CSRF model for server-side flow
   - exact viewer access to tracing and config. Cedrazeka grants redacted config reads and reserves traces for admins (KD-38).
-- **PRO-OQ-12:** The `info` API fields for PRO CPU/RSS process stats.
+- **PRO-OQ-12, resolved in 6.4.** The [pinned public API schema](https://github.com/centrifugal/centrifugo/blob/v6.10.3/internal/apiproto/api.proto#L750-L788) defines the optional `process` object on each node. It contains CPU percent as a double and RSS bytes as an int64.
 - **PRO-OQ-13:** Status of `update_push_status`. It is marked experimental with no promotion note. Treat it as experimental.
 - **PRO-OQ-14:** Client JWKS provider cache behavior: refresh interval, TTL, behavior when the endpoint is unavailable, allowed algorithms. Only the server API JWKS behavior is documented. Cedrazeka provider caches follow the OSS client fetch policy, with an independent cache per provider. See [operator settings](../operations/jwks-providers.md).
 - **PRO-OQ-15:** The public docs specify a string map but do not give maximum key/value sizes or a label count. The upstream limits remain unknown. Cedrazeka exposes each cap as an opt-in setting under [KD-24](../compatibility/known-differences.md).

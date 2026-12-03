@@ -307,9 +307,11 @@ type RawModeConfig struct {
 }
 
 type OpenTelemetry struct {
-	Enabled   bool `mapstructure:"enabled" json:"enabled" envconfig:"enabled" yaml:"enabled" toml:"enabled" doc:"Enables OpenTelemetry tracing and metrics export."`
-	API       bool `mapstructure:"api" json:"api" envconfig:"api" yaml:"api" toml:"api" doc:"Enables OpenTelemetry instrumentation for HTTP/gRPC API requests."`
-	Consuming bool `mapstructure:"consuming" json:"consuming" envconfig:"consuming" yaml:"consuming" toml:"consuming" doc:"Enables OpenTelemetry instrumentation for consumer processing."`
+	Metrics           bool     `mapstructure:"metrics" json:"metrics" envconfig:"metrics" yaml:"metrics" toml:"metrics" doc:"Exports the in-process Prometheus registry via OTLP when OpenTelemetry is enabled."`
+	ResourceDetectors []string `mapstructure:"resource_detectors" json:"resource_detectors" envconfig:"resource_detectors" yaml:"resource_detectors" toml:"resource_detectors" doc:"Cloud platforms used to detect resource attributes for traces and metrics. Supported values are gcp and aws."`
+	Enabled           bool     `mapstructure:"enabled" json:"enabled" envconfig:"enabled" yaml:"enabled" toml:"enabled" doc:"Enables OpenTelemetry tracing and metrics export."`
+	API               bool     `mapstructure:"api" json:"api" envconfig:"api" yaml:"api" toml:"api" doc:"Enables OpenTelemetry instrumentation for HTTP/gRPC API requests."`
+	Consuming         bool     `mapstructure:"consuming" json:"consuming" envconfig:"consuming" yaml:"consuming" toml:"consuming" doc:"Enables OpenTelemetry instrumentation for consumer processing."`
 	// GoogleCloudADCAuth, when true, authenticates the OTLP exporter with
 	// Google Cloud Application Default Credentials (ADC). This allows exporting
 	// directly to Google Cloud's OTLP endpoint (telemetry.googleapis.com)
@@ -366,9 +368,12 @@ type UsageStats struct {
 }
 
 type Prometheus struct {
-	ChannelNamespaceResolution bool   `mapstructure:"channel_namespace_resolution" json:"channel_namespace_resolution" envconfig:"channel_namespace_resolution" yaml:"channel_namespace_resolution" toml:"channel_namespace_resolution" doc:"Resolves channel namespaces in metric labels."`
-	Enabled                    bool   `mapstructure:"enabled" json:"enabled" envconfig:"enabled" yaml:"enabled" toml:"enabled" doc:"Enables the Prometheus metrics endpoint."`
-	HandlerPrefix              string `mapstructure:"handler_prefix" json:"handler_prefix" envconfig:"handler_prefix" default:"/metrics" yaml:"handler_prefix" toml:"handler_prefix" expose:"full" doc:"URL prefix for the Prometheus metrics handler. Default <</metrics>>."`
+	ClientLabels                  []string `mapstructure:"client_labels" json:"client_labels" envconfig:"client_labels" yaml:"client_labels" toml:"client_labels" doc:"Trusted low-cardinality connection label keys exported as bounded app_* metric dimensions."`
+	AdditionalClientNames         []string `mapstructure:"additional_client_names" json:"additional_client_names" envconfig:"additional_client_names" yaml:"additional_client_names" toml:"additional_client_names" doc:"Additional SDK names that may appear in the client_name metric label."`
+	ExposeTransportAcceptProtocol bool     `mapstructure:"expose_transport_accept_protocol" json:"expose_transport_accept_protocol" envconfig:"expose_transport_accept_protocol" yaml:"expose_transport_accept_protocol" toml:"expose_transport_accept_protocol" doc:"Populates the accept_protocol label on accepted and inflight client connection metrics."`
+	ChannelNamespaceResolution    bool     `mapstructure:"channel_namespace_resolution" json:"channel_namespace_resolution" envconfig:"channel_namespace_resolution" yaml:"channel_namespace_resolution" toml:"channel_namespace_resolution" doc:"Resolves channel namespaces in metric labels."`
+	Enabled                       bool     `mapstructure:"enabled" json:"enabled" envconfig:"enabled" yaml:"enabled" toml:"enabled" doc:"Enables the Prometheus metrics endpoint."`
+	HandlerPrefix                 string   `mapstructure:"handler_prefix" json:"handler_prefix" envconfig:"handler_prefix" default:"/metrics" yaml:"handler_prefix" toml:"handler_prefix" expose:"full" doc:"URL prefix for the Prometheus metrics handler. Default <</metrics>>."`
 	// InstrumentHTTPHandlers enables additional instrumentation of HTTP handlers
 	// (extra middleware to track status codes). Optional since adds some overhead.
 	InstrumentHTTPHandlers bool `mapstructure:"instrument_http_handlers" json:"instrument_http_handlers" envconfig:"instrument_http_handlers" yaml:"instrument_http_handlers" toml:"instrument_http_handlers" doc:"Enables extra Prometheus instrumentation of HTTP handlers to track response status codes. Adds some overhead."`

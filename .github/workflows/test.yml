@@ -136,7 +136,28 @@ jobs:
           docker compose up -d --wait
 
       - name: Integration tests
+        env:
+          CEDRAZEKA_TEST_STATE_REDIS_PORT: "6379"
         run: make test-integration TEST_PACKAGES="${{ steps.packages.outputs.integration }}"
+
+  analytics:
+    name: ClickHouse analytics and snapshot storage
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+          cache-dependency-path: go.sum
+      - name: Test native TLS, migration, privacy and two-shard storage
+        run: bash test/analytics/run.sh
+      - name: Check observability alert rules in both naming modes
+        run: |
+          docker run --rm --entrypoint /bin/promtool -v "$PWD:/repo:ro" \
+            prom/prometheus:v3.5.0@sha256:63805ebb8d2b3920190daf1cb14a60871b16fd38bed42b857a3182bc621f4996 \
+            test rules /repo/test/observability/alerts.test.yml
 
   compat:
     name: Compatibility suite, profile ${{ matrix.profile }} (ref centrifugo v6.10.3 vs sut)

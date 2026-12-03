@@ -1,0 +1,47 @@
+global:
+  scrape_interval: 2s
+  evaluation_interval: 2s
+
+rule_files:
+  - /repo/misc/observability/alerts.yml
+
+scrape_configs:
+  - job_name: classic
+    scrape_protocols: [PrometheusText0.0.4]
+    static_configs: &targets
+      - targets: ["fixtures:8080"]
+        labels:
+          cedrazeka_metrics: "true"
+          deployment: cedrazeka
+          instance: worker
+      - targets: ["fixtures:8080"]
+        labels:
+          cedrazeka_metrics: "true"
+          deployment: centrifugo
+          instance: worker
+      - targets: ["fixtures:8080"]
+        labels:
+          cedrazeka_metrics: "true"
+          deployment: cedrazeka
+          instance: state
+      - targets: ["fixtures:8080"]
+        labels:
+          cedrazeka_metrics: "true"
+          deployment: centrifugo
+          instance: state
+      - targets: ["fixtures:8080"]
+        labels:
+          cedrazeka_metrics: "true"
+          deployment: missing
+          instance: worker
+    relabel_configs: &paths
+      - source_labels: [job, deployment, instance]
+        separator: /
+        regex: (.+)
+        target_label: __metrics_path__
+        replacement: /$1
+
+  - job_name: native
+    scrape_protocols: [PrometheusProto, PrometheusText0.0.4]
+    static_configs: *targets
+    relabel_configs: *paths

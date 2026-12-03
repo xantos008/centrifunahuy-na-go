@@ -1,0 +1,220 @@
+rule_files:
+  - ../../misc/observability/alerts.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: Both naming modes with healthy, failed, dry-run, missing and out-of-scope targets
+    interval: 1m
+    input_series:
+      - series: 'up{cedrazeka_metrics="true",deployment="issue",job="classic",instance="worker1"}'
+        values: '1+0x9'
+      - series: 'cedrazeka_rate_limit_client_over_limit_count{cedrazeka_metrics="true",deployment="issue",job="classic",instance="worker1",layer="client_command",command="publish",namespace="events",dry_run="false"}'
+        values: '0+5x9'
+      - series: 'cedrazeka_channel_state_events_queue_consuming_lag_milliseconds{cedrazeka_metrics="true",deployment="issue",job="classic",instance="worker1",name="default",partition="17"}'
+        values: '10000+10000x9'
+      - series: 'cedrazeka_clickhouse_analytics_drop_count{cedrazeka_metrics="true",deployment="issue",job="classic",instance="worker1",type="publications"}'
+        values: '0+1x9'
+      - series: 'cedrazeka_clickhouse_analytics_flush_duration_seconds_histogram_count{cedrazeka_metrics="true",deployment="issue",job="classic",instance="worker1",type="publications",result="error",retries=""}'
+        values: '0+1x9'
+      - series: 'up{cedrazeka_metrics="true",deployment="healthy",job="classic",instance="worker1"}'
+        values: '1+0x9'
+      - series: 'cedrazeka_channel_state_events_queue_consuming_lag_milliseconds{cedrazeka_metrics="true",deployment="healthy",job="classic",instance="worker1",name="default",partition="17"}'
+        values: '0+0x9'
+      - series: 'cedrazeka_clickhouse_analytics_flush_duration_seconds_histogram_count{cedrazeka_metrics="true",deployment="healthy",job="classic",instance="worker1",type="publications",result="ok",retries="1"}'
+        values: '0+1x9'
+      - series: 'up{cedrazeka_metrics="true",deployment="dry-run",job="classic",instance="worker1"}'
+        values: '1+0x9'
+      - series: 'cedrazeka_rate_limit_client_over_limit_count{cedrazeka_metrics="true",deployment="dry-run",job="classic",instance="worker1",layer="client_command",command="publish",namespace="events",dry_run="true"}'
+        values: '0+5x9'
+      - series: 'cedrazeka_channel_state_events_queue_consuming_lag_milliseconds{cedrazeka_metrics="true",deployment="dry-run",job="classic",instance="worker1",name="default",partition="17"}'
+        values: '0+0x9'
+      - series: 'cedrazeka_clickhouse_analytics_flush_duration_seconds_histogram_count{cedrazeka_metrics="true",deployment="dry-run",job="classic",instance="worker1",type="publications",result="ok",retries="1"}'
+        values: '0+1x9'
+      - series: 'up{cedrazeka_metrics="true",deployment="missing",job="classic",instance="missing"}'
+        values: '0+0x9'
+      - series: 'up{cedrazeka_metrics="false",deployment="unrelated",job="classic",instance="worker1"}'
+        values: '1+0x9'
+      - series: 'cedrazeka_rate_limit_client_over_limit_count{cedrazeka_metrics="false",deployment="unrelated",job="classic",instance="worker1",layer="client_command",command="publish",namespace="events",dry_run="false"}'
+        values: '0+5x9'
+      - series: 'cedrazeka_channel_state_events_queue_consuming_lag_milliseconds{cedrazeka_metrics="false",deployment="unrelated",job="classic",instance="worker1",name="default",partition="17"}'
+        values: '10000+10000x9'
+      - series: 'cedrazeka_clickhouse_analytics_drop_count{cedrazeka_metrics="false",deployment="unrelated",job="classic",instance="worker1",type="publications"}'
+        values: '0+1x9'
+      - series: 'cedrazeka_clickhouse_analytics_flush_duration_seconds_histogram_count{cedrazeka_metrics="false",deployment="unrelated",job="classic",instance="worker1",type="publications",result="error",retries=""}'
+        values: '0+1x9'
+      - series: 'up{cedrazeka_metrics="true",deployment="",job="classic",instance="worker1"}'
+        values: '1+0x9'
+      - series: 'cedrazeka_rate_limit_client_over_limit_count{cedrazeka_metrics="true",deployment="",job="classic",instance="worker1",layer="client_command",command="publish",namespace="events",dry_run="false"}'
+        values: '0+5x9'
+      - series: 'cedrazeka_channel_state_events_queue_consuming_lag_milliseconds{cedrazeka_metrics="true",deployment="",job="classic",instance="worker1",name="default",partition="17"}'
+        values: '10000+10000x9'
+      - series: 'cedrazeka_clickhouse_analytics_drop_count{cedrazeka_metrics="true",deployment="",job="classic",instance="worker1",type="publications"}'
+        values: '0+1x9'
+      - series: 'cedrazeka_clickhouse_analytics_flush_duration_seconds_histogram_count{cedrazeka_metrics="true",deployment="",job="classic",instance="worker1",type="publications",result="error",retries=""}'
+        values: '0+1x9'
+      - series: 'up{cedrazeka_metrics="true",deployment="issue",job="native",instance="worker1"}'
+        values: '1+0x9'
+      - series: 'centrifugo_rate_limit_client_over_limit_count{cedrazeka_metrics="true",deployment="issue",job="native",instance="worker1",layer="client_command",command="publish",namespace="events",dry_run="false"}'
+        values: '0+5x9'
+      - series: 'centrifugo_channel_state_events_queue_consuming_lag_milliseconds{cedrazeka_metrics="true",deployment="issue",job="native",instance="worker1",name="default",partition="17"}'
+        values: '10000+10000x9'
+      - series: 'centrifugo_clickhouse_analytics_drop_count{cedrazeka_metrics="true",deployment="issue",job="native",instance="worker1",type="publications"}'
+        values: '0+1x9'
+      - series: 'centrifugo_clickhouse_analytics_flush_duration_seconds_histogram{cedrazeka_metrics="true",deployment="issue",job="native",instance="worker1",type="publications",result="error",retries=""}'
+        values: '{{schema:0 sum:0 count:0}}+{{schema:0 sum:0.25 count:1}}x9'
+      - series: 'up{cedrazeka_metrics="true",deployment="healthy",job="native",instance="worker1"}'
+        values: '1+0x9'
+      - series: 'centrifugo_channel_state_events_queue_consuming_lag_milliseconds{cedrazeka_metrics="true",deployment="healthy",job="native",instance="worker1",name="default",partition="17"}'
+        values: '0+0x9'
+      - series: 'centrifugo_clickhouse_analytics_flush_duration_seconds_histogram{cedrazeka_metrics="true",deployment="healthy",job="native",instance="worker1",type="publications",result="ok",retries="1"}'
+        values: '{{schema:0 sum:0 count:0}}+{{schema:0 sum:0.25 count:1}}x9'
+      - series: 'up{cedrazeka_metrics="true",deployment="dry-run",job="native",instance="worker1"}'
+        values: '1+0x9'
+      - series: 'centrifugo_rate_limit_client_over_limit_count{cedrazeka_metrics="true",deployment="dry-run",job="native",instance="worker1",layer="client_command",command="publish",namespace="events",dry_run="true"}'
+        values: '0+5x9'
+      - series: 'centrifugo_channel_state_events_queue_consuming_lag_milliseconds{cedrazeka_metrics="true",deployment="dry-run",job="native",instance="worker1",name="default",partition="17"}'
+        values: '0+0x9'
+      - series: 'centrifugo_clickhouse_analytics_flush_duration_seconds_histogram{cedrazeka_metrics="true",deployment="dry-run",job="native",instance="worker1",type="publications",result="ok",retries="1"}'
+        values: '{{schema:0 sum:0 count:0}}+{{schema:0 sum:0.25 count:1}}x9'
+      - series: 'up{cedrazeka_metrics="true",deployment="missing",job="native",instance="missing"}'
+        values: '0+0x9'
+      - series: 'up{cedrazeka_metrics="false",deployment="unrelated",job="native",instance="worker1"}'
+        values: '1+0x9'
+      - series: 'centrifugo_rate_limit_client_over_limit_count{cedrazeka_metrics="false",deployment="unrelated",job="native",instance="worker1",layer="client_command",command="publish",namespace="events",dry_run="false"}'
+        values: '0+5x9'
+      - series: 'centrifugo_channel_state_events_queue_consuming_lag_milliseconds{cedrazeka_metrics="false",deployment="unrelated",job="native",instance="worker1",name="default",partition="17"}'
+        values: '10000+10000x9'
+      - series: 'centrifugo_clickhouse_analytics_drop_count{cedrazeka_metrics="false",deployment="unrelated",job="native",instance="worker1",type="publications"}'
+        values: '0+1x9'
+      - series: 'centrifugo_clickhouse_analytics_flush_duration_seconds_histogram{cedrazeka_metrics="false",deployment="unrelated",job="native",instance="worker1",type="publications",result="error",retries=""}'
+        values: '{{schema:0 sum:0 count:0}}+{{schema:0 sum:0.25 count:1}}x9'
+      - series: 'up{cedrazeka_metrics="true",deployment="",job="native",instance="worker1"}'
+        values: '1+0x9'
+      - series: 'centrifugo_rate_limit_client_over_limit_count{cedrazeka_metrics="true",deployment="",job="native",instance="worker1",layer="client_command",command="publish",namespace="events",dry_run="false"}'
+        values: '0+5x9'
+      - series: 'centrifugo_channel_state_events_queue_consuming_lag_milliseconds{cedrazeka_metrics="true",deployment="",job="native",instance="worker1",name="default",partition="17"}'
+        values: '10000+10000x9'
+      - series: 'centrifugo_clickhouse_analytics_drop_count{cedrazeka_metrics="true",deployment="",job="native",instance="worker1",type="publications"}'
+        values: '0+1x9'
+      - series: 'centrifugo_clickhouse_analytics_flush_duration_seconds_histogram{cedrazeka_metrics="true",deployment="",job="native",instance="worker1",type="publications",result="error",retries=""}'
+        values: '{{schema:0 sum:0 count:0}}+{{schema:0 sum:0.25 count:1}}x9'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: CedrazekaScrapeFailed
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: CedrazekaScrapeFailed
+        exp_alerts:
+          - exp_labels:
+              deployment: "missing"
+              job: "classic"
+              instance: "missing"
+              cedrazeka_metrics: "true"
+              severity: "warning"
+            exp_annotations:
+              summary: "Cedrazeka metrics scrape failed"
+              description: "Prometheus cannot scrape missing in missing/classic."
+          - exp_labels:
+              deployment: "missing"
+              job: "native"
+              instance: "missing"
+              cedrazeka_metrics: "true"
+              severity: "warning"
+            exp_annotations:
+              summary: "Cedrazeka metrics scrape failed"
+              description: "Prometheus cannot scrape missing in missing/native."
+      - eval_time: 1m
+        alertname: CedrazekaClientRateLimitEnforced
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: CedrazekaClientRateLimitEnforced
+        exp_alerts:
+          - exp_labels:
+              deployment: "issue"
+              job: "classic"
+              layer: "client_command"
+              command: "publish"
+              namespace: "events"
+              severity: "warning"
+            exp_annotations:
+              summary: "Cedrazeka client rate limit is being enforced"
+              description: "client_command/publish in issue/classic has sustained non-dry-run limit hits."
+          - exp_labels:
+              deployment: "issue"
+              job: "native"
+              layer: "client_command"
+              command: "publish"
+              namespace: "events"
+              severity: "warning"
+            exp_annotations:
+              summary: "Cedrazeka client rate limit is being enforced"
+              description: "client_command/publish in issue/native has sustained non-dry-run limit hits."
+      - eval_time: 1m
+        alertname: CedrazekaAnalyticsDroppingEvents
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: CedrazekaAnalyticsDroppingEvents
+        exp_alerts:
+          - exp_labels:
+              deployment: "issue"
+              job: "classic"
+              type: "publications"
+              severity: "warning"
+            exp_annotations:
+              summary: "Cedrazeka ClickHouse analytics is dropping events"
+              description: "publications events are being dropped in issue/classic."
+          - exp_labels:
+              deployment: "issue"
+              job: "native"
+              type: "publications"
+              severity: "warning"
+            exp_annotations:
+              summary: "Cedrazeka ClickHouse analytics is dropping events"
+              description: "publications events are being dropped in issue/native."
+      - eval_time: 1m
+        alertname: CedrazekaAnalyticsFlushFailing
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: CedrazekaAnalyticsFlushFailing
+        exp_alerts:
+          - exp_labels:
+              deployment: "issue"
+              job: "classic"
+              type: "publications"
+              severity: "warning"
+            exp_annotations:
+              summary: "Cedrazeka ClickHouse analytics flushes are failing"
+              description: "publications flush failures are sustained in issue/classic."
+          - exp_labels:
+              deployment: "issue"
+              job: "native"
+              type: "publications"
+              severity: "warning"
+            exp_annotations:
+              summary: "Cedrazeka ClickHouse analytics flushes are failing"
+              description: "publications flush failures are sustained in issue/native."
+      - eval_time: 1m
+        alertname: CedrazekaChannelStateQueueLagging
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: CedrazekaChannelStateQueueLagging
+        exp_alerts:
+          - exp_labels:
+              deployment: "issue"
+              job: "classic"
+              name: "default"
+              partition: "17"
+              severity: "warning"
+            exp_annotations:
+              summary: "Cedrazeka channel-state queue partition is lagging"
+              description: "The oldest queued event in default partition 17 in issue/classic has been waiting over 30 seconds."
+          - exp_labels:
+              deployment: "issue"
+              job: "native"
+              name: "default"
+              partition: "17"
+              severity: "warning"
+            exp_annotations:
+              summary: "Cedrazeka channel-state queue partition is lagging"
+              description: "The oldest queued event in default partition 17 in issue/native has been waiting over 30 seconds."

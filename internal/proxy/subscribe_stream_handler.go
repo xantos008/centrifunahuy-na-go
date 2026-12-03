@@ -24,7 +24,8 @@ import (
 
 // SubscribeStreamHandlerConfig ...
 type SubscribeStreamHandlerConfig struct {
-	Proxies map[string]*SubscribeStreamProxy
+	Proxies            map[string]*SubscribeStreamProxy
+	ObservePublication func(centrifuge.LocalPublicationEvent)
 }
 
 // SubscribeStreamHandler ...
@@ -172,13 +173,20 @@ func (h *SubscribeStreamHandler) Handle() SubscribeStreamHandlerFunc {
 					})
 					return
 				}
+				var published bool
 				publicationFilter.Deliver(pub.Tags, func() {
-					_ = client.WritePublication(e.Channel, &centrifuge.Publication{
+					err := client.WritePublication(e.Channel, &centrifuge.Publication{
 						Data: pub.Data,
 						Tags: pub.Tags,
 					}, centrifuge.StreamPosition{})
+					published = err == nil
 				})
 				streamMu.Unlock()
+				if published && h.config.ObservePublication != nil {
+					h.config.ObservePublication(centrifuge.LocalPublicationEvent{
+						Channel: e.Channel, ClientID: client.ID(), UserID: client.UserID(), Size: len(pub.Data),
+					})
+				}
 			},
 		)
 

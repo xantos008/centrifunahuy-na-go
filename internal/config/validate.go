@@ -14,6 +14,7 @@ import (
 	"github.com/xantos008/centrifunahuy-na-go/internal/configtypes"
 	"github.com/xantos008/centrifunahuy-na-go/internal/pro/channelcel"
 	"github.com/xantos008/centrifunahuy-na-go/internal/pro/channelpattern"
+	"github.com/xantos008/centrifunahuy-na-go/internal/pro/metriclabels"
 	"github.com/xantos008/centrifunahuy-na-go/internal/tools"
 
 	"github.com/centrifugal/centrifuge"
@@ -27,6 +28,17 @@ func (c Config) Validate() error {
 }
 
 func (c *Config) prepareValidated() error {
+	if err := c.Sentry.Validate(); err != nil {
+		return err
+	}
+	for i, detector := range c.OpenTelemetry.ResourceDetectors {
+		if detector != "gcp" && detector != "aws" || slices.Contains(c.OpenTelemetry.ResourceDetectors[:i], detector) {
+			return fmt.Errorf("opentelemetry.resource_detectors[%d] must be a unique gcp or aws entry", i)
+		}
+	}
+	if err := metriclabels.ValidateKeys(c.Prometheus.ClientLabels); err != nil {
+		return err
+	}
 	if err := c.validateRateLimits(); err != nil {
 		return err
 	}
@@ -121,6 +133,14 @@ func (c Config) validate() error {
 		return errors.New("snapshots require admin.enabled and database.enabled")
 	}
 	if err := c.ClickHouseAnalytics.ValidateSnapshots(); err != nil {
+		return err
+	}
+	if c.ClickHouseAnalytics.Enabled {
+		if err := c.ClickHouseAnalytics.ValidateConnectivity(); err != nil {
+			return err
+		}
+	}
+	if err := c.ClickHouseAnalytics.ValidateExports(); err != nil {
 		return err
 	}
 	if c.Admin.Audit.PostgreSQL.Enabled {

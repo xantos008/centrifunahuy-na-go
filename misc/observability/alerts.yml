@@ -1,0 +1,61 @@
+groups:
+  - name: cedrazeka
+    rules:
+      - alert: CedrazekaScrapeFailed
+        expr: up{cedrazeka_metrics="true",deployment!=""} == 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Cedrazeka metrics scrape failed"
+          description: "Prometheus cannot scrape {{ $labels.instance }} in {{ $labels.deployment }}/{{ $labels.job }}."
+
+      - alert: CedrazekaClientRateLimitEnforced
+        expr: |
+          sum by (deployment, job, layer, command, namespace) (
+            rate({__name__=~"(cedrazeka|centrifugo)_rate_limit_client_over_limit_count",cedrazeka_metrics="true",deployment!="",dry_run="false"}[5m])
+          ) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Cedrazeka client rate limit is being enforced"
+          description: "{{ $labels.layer }}/{{ $labels.command }} in {{ $labels.deployment }}/{{ $labels.job }} has sustained non-dry-run limit hits."
+
+      - alert: CedrazekaAnalyticsDroppingEvents
+        expr: |
+          sum by (deployment, job, type) (
+            rate({__name__=~"(cedrazeka|centrifugo)_clickhouse_analytics_drop_count",cedrazeka_metrics="true",deployment!=""}[5m])
+          ) > 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Cedrazeka ClickHouse analytics is dropping events"
+          description: "{{ $labels.type }} events are being dropped in {{ $labels.deployment }}/{{ $labels.job }}."
+
+      - alert: CedrazekaAnalyticsFlushFailing
+        expr: |
+          sum by (deployment, job, type) (
+            histogram_count(rate({__name__=~"(cedrazeka|centrifugo)_clickhouse_analytics_flush_duration_seconds_histogram",cedrazeka_metrics="true",deployment!="",result="error"}[5m]))
+            or
+            rate({__name__=~"(cedrazeka|centrifugo)_clickhouse_analytics_flush_duration_seconds_histogram_count",cedrazeka_metrics="true",deployment!="",result="error"}[5m])
+          ) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Cedrazeka ClickHouse analytics flushes are failing"
+          description: "{{ $labels.type }} flush failures are sustained in {{ $labels.deployment }}/{{ $labels.job }}."
+
+      - alert: CedrazekaChannelStateQueueLagging
+        expr: |
+          max by (deployment, job, name, partition) (
+            {__name__=~"(cedrazeka|centrifugo)_channel_state_events_queue_consuming_lag_milliseconds",cedrazeka_metrics="true",deployment!=""}
+          ) > 30000
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Cedrazeka channel-state queue partition is lagging"
+          description: "The oldest queued event in {{ $labels.name }} partition {{ $labels.partition }} in {{ $labels.deployment }}/{{ $labels.job }} has been waiting over 30 seconds."

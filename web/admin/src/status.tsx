@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { command, message } from "./api";
 import type { Session } from "./api";
 import { Field, Heading, Metric, Notice } from "./common";
@@ -12,9 +12,12 @@ type NodeInfo = {
   num_channels: number;
   num_subs: number;
   metrics?: { interval?: number; items?: Record<string, number> };
+  process?: { cpu?: number; rss?: number | string };
 };
 
 const number = Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
+const bytesPerMiB = 1024 ** 2;
+const refreshDelay = 4_000;
 const rateNames = [
   "Protocol messages received",
   "Protocol messages sent",
@@ -23,6 +26,13 @@ const rateNames = [
   "API commands",
   "Publications sent to broker",
 ];
+
+function formatRSS(bytes: number | string | undefined) {
+  const rss = Number(bytes);
+  return Number.isInteger(rss) && rss >= 0
+    ? `${number.format(rss / bytesPerMiB)} MiB`
+    : "Unavailable";
+}
 
 function aggregate(nodes: NodeInfo[]) {
   const clients = new Map<string, number>();
@@ -74,25 +84,50 @@ function aggregate(nodes: NodeInfo[]) {
 export function Status({ session }: { session: Session }) {
   const [nodes, setNodes] = useState<NodeInfo[]>();
   const [error, setError] = useState("");
-  const [refresh, setRefresh] = useState(0);
   const [pending, setPending] = useState(true);
   const [selectedNode, setSelectedNode] = useState("");
+  const refresh = useRef<(() => Promise<void>) | null>(null);
   useEffect(() => {
-    let current = true;
-    command<{ nodes: NodeInfo[] }>(session, "info")
-      .then((result) => {
-        if (current) setNodes(result?.nodes ?? []);
-      })
-      .catch((error) => {
-        if (current) setError(message(error));
-      })
-      .finally(() => {
-        if (current) setPending(false);
-      });
+    const controller = new AbortController();
+    const { signal } = controller;
+    let timer: number | undefined;
+    let inFlight = false;
+
+    async function load() {
+      if (inFlight || signal.aborted) return;
+      window.clearTimeout(timer);
+      inFlight = true;
+      setPending(true);
+      try {
+        const result = await command<{ nodes: NodeInfo[] }>(
+          session,
+          "info",
+          undefined,
+          signal,
+        );
+        if (!signal.aborted) {
+          setNodes(result?.nodes ?? []);
+          setError("");
+        }
+      } catch (error) {
+        if (!signal.aborted) setError(message(error));
+      } finally {
+        inFlight = false;
+        if (!signal.aborted) {
+          setPending(false);
+          timer = window.setTimeout(load, refreshDelay);
+        }
+      }
+    }
+
+    refresh.current = load;
+    void load();
     return () => {
-      current = false;
+      window.clearTimeout(timer);
+      controller.abort();
+      refresh.current = null;
     };
-  }, [session, refresh]);
+  }, [session]);
   const total = (
     key: "num_clients" | "num_users" | "num_channels" | "num_subs",
   ) =>
@@ -103,14 +138,7 @@ export function Status({ session }: { session: Session }) {
   return (
     <>
       <Heading title="Cluster status">
-        <button
-          disabled={pending}
-          onClick={() => {
-            setError("");
-            setPending(true);
-            setRefresh((value) => value + 1);
-          }}
-        >
+        <button disabled={pending} onClick={() => void refresh.current?.()}>
           Refresh
         </button>
       </Heading>
@@ -130,11 +158,13 @@ export function Status({ session }: { session: Session }) {
               <table>
                 <thead>
                   <tr>
-                    <th>Node</th>
-                    <th>Version</th>
-                    <th>Connections</th>
-                    <th>Users</th>
-                    <th>Channels</th>
+                    <th scope="col">Node</th>
+                    <th scope="col">Version</th>
+                    <th scope="col">Connections</th>
+                    <th scope="col">Users</th>
+                    <th scope="col">Channels</th>
+                    <th scope="col">CPU</th>
+                    <th scope="col">RSS</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -145,6 +175,12 @@ export function Status({ session }: { session: Session }) {
                       <td>{number.format(node.num_clients ?? 0)}</td>
                       <td>{number.format(node.num_users ?? 0)}</td>
                       <td>{number.format(node.num_channels ?? 0)}</td>
+                      <td>
+                        {node.process
+                          ? `${number.format(node.process.cpu ?? 0)}%`
+                          : "Unavailable"}
+                      </td>
+                      <td>{formatRSS(node.process?.rss)}</td>
                     </tr>
                   ))}
                 </tbody>

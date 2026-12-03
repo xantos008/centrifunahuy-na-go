@@ -100,17 +100,19 @@ func closeProxies[T any](proxies map[string]T, closeProxy func(p any)) {
 
 // Handler for client connections.
 type Handler struct {
-	node             *centrifuge.Node
-	cfgContainer     *config.Container
-	tokenVerifier    *jwtverify.VerifierJWT
-	subTokenVerifier *jwtverify.VerifierJWT
-	proxyMap         *ProxyMap
-	rpcExtension     map[string]RPCExtensionFunc
-	onlineStatus     *onlineStatus
-	revocation       *revocation.Manager
-	rateLimit        *ratelimit.Manager
-	reviewClients    chan *centrifuge.Client
-	reviewOverflow   atomic.Bool
+	node                     *centrifuge.Node
+	cfgContainer             *config.Container
+	tokenVerifier            *jwtverify.VerifierJWT
+	subTokenVerifier         *jwtverify.VerifierJWT
+	proxyMap                 *ProxyMap
+	observeStreamPublication func(centrifuge.LocalPublicationEvent)
+	observeConnection        func(ConnectionOperation)
+	rpcExtension             map[string]RPCExtensionFunc
+	onlineStatus             *onlineStatus
+	revocation               *revocation.Manager
+	rateLimit                *ratelimit.Manager
+	reviewClients            chan *centrifuge.Client
+	reviewOverflow           atomic.Bool
 
 	trackSigMu              sync.RWMutex
 	trackSigVerifier        *trackSignatureVerifier
@@ -145,6 +147,25 @@ func (h *Handler) SetRPCExtension(method string, handler RPCExtensionFunc) {
 	h.rpcExtension[method] = handler
 }
 
+// SetStreamPublicationObserver observes successful writes from subscribe streams.
+func (h *Handler) SetStreamPublicationObserver(observe func(centrifuge.LocalPublicationEvent)) {
+	h.observeStreamPublication = observe
+}
+
+// ConnectionOperation describes an application handshake or established connection close.
+type ConnectionOperation struct {
+	Op, Client, User string
+	Labels           map[string]string
+	Started          time.Time
+	Err              error
+	Disconnect       uint32
+}
+
+// SetConnectionObserver attaches an optional connection lifecycle observer before Setup.
+func (h *Handler) SetConnectionObserver(observe func(ConnectionOperation)) {
+	h.observeConnection = observe
+}
+
 // Setup event handlers.
 func (h *Handler) Setup() error {
 	var connectProxyHandler proxy.ConnectingHandlerFunc
@@ -162,7 +183,28 @@ func (h *Handler) Setup() error {
 	}
 
 	h.node.OnConnecting(func(ctx context.Context, e centrifuge.ConnectEvent) (centrifuge.ConnectReply, error) {
+		var started time.Time
+		if h.observeConnection != nil {
+			started = time.Now()
+		}
 		reply, err := h.OnClientConnecting(ctx, e, connectProxyHandler, refreshProxyHandler != nil)
+		if h.observeConnection != nil {
+			event := ConnectionOperation{Op: "connecting", Client: e.ClientID, Started: started, Err: err}
+			if err == nil {
+				credentials := reply.Credentials
+				if credentials == nil {
+					if reply.Context != nil {
+						ctx = reply.Context
+					}
+					credentials, _ = centrifuge.GetCredentials(ctx)
+				}
+				if credentials != nil {
+					event.User = credentials.UserID
+					event.Labels = reply.Labels
+				}
+			}
+			h.observeConnection(event)
+		}
 		if err != nil {
 			return centrifuge.ConnectReply{}, err
 		}
@@ -193,7 +235,8 @@ func (h *Handler) Setup() error {
 	var proxySubscribeStreamHandler proxy.SubscribeStreamHandlerFunc
 	if len(h.proxyMap.SubscribeStreamProxies) > 0 {
 		proxySubscribeStreamHandler = proxy.NewSubscribeStreamHandler(proxy.SubscribeStreamHandlerConfig{
-			Proxies: h.proxyMap.SubscribeStreamProxies,
+			Proxies:            h.proxyMap.SubscribeStreamProxies,
+			ObservePublication: h.observeStreamPublication,
 		}).Handle()
 	}
 
@@ -253,6 +296,14 @@ func (h *Handler) Setup() error {
 	concurrency := cfg.Client.Concurrency
 
 	h.node.OnConnect(func(client *centrifuge.Client) {
+		if h.observeConnection != nil {
+			client.OnDisconnect(func(e centrifuge.DisconnectEvent) {
+				h.observeConnection(ConnectionOperation{
+					Op: "disconnect", Client: client.ID(), User: client.UserID(),
+					Labels: client.Labels(), Disconnect: e.Disconnect.Code,
+				})
+			})
+		}
 		if h.onlineStatus != nil || h.revocation != nil {
 			h.watchAccess(client)
 		}
@@ -708,7 +759,8 @@ func (h *Handler) OnClientConnecting(
 		}
 	}
 
-	if (cfg.Connections.Enabled || cfg.ClickHouseAnalytics.Snapshots.Enabled) && (e.Name != "" || e.Version != "") {
+	analyticsConnections := cfg.ClickHouseAnalytics.Enabled && cfg.ClickHouseAnalytics.Export.Connections.Enabled
+	if (cfg.Connections.Enabled || cfg.ClickHouseAnalytics.Snapshots.Enabled || analyticsConnections) && (e.Name != "" || e.Version != "") {
 		storage[connectionAppKey] = clientApp{e.Name, e.Version}
 	}
 	finalReply := centrifuge.ConnectReply{

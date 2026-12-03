@@ -45,6 +45,8 @@ local-deps:
 # Golden files are re-recorded only for the scenarios named in COMPAT_RECORD.
 COMPAT_GOARCH ?= $(shell go env GOARCH)
 PROFILE ?= m
+# Full Redis differential runs include sequential reconnect, expiry and restart cases.
+COMPAT_TEST_TIMEOUT ?= 20m
 COMPAT_PROFILES ?= m r r-opt r-lists rs rc rsh n n-raw p p-notify cloud kafka
 COMPAT_ENV = COMPAT_PROFILE=$(PROFILE)
 COMPAT_COMPOSE = cd test/compat && $(COMPAT_ENV) docker compose --profile $(PROFILE)
@@ -76,10 +78,10 @@ ifeq ($(PROFILE),rsh)
 endif
 
 compat:
-	cd test/compat && $(COMPAT_ENV) COMPAT_MODE=diff go test -count=1 ./...
+	cd test/compat && $(COMPAT_ENV) COMPAT_MODE=diff go test -timeout=$(COMPAT_TEST_TIMEOUT) -count=1 ./...
 
 compat-golden:
-	cd test/compat && $(COMPAT_ENV) COMPAT_MODE=golden go test -count=1 ./scenarios/
+	cd test/compat && $(COMPAT_ENV) COMPAT_MODE=golden go test -timeout=$(COMPAT_TEST_TIMEOUT) -count=1 ./scenarios/
 
 compat-record:
 	@test -n "$(COMPAT_RECORD)" || { echo "COMPAT_RECORD=<scenario>[,…] is required: golden files are never re-recorded wholesale"; exit 1; }
@@ -111,27 +113,36 @@ lint: tools
 	.bin/golangci-lint run --timeout 10m0s --new-from-rev=$(LINT_BASE) ./...
 	cd test/compat && ../../.bin/golangci-lint run --timeout 10m0s ./...
 
-# The centrifuge library's own integration tests at the pinned version and
-# commit (condition C4; docs/testing/baseline-library-tests.md). Results go to
-# test/library/out/ and are never mixed with the server's test results.
+# Run the production Centrifuge fork's integration tests against the recorded
+# upstream inventory. Keep library results separate from server results.
+LIBRARY_MODULE := github.com/centrifugal/centrifuge
 LIBRARY_VERSION := v0.40.2-0.20261031074606-ae446d43faf0
 LIBRARY_COMMIT := ae446d43faf0e6f34619e42c11935340257669a7
-LIBRARY_COMPOSE = LIBRARY_VERSION=$(LIBRARY_VERSION) LIBRARY_COMMIT=$(LIBRARY_COMMIT) HOSTMOD=$$(go env GOMODCACHE) docker compose -f test/library/compose.isolated.yml
+LIBRARY_SUM := h1:iM7SvBHUfmQTOSSkQvfEDB/NN3m5y/gzn3Z4BKe+ONg=
+LIBRARY_FORK := ./third_party/centrifuge
+LIBRARY_OUT_DIR ?= $(CURDIR)/test/library/out
+LIBRARY_COMPOSE = LIBRARY_VERSION=$(LIBRARY_VERSION) LIBRARY_COMMIT=$(LIBRARY_COMMIT) LIBRARY_OUT_DIR="$(LIBRARY_OUT_DIR)" HOSTMOD="$$(go env GOMODCACHE)" docker compose -f test/library/compose.isolated.yml
 library-test:
-	@test "$$(go list -m -f '{{.Version}}' github.com/centrifugal/centrifuge)" = "$(LIBRARY_VERSION)" || { echo "go.mod centrifuge != LIBRARY_VERSION: update the pin and re-record the baseline"; exit 1; }
+	@test "$$(go list -m -f '{{.Version}} {{with .Replace}}{{.Path}}{{end}}' $(LIBRARY_MODULE))" = "$(LIBRARY_VERSION) $(LIBRARY_FORK)" || { echo "go.mod centrifuge must use $(LIBRARY_VERSION) with replacement $(LIBRARY_FORK)"; exit 1; }
 	go mod download && go mod verify
-	# The library's own test-only dependencies; the container runs with GOPROXY=off.
-	cd $$(go env GOMODCACHE)/github.com/centrifugal/centrifuge@$(LIBRARY_VERSION) && go mod download
-	mkdir -p test/library/out
+	go mod download $(LIBRARY_MODULE)@$(LIBRARY_VERSION)
+	@test "$$(cat "$$(go env GOMODCACHE)/cache/download/$(LIBRARY_MODULE)/@v/$(LIBRARY_VERSION).ziphash")" = "$(LIBRARY_SUM)" || { echo "centrifuge $(LIBRARY_VERSION) does not match the baseline checksum"; exit 1; }
+	# Download the fork's test-only dependencies for the offline container.
+	go -C $(LIBRARY_FORK) mod download
+	mkdir -p "$(LIBRARY_OUT_DIR)"
 	$(LIBRARY_COMPOSE) up -d --wait || { $(LIBRARY_COMPOSE) down -v; exit 1; }
 	$(LIBRARY_COMPOSE) --profile tests run --rm -T tests || { $(LIBRARY_COMPOSE) down -v; exit 1; }
 	$(LIBRARY_COMPOSE) down -v
-	go run test/library/summary.go test/library/out/library.json > test/library/out/library-tests.txt
-	grep -c . test/library/out/library-tests.txt; grep -v 'pass$$' test/library/out/library-tests.txt || true
-	diff docs/testing/baseline/library-$(LIBRARY_VERSION)-tests.txt test/library/out/library-tests.txt
+	go run test/library/summary.go "$(LIBRARY_OUT_DIR)/library.json" > "$(LIBRARY_OUT_DIR)/library-tests.txt"
+	grep -c . "$(LIBRARY_OUT_DIR)/library-tests.txt"; grep -v 'pass$$' "$(LIBRARY_OUT_DIR)/library-tests.txt" || true
+	diff docs/testing/baseline/library-$(LIBRARY_VERSION)-tests.txt "$(LIBRARY_OUT_DIR)/library-tests.txt"
 
+vuln: SHELL := /bin/bash
 vuln: tools
 	.bin/govulncheck ./...
+	# A local replacement has no published version in the scanner's module graph.
+	# Also query advisories for the upstream version recorded by the library gate.
+	set -o pipefail; .bin/govulncheck -mode=query -json $(LIBRARY_MODULE)@$(LIBRARY_VERSION) | jq -se 'map(select(.osv) | .osv.id) | if length == 0 then true else error(join(", ")) end'
 
 # Compares what clients, backends and operators observe between BASE (a git
 # ref) and the current tree. See misc/snapshot/README.md.

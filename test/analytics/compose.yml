@@ -1,0 +1,54 @@
+x-clickhouse: &clickhouse
+  image: clickhouse/clickhouse-server:25.8-alpine@sha256:87e0a5b72f5465b18eacca7c76850e7ff551c9795c50e451f5646299e5e24146
+  healthcheck:
+    test: ["CMD", "clickhouse-client", "--query", "SELECT 1"]
+    interval: 2s
+    timeout: 5s
+    retries: 30
+
+services:
+  clickhouse1:
+    <<: *clickhouse
+    hostname: clickhouse1
+    environment:
+      CLICKHOUSE_SKIP_USER_SETUP: "1"
+      ANALYTICS_SHARD: "01"
+    ports:
+      - "127.0.0.1::9000"
+      - "127.0.0.1::9440"
+    volumes:
+      - ./cluster.xml:/etc/clickhouse-server/config.d/analytics-cluster.xml:ro
+      - ./keeper.xml:/etc/clickhouse-server/config.d/analytics-keeper.xml:ro
+      - ./tls.xml:/etc/clickhouse-server/config.d/analytics-tls.xml:ro
+      - ${ANALYTICS_TEST_TLS_DIR:?generate test TLS first}:/analytics-tls:ro
+      - clickhouse1:/var/lib/clickhouse
+  clickhouse2:
+    <<: *clickhouse
+    hostname: clickhouse2
+    environment:
+      CLICKHOUSE_SKIP_USER_SETUP: "1"
+      ANALYTICS_SHARD: "02"
+    ports:
+      - "127.0.0.1::9000"
+    volumes:
+      - ./cluster.xml:/etc/clickhouse-server/config.d/analytics-cluster.xml:ro
+      - clickhouse2:/var/lib/clickhouse
+  postgres:
+    image: postgres:16@sha256:63e83b5a3dc36a917dccb76fe1bd2ac51f1ec9c1deb47ff20d4f04233bf6eae9
+    environment:
+      POSTGRES_DB: snapshots
+      POSTGRES_PASSWORD: local_test
+    ports:
+      - "127.0.0.1::5432"
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d snapshots"]
+      interval: 2s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  clickhouse1:
+  clickhouse2:
+  postgres:

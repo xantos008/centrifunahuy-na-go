@@ -178,6 +178,10 @@ func (a *App) Mux(flags HandlerFlag, routes []Route, wtServer *webtransport.Serv
 	if keepHeadersInContext {
 		connMiddlewares = append(connMiddlewares, middleware.HeadersToContext)
 	}
+	connectionAnalytics := cfg.ClickHouseAnalytics.Export.Connections
+	if a.analyticsProjector != nil && connectionAnalytics.Enabled && len(connectionAnalytics.HTTPHeaders) > 0 {
+		connMiddlewares = append(connMiddlewares, a.captureAnalyticsHeaders)
+	}
 	connCheckOrigin, err := getCheckOrigin(cfg)
 	if err != nil {
 		return nil, nil, err
@@ -363,6 +367,7 @@ func (a *App) Mux(flags HandlerFlag, routes []Route, wtServer *webtransport.Serv
 			return nil, nil, logFatal(err, "error creating admin inspection routes")
 		}
 		adminHandler.MountTrace(a.traceHub)
+		adminHandler.MountAnalytics(a.analyticsReader, cfg.ClickHouseAnalytics.Export.EnabledKinds(), cfg.ClickHouseAnalytics.FlightRecorderEnabled())
 		if err := adminHandler.MountInspector(cfgContainer, a.inspection, a.httpAPIExecutor, a.revocation, a.survey); err != nil {
 			return nil, nil, logFatal(err, "error creating admin inspector")
 		}

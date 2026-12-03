@@ -174,7 +174,8 @@ func isTerminalAttached() bool {
 // Options are additional logging settings not mapped from config.
 type Options struct {
 	// Writers receive every log line in addition to the configured output.
-	Writers []io.Writer
+	Writers     []io.Writer
+	ErrorWriter zerolog.LevelWriter
 }
 
 // Setup configures the global logger from config and returns a handler for
@@ -215,7 +216,11 @@ func Setup(cfg config.Config, opts Options) (centrifuge.LogHandler, func(), erro
 	zerolog.SetGlobalLevel(logLevel)
 
 	mw := zerolog.SyncWriter(io.MultiWriter(writers...))
-	log.Logger = log.Output(mw)
+	output := mw
+	if opts.ErrorWriter != nil {
+		output = zerolog.MultiLevelWriter(opts.ErrorWriter, mw)
+	}
+	log.Logger = log.Output(output)
 	auditOutput.Lock()
 	previousOutput := auditOutput.writer
 	auditOutput.writer = mw

@@ -10,6 +10,7 @@ import {
   startOIDC,
 } from "./api";
 import type { Init, Session, Target } from "./api";
+import { Analytics } from "./analytics";
 import { Audit } from "./audit";
 import { Field, Notice } from "./common";
 import { Inspect } from "./inspect";
@@ -18,11 +19,19 @@ import { Status } from "./status";
 import { Trace } from "./trace";
 import "./style.css";
 
-type View = "status" | "inspect" | "trace" | "config" | "snapshots" | "audit";
+type View =
+  | "status"
+  | "inspect"
+  | "trace"
+  | "analytics"
+  | "config"
+  | "snapshots"
+  | "audit";
 const views: Array<{ key: View; title: string; admin?: true }> = [
   { key: "status", title: "Status" },
   { key: "inspect", title: "Inspector" },
   { key: "trace", title: "Live trace", admin: true },
+  { key: "analytics", title: "Analytics" },
   { key: "config", title: "Configuration" },
   { key: "snapshots", title: "Snapshots" },
   { key: "audit", title: "Audit log", admin: true },
@@ -250,6 +259,7 @@ function App() {
             {activeView === "trace" && session.role === "admin" && (
               <Trace session={session} initialTarget={traceTarget} />
             )}
+            {activeView === "analytics" && <Analytics session={session} />}
             {activeView === "config" && <Settings session={session} />}
             {activeView === "snapshots" && <Snapshots session={session} />}
             {activeView === "audit" && <Audit session={session} />}

@@ -1,0 +1,10 @@
+<clickhouse>
+    <keeper_server>
+        <tcp_port>9181</tcp_port>
+        <server_id>1</server_id>
+        <storage_path>/var/lib/clickhouse/coordination</storage_path>
+        <raft_configuration>
+            <server><id>1</id><hostname>clickhouse1</hostname><port>9234</port></server>
+        </raft_configuration>
+    </keeper_server>
+</clickhouse>

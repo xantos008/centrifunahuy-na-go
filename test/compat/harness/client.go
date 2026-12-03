@@ -428,7 +428,11 @@ func (s *Session) record(r APIRequest, status int, body []byte) {
 		rec = omit(rec, r.Omit)
 	}
 	if r.KeysOnly && rec != nil {
-		rec = shape(rec)
+		if r.Path == "/api/info" {
+			rec = s.ossInfoShape(rec)
+		} else {
+			rec = shape(rec)
+		}
 	}
 	s.tr.add(Event{Kind: "http", Text: r.method() + " " + r.Path, Status: status, Body: rec})
 }

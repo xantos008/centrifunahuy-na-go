@@ -13,11 +13,12 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/trace/noop"
 )
 
 // Spans still buffered when tracing shuts down are exported, and the globals
-// set by SetupTracing are reset.
+// set by Setup are reset.
 func TestShutdownTracingExportsAndResetsGlobals(t *testing.T) {
 	var requests atomic.Int64
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -28,15 +29,15 @@ func TestShutdownTracingExportsAndResetsGlobals(t *testing.T) {
 	t.Setenv("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf")
 	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", server.URL)
 
-	provider, err := SetupTracing(context.Background(), configtypes.OpenTelemetry{Enabled: true}, "node-1")
+	stop, err := Setup(context.Background(), configtypes.OpenTelemetry{Enabled: true}, "node-1", nil)
 	require.NoError(t, err)
-	require.Equal(t, provider, otel.GetTracerProvider())
+	require.IsType(t, &trace.TracerProvider{}, otel.GetTracerProvider())
 
 	_, span := otel.Tracer("test").Start(context.Background(), "span")
 	span.End()
 	require.Zero(t, requests.Load()) // Batched, not exported yet.
 
-	require.NoError(t, ShutdownTracing(context.Background(), provider))
+	require.NoError(t, stop(context.Background()))
 	require.Positive(t, requests.Load())
 	require.IsType(t, noop.TracerProvider{}, otel.GetTracerProvider())
 	require.Empty(t, otel.GetTextMapPropagator().Fields())

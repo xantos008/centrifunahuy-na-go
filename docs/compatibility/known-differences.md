@@ -33,11 +33,11 @@ Status values:
 |---|---|---|---|
 | KD-10 | Redis / PostgreSQL / NATS data layout | Inherited from upstream at import (DEC-01), but **not a contract**: default prefixes differ (ADR-0022), and PRO modules add keys and control messages. **Mixed clusters with Centrifugo nodes are not supported** | accepted (DEC-05, ADR-0023) |
 | KD-11 | PostgreSQL transactional publishing | The exception to KD-10: the SQL surface apps call (`cf_stream_*` functions etc.) is a public contract and matches the docs. Verified black-box in CS-PUB-07 (phase-2 step 2.6): identical function signatures and result columns, commit/rollback, idempotency, version suppression, `_strict`, top position, history removal | accepted (CS-PUB-07, 2026-11-16) |
-| KD-12 | ClickHouse schema | Our own versioned DDL. Upstream DDL is not public (PRO-OQ-10). Column semantics follow the documented export fields | proposed |
+| KD-12 | ClickHouse schema | Our own versioned DDL. The pinned guide provides example schemas for the five exports (PRO-OQ-10). Column semantics follow the documented export fields. Cedrazeka adds a deployment scope, a schema version ledger and named inserts that preserve legacy subscription arrays. [Migration](../operations/clickhouse-analytics.md#provisioning-startup-and-migration) | implemented (6.5) |
 | KD-13 | Push device ID format | Upstream format is not public (PRO-OQ-16). Ours is opaque and sortable | proposed |
 | KD-14 | Singleflight, shared position sync, rate-limit internals | We match the documented observable result, not the internal algorithm | accepted (CLAUDE.md) |
 | KD-15 | Admin UI look and text | Our own design and copy. The inherited embedded upstream UI (`internal/webui`) is removed from the build | accepted (CLAUDE.md, ADR-0016, ADR-0022) |
-| KD-16 | Admin HTTP API shape | OSS admin endpoints inherited unchanged; documented PRO endpoints implemented to the docs; anything else only under `/admin/x/v1/*` and labeled EXTENSION | accepted (DEC-07, ADR-0025) |
+| KD-16 | Admin HTTP API shape | OSS admin endpoints inherited unchanged; documented PRO endpoints implemented to the docs; anything else only under `/admin/x/v1/*` and labeled EXTENSION. The experimental recorder and its CSV require the Cedrazeka setting `clickhouse_analytics.flight_recorder.enabled`. [Dashboard behavior](../operations/clickhouse-analytics.md#query-stored-events-in-the-console) | accepted (DEC-07, ADR-0025) |
 | KD-17 | Product names | Default mode uses own names (`CEDRAZEKA_*` env, `cedrazeka_*` metrics, own gRPC packages and Kafka headers). `compat: centrifugo` restores `CENTRIFUGO_*`, `centrifugo_*`, and the upstream gRPC service names and Kafka headers | accepted (DEC-04, ADR-0022); names per DEC-12 |
 
 ## Stricter than upstream (security hardening beyond the docs)
@@ -51,6 +51,14 @@ Status values:
 | KD-24 | Labels | Size limits undocumented (PRO-OQ-15) | Optional `client.label_limits` caps on final count and decoded key/value byte lengths. Each defaults to zero (disabled) per the project owner. | implemented (EXT-10) |
 | KD-25 | gRPC server API | No auth by default | Same default (compatibility), plus a startup WARN when exposed without a key | proposed |
 | KD-26 | gRPC server reflection | Describes `centrifugal.centrifugo.api.CentrifugoApi` | In default mode the API service is `cedrazeka.api.v1.Api`, but reflection still describes only the upstream name; `grpcurl` by our name needs `api/proto/cedrazeka/api.proto` | accepted (limitation; ADR-0022), revisit in phase 9 |
+| KD-27 | Prometheus client-label budgets | The public PRO guide advises trusted, finite value sets and defines `app_*` names and empty values. It leaves numeric limits and overflow semantics unspecified. | Cedrazeka validates up to four keys, admits 16 safe values per key and admits 64 nonempty tuples per process. Overflow uses `other` and preserves empty values. These limits apply to metric export. [Operator settings](../operations/connection-metrics.md#client-labels) | accepted ([ADR-0038](../architecture/adr/0038-bounded-metric-dimensions.md)) |
+
+## Observability behavior
+
+| ID | Upstream observation | Cedrazeka behavior | Status |
+|---|---|---|---|
+| KD-28 | The OSS library at the pinned revision omits the channel from successful subscribe timing and resolves the namespace again during inflight subscription removal. The public PRO guide specifies opt-in namespace resolution. | Successful stream and map client subscribe timing includes the channel namespace when enabled. Each inflight subscription decrements the same namespace series that recorded its increment, including across routing reloads. [Namespace rules](../operations/namespace-metrics.md) | accepted ([ADR-0038](../architecture/adr/0038-bounded-metric-dimensions.md)) |
+| KD-29 | The pinned OSS server defines the optional `NodeResult.process` protobuf field and leaves it unset. The public PRO guide describes per-node readings. | The authenticated info API includes a sample after two successful reads. An older peer or an unavailable sample leaves the field absent. The admin Status view shows CPU percent and RSS in MiB. [Process stats](../operations/process-and-error-reporting.md) | implemented (6.4) |
 
 ## Extensions (additive, off by default or invisible to compatible clients)
 
@@ -58,7 +66,7 @@ Status values:
 |---|---|---|
 | KD-30 | Readiness endpoint with backend checks | Upstream `/health` always returns 200 `{}` (INFRA-CONFLICT-18). We keep `/health` identical and add a separate readiness path |
 | KD-31 | Snapshot coverage fields (`nodes_responded`, `nodes_known`, partial flag) | SPEC requires them; not documented upstream |
-| KD-32 | Analytics field suppression / PII controls beyond `export_users`/`export_channels` | SPEC requirement; not documented upstream |
+| KD-32 | Analytics field suppression / PII controls beyond `export_users`/`export_channels` | Cedrazeka clears configured columns before storage and filters sensitive header names and values. The dashboard also enforces suppression when reading historical rows. [Privacy settings](../operations/clickhouse-analytics.md#select-and-suppress-event-data) |
 | KD-33 | Multi-tenancy | Upstream has no first-class tenant, only patterns. v1 is deployment-per-tenant. New PRO storage carries a constant `scope` (EXT-05) so full multi-tenancy stays possible (DEC-02, ADR-0014) |
 | KD-34 | Server-controlled tags on personal gRPC proxy streams (EXT-19) | The owner requested hot refresh and enforcement on both direct stream directions. The pinned direct writer bypasses hub filtering. [ADR-0035](../architecture/adr/0035-direct-stream-tags-filter.md) |
 | KD-35 | Connection inspection opt-in | The owner chose `connections.enabled` (default false) to preserve OSS HTTP 404 and gRPC Unimplemented. Enable it on each node for the PRO listing. Cedrazeka bounds scans and response size. [Settings](../operations/connections.md) |

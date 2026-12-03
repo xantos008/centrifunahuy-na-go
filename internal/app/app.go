@@ -16,9 +16,11 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/xantos008/centrifunahuy-na-go/internal/admin"
 	"github.com/xantos008/centrifunahuy-na-go/internal/adminaudit"
 	"github.com/xantos008/centrifunahuy-na-go/internal/adminsnapshot"
 	"github.com/xantos008/centrifunahuy-na-go/internal/admintrace"
+	"github.com/xantos008/centrifunahuy-na-go/internal/analytics"
 	"github.com/xantos008/centrifunahuy-na-go/internal/api"
 	"github.com/xantos008/centrifunahuy-na-go/internal/brand"
 	"github.com/xantos008/centrifunahuy-na-go/internal/build"
@@ -31,6 +33,7 @@ import (
 	"github.com/xantos008/centrifunahuy-na-go/internal/metrics"
 	"github.com/xantos008/centrifunahuy-na-go/internal/notify"
 	"github.com/xantos008/centrifunahuy-na-go/internal/pro/revocation"
+	"github.com/xantos008/centrifunahuy-na-go/internal/sentryreport"
 	"github.com/xantos008/centrifunahuy-na-go/internal/service"
 	"github.com/xantos008/centrifunahuy-na-go/internal/survey"
 	"github.com/xantos008/centrifunahuy-na-go/internal/telemetry"
@@ -82,6 +85,9 @@ type App struct {
 	clientHandler        *client.Handler
 	survey               *survey.Caller
 	revocation           *revocation.Manager
+	analyticsExporter    *analytics.Exporter
+	analyticsProjector   *analytics.Projector
+	analyticsReader      admin.AnalyticsReader
 	adminAudit           adminaudit.Store
 	traceHub             *admintrace.Hub
 	snapshots            *adminsnapshot.Storage
@@ -244,8 +250,9 @@ func New(cmd *cobra.Command, configFile string, opts Options) (*App, error) {
 		a.setupProxies,          // 4
 		a.setupNode,             // 5
 		a.setupEngines,          // 6
-		a.setupHandlers,         // 7
-		a.setupServices,         // 8
+		a.setupAnalytics,
+		a.setupHandlers, // 7
+		a.setupServices, // 8
 	}
 	for _, phase := range phases {
 		err := phase()
@@ -330,7 +337,16 @@ func (a *App) setupConfigAndLogging() error {
 		return a.fatal(err, "error setting up log writers")
 	}
 
-	logHandler, logCloseFn, err := logging.Setup(cfg, logging.Options{Writers: writers})
+	loggingOpts := logging.Options{Writers: writers}
+	reporter, err := sentryreport.New(cfg.Sentry)
+	if err != nil {
+		return a.fatal(err, "error configuring Sentry")
+	}
+	if reporter != nil {
+		loggingOpts.ErrorWriter = reporter
+		a.lifecycle.OnStop("sentry", reporter.Shutdown)
+	}
+	logHandler, logCloseFn, err := logging.Setup(cfg, loggingOpts)
 	if err != nil {
 		return a.fatal(err, "error opening log file")
 	}
@@ -450,7 +466,7 @@ func (a *App) setupProxies() error {
 	return nil
 }
 
-// setupNode creates the node and sets up tracing (phase 5).
+// setupNode creates the node and sets up telemetry (phase 5).
 func (a *App) setupNode() error {
 	cfg := a.cfg
 	a.nodeCfg = a.centrifugeNodeConfig()
@@ -459,15 +475,14 @@ func (a *App) setupNode() error {
 	if err != nil {
 		return a.fatal(err, "error creating Centrifuge Node")
 	}
+	a.setupProcessStats()
 
 	if cfg.OpenTelemetry.Enabled {
-		provider, err := telemetry.SetupTracing(context.Background(), cfg.OpenTelemetry, a.node.ID())
+		stopTelemetry, err := telemetry.Setup(context.Background(), cfg.OpenTelemetry, a.node.ID(), a.metricsRegistry)
 		if err != nil {
-			return a.fatal(err, "error setting up opentelemetry tracing")
+			return a.fatal(err, "error setting up opentelemetry")
 		}
-		a.lifecycle.OnStop("tracing", func(ctx context.Context) error {
-			return telemetry.ShutdownTracing(ctx, provider)
-		})
+		a.lifecycle.OnStop("tracing", stopTelemetry)
 	}
 	return nil
 }
@@ -544,6 +559,7 @@ func (a *App) setupHandlers() error {
 	if err != nil {
 		return a.fatal(err, "configuring operation rate limits")
 	}
+	processed = a.setupAnalyticsProducers(processed)
 	a.survey = survey.NewCaller(node, cfg.Connections.Enabled)
 	if cfg.Admin.Enabled {
 		a.traceHub = admintrace.New()
@@ -628,6 +644,7 @@ func (a *App) setupServices() error {
 	node := a.node
 
 	var writer adminsnapshot.RowWriter
+
 	if cfg.ClickHouseAnalytics.Snapshots.Enabled {
 		store, err := adminsnapshot.NewStorage(a.lifecycle.Context(), cfg.Database.PostgreSQL.DSN, cfg.ClickHouseAnalytics)
 		if err != nil {

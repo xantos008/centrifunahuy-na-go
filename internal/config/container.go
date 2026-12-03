@@ -271,20 +271,30 @@ func (n *Container) UserAllowed(ch string, user string) bool {
 	return false
 }
 
-// rpcNamespaceName returns rpc namespace name from channel if exists.
-func (n *Container) rpcNamespaceName(method string) string {
-	cfg := n.configValue.Load().(*Config)
-	if cfg.RPC.NamespaceBoundary != "" && strings.Contains(method, cfg.RPC.NamespaceBoundary) {
-		parts := strings.SplitN(method, cfg.RPC.NamespaceBoundary, 2)
-		return parts[0]
+// rpcNamespaceName uses the same configuration snapshot as the options lookup.
+func rpcNamespaceName(cfg *Config, method string) string {
+	if boundary := cfg.RPC.NamespaceBoundary; boundary != "" {
+		if ns, _, ok := strings.Cut(method, boundary); ok {
+			return ns
+		}
 	}
 	return ""
+}
+
+// RPCNamespace resolves the configured namespace for low-cardinality analytics.
+func (n *Container) RPCNamespace(method string) string {
+	cfg := n.configValue.Load().(*Config)
+	name := rpcNamespaceName(cfg, method)
+	if _, known, _ := rpcOpts(cfg, name); !known {
+		return "?"
+	}
+	return name
 }
 
 // RpcOptions returns rpc options for method using current config.
 func (n *Container) RpcOptions(method string) (configtypes.RpcOptions, bool, error) {
 	cfg := n.configValue.Load().(*Config)
-	return rpcOpts(cfg, n.rpcNamespaceName(method))
+	return rpcOpts(cfg, rpcNamespaceName(cfg, method))
 }
 
 // NumRpcNamespaces returns number of configured rpc namespaces.

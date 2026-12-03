@@ -11,9 +11,18 @@ import (
 	"github.com/xantos008/centrifunahuy-na-go/internal/build"
 	"github.com/xantos008/centrifunahuy-na-go/internal/config"
 	"github.com/xantos008/centrifunahuy-na-go/internal/logging"
+	"github.com/xantos008/centrifunahuy-na-go/internal/pro/metriclabels"
+	"github.com/xantos008/centrifunahuy-na-go/internal/pro/processstats"
 
 	"github.com/centrifugal/centrifuge"
 )
+
+func (a *App) setupProcessStats() {
+	sampler := processstats.New()
+	a.node.OnNodeInfoSend(func() centrifuge.NodeInfoSendReply {
+		return centrifuge.NodeInfoSendReply{Data: sampler.NodeData()}
+	})
+}
 
 // centrifugeNodeConfig builds the node config from options.
 func (a *App) centrifugeNodeConfig() centrifuge.Config {
@@ -24,9 +33,15 @@ func (a *App) centrifugeNodeConfig() centrifuge.Config {
 	cfg.Version = version + " " + strings.ToUpper(edition)
 	cfg.Metrics = centrifuge.MetricsConfig{
 		MetricsNamespace:                     brand.Ident(),
+		RegisteredClientNames:                append([]string{"js", "go", "swift", "java", "dart", "python", "rust", "csharp"}, appCfg.Prometheus.AdditionalClientNames...),
+		ExposeTransportAcceptProtocol:        appCfg.Prometheus.ExposeTransportAcceptProtocol,
 		EnableRecoveredPublicationsHistogram: appCfg.Prometheus.RecoveredPublicationsHistogram,
 		EnableNativeHistograms:               appCfg.Prometheus.NativeHistograms,
 		RegistererGatherer:                   a.metricsRegistry,
+	}
+	if keys := appCfg.Prometheus.ClientLabels; len(keys) != 0 {
+		cfg.Metrics.ClientLabels = keys
+		cfg.Metrics.GetClientMetricLabels = metriclabels.New(keys).Labels
 	}
 	if appCfg.Prometheus.ChannelNamespaceResolution {
 		cfg.Metrics.GetChannelNamespaceLabel = func(ch string) string {

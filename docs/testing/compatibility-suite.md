@@ -72,6 +72,7 @@ Normalization replaces **only** these values with stable placeholders (`<client:
 | the per-run suffix of channel names (`Session.Ch`) → `RUN` | keeps long-running targets' memory state (history, presence) apart between runs |
 | keys of maps keyed by client ID (presence results) | numbered like `client` values, in a stable order (by `user`, then ID) |
 | `info`: `metrics` and `uptime` dropped, all other values reduced to their type (`KeysOnly`) | node counters and observed-metric sets depend on process history; `uptime` is omitted (zero) while a node is younger than 1 s, so its presence depends on timing |
+| Cedrazeka `info` in CS-API-02/03: validate and remove only `result.nodes[].process` before the OSS shape comparison | this optional PRO message is additive in either naming mode. A present sample has positive integral RSS in bytes and finite nonnegative CPU percent. A zero CPU scalar may be omitted. |
 
 Never normalized: codes, messages, field presence or absence, offsets, `recovered`/`was_recovering`, data payloads, order of frames within a connection. Adding a normalization rule requires a KD entry or an amendment to this doc in the same PR.
 

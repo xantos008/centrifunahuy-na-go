@@ -4,30 +4,29 @@ package telemetry
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"net/http"
 	"os"
+	"sync"
 
 	"github.com/xantos008/centrifunahuy-na-go/internal/brand"
 	"github.com/xantos008/centrifunahuy-na-go/internal/build"
 	"github.com/xantos008/centrifunahuy-na-go/internal/configtypes"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/rs/zerolog/log"
+	bridge "go.opentelemetry.io/contrib/bridges/prometheus"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/exporters/otlp/otlptrace"
-	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc"
-	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
 	"go.opentelemetry.io/otel/propagation"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/resource"
 	"go.opentelemetry.io/otel/sdk/trace"
-	semconv "go.opentelemetry.io/otel/semconv/v1.20.0"
+	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
 	oteltrace "go.opentelemetry.io/otel/trace"
 	"go.opentelemetry.io/otel/trace/noop"
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/google"
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/oauth"
 )
 
 // googleCloudAuthScope is the OAuth2 scope used when authenticating to Google
@@ -72,111 +71,92 @@ func newResource(ctx context.Context, instanceID string, detectors ...resource.D
 	return rs, nil
 }
 
-func SetupTracing(ctx context.Context, cfg configtypes.OpenTelemetry, instanceID string) (*trace.TracerProvider, error) {
-	exporterProtocol := os.Getenv("OTEL_EXPORTER_OTLP_PROTOCOL")
-	if exporterProtocol == "" {
-		exporterProtocol = "http/protobuf"
-	}
-
-	exporter, err := createExporter(ctx, exporterProtocol, cfg.GoogleCloudADCAuth)
-	if err != nil {
-		return nil, err
-	}
-
+// Setup attaches both signals to a single detected resource. The reader belongs
+// to this App's registry, even when the HTTP scrape endpoint is disabled.
+func Setup(ctx context.Context, cfg configtypes.OpenTelemetry, instanceID string, registry prometheus.Gatherer) (func(context.Context) error, error) {
 	detectors, err := resourceDetectors(cfg)
 	if err != nil {
-		_ = exporter.Shutdown(ctx)
 		return nil, err
 	}
-
-	// labels/tags/resources that are common to all traces.
 	rs, err := newResource(ctx, instanceID, detectors...)
 	if err != nil {
-		_ = exporter.Shutdown(ctx)
+		// Metadata responses and malformed resource attributes can contain
+		// identifying values. Do not copy SDK errors into startup logs.
+		return nil, errors.New("OpenTelemetry resource initialization failed: check configured cloud metadata and OTEL_RESOURCE_ATTRIBUTES")
+	}
+	if cfg.Metrics && registry == nil {
+		return nil, errors.New("OpenTelemetry metrics require an application registry")
+	}
+
+	// ADC caches the context used to resolve credentials for later refreshes.
+	// Keep refreshes alive after startup, but cancel them on shutdown/rollback.
+	authCtx, stopAuth := context.WithCancel(context.WithoutCancel(ctx))
+	stopStartup := context.AfterFunc(ctx, stopAuth)
+	defer stopStartup()
+	var tokenSource oauth2.TokenSource
+	if cfg.GoogleCloudADCAuth {
+		tokenSource, err = google.DefaultTokenSource(credentialHTTPContext(authCtx), googleCloudAuthScope)
+		if err != nil {
+			stopAuth()
+			return nil, errors.New("could not resolve Google Cloud application default credentials for OpenTelemetry")
+		}
+	}
+	traceExporter, err := newTraceExporter(ctx, tokenSource)
+	if err != nil {
+		stopAuth()
 		return nil, err
 	}
 
-	provider := trace.NewTracerProvider(
-		trace.WithBatcher(exporter),
-		trace.WithResource(rs),
-	)
-
-	otel.SetTracerProvider(provider)
-
-	otel.SetTextMapPropagator(
-		propagation.NewCompositeTextMapPropagator(
-			propagation.TraceContext{}, // W3C Trace Context format; https://www.w3.org/TR/trace-context/
-		),
-	)
-
-	otel.SetErrorHandler(&ErrorHandlerImpl{})
-	return provider, nil
-}
-
-// ShutdownTracing exports the spans provider still holds and shuts it down.
-// When provider is the global tracer provider, the global tracer provider and
-// text map propagator are reset to no-ops.
-func ShutdownTracing(ctx context.Context, provider *trace.TracerProvider) error {
-	if otel.GetTracerProvider() == oteltrace.TracerProvider(provider) {
-		otel.SetTracerProvider(noop.NewTracerProvider())
-		otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator())
-	}
-	return provider.Shutdown(ctx)
-}
-
-type ErrorHandlerImpl struct{}
-
-func (e ErrorHandlerImpl) Handle(err error) {
-	log.Err(err).Msg("opentelemetry error")
-}
-
-func createExporter(ctx context.Context, exporterProtocol string, googleCloudADCAuth bool) (*otlptrace.Exporter, error) {
-	if exporterProtocol == "grpc" {
-		var opts []otlptracegrpc.Option
-		if googleCloudADCAuth {
-			// Inject Google Cloud Application Default Credentials as per-RPC
-			// OAuth2 tokens so the exporter can authenticate against Google
-			// Cloud's OTLP endpoint (telemetry.googleapis.com). The access
-			// token is minted lazily on first export and then cached and
-			// auto-refreshed. Note: resolving ADC here (at startup) may do a
-			// one-time metadata-server probe when running on GCE without an
-			// explicit credentials file.
-			creds, err := oauth.NewApplicationDefault(ctx, googleCloudAuthScope)
-			if err != nil {
-				return nil, fmt.Errorf("error creating Google Cloud application default credentials: %w", err)
-			}
-			opts = append(opts, otlptracegrpc.WithDialOption(grpc.WithPerRPCCredentials(creds)))
+	var meter *sdkmetric.MeterProvider
+	if cfg.Metrics {
+		exporter, err := newMetricExporter(ctx, tokenSource)
+		if err != nil {
+			stopAuth()
+			_ = traceExporter.Shutdown(ctx)
+			return nil, err
 		}
-		return otlptracegrpc.New(ctx, opts...)
-	}
-
-	if exporterProtocol == "http/protobuf" {
-		var opts []otlptracehttp.Option
-		if googleCloudADCAuth {
-			// Same as the gRPC path, but ADC tokens are attached by an OAuth2
-			// http.Client transport (which also refreshes them automatically)
-			// since the HTTP exporter has no per-RPC credentials concept.
-			client, err := googleCloudADCHTTPClient(ctx)
-			if err != nil {
-				return nil, err
-			}
-			opts = append(opts, otlptracehttp.WithHTTPClient(client))
+		producer := bridge.NewMetricProducer(bridge.WithGatherer(registry))
+		opts := []sdkmetric.PeriodicReaderOption{sdkmetric.WithProducer(producer)}
+		if cfg.GoogleCloudADCAuth {
+			opts = append(opts, sdkmetric.WithMaxExportBatchSize(200))
 		}
-		return otlptracehttp.New(ctx, opts...)
+		meter = sdkmetric.NewMeterProvider(sdkmetric.WithResource(rs), sdkmetric.WithReader(sdkmetric.NewPeriodicReader(exporter, opts...)))
 	}
+	tracer := trace.NewTracerProvider(trace.WithBatcher(traceExporter), trace.WithResource(rs))
+	otel.SetTracerProvider(tracer)
+	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}))
+	otel.SetErrorHandler(sdkErrorHandler{})
 
-	return nil, fmt.Errorf("unsupported exporter protocol: %s", exporterProtocol)
+	return func(ctx context.Context) error {
+		stopDeadline := context.AfterFunc(ctx, stopAuth)
+		defer stopDeadline()
+		defer stopAuth()
+		if otel.GetTracerProvider() == oteltrace.TracerProvider(tracer) {
+			otel.SetTracerProvider(noop.NewTracerProvider())
+			otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator())
+		}
+		// Give both signals the full shutdown budget even if one sink is stalled.
+		var wg sync.WaitGroup
+		var metricErr error
+		if meter != nil {
+			wg.Go(func() { metricErr = meter.Shutdown(ctx) })
+		}
+		traceErr := tracer.Shutdown(ctx)
+		wg.Wait()
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if traceErr != nil || metricErr != nil {
+			return errors.New("OpenTelemetry final export failed")
+		}
+		return nil
+	}, nil
 }
 
-// googleCloudADCHTTPClient returns an *http.Client that authenticates outgoing
-// requests with Google Cloud Application Default Credentials. The OAuth2
-// transport mints the access token lazily on first request and then caches and
-// auto-refreshes it. Resolving ADC (here, at startup) may perform a one-time
-// metadata-server probe when running on GCE without an explicit credentials file.
-func googleCloudADCHTTPClient(ctx context.Context) (*http.Client, error) {
-	ts, err := google.DefaultTokenSource(ctx, googleCloudAuthScope)
-	if err != nil {
-		return nil, fmt.Errorf("error creating Google Cloud application default credentials: %w", err)
-	}
-	return oauth2.NewClient(ctx, ts), nil
+// Exporters may include the collector response body or an endpoint in an
+// error. Keep those values out of the application's diagnostics.
+type sdkErrorHandler struct{}
+
+func (sdkErrorHandler) Handle(err error) {
+	log.Error().Str("component", "opentelemetry").Str("error_type", fmt.Sprintf("%T", err)).Msg("OpenTelemetry SDK error")
 }

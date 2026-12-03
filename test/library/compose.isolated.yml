@@ -73,8 +73,8 @@ services:
         until valkey-cli --cluster create 127.0.0.1:17000 127.0.0.1:17001 127.0.0.1:17002 --cluster-yes; do sleep 1; done
         wait
     healthcheck: {test: ["CMD-SHELL", "for p in 17000 17001 17002; do valkey-cli -p $$p cluster info | grep -q cluster_state:ok || exit 1; done"], interval: 1s, retries: 60}
-  # Copies the pinned module from the read-only host module cache and runs its
-  # tests (test/library/run.sh). Results go to test/library/out/ (ignored).
+  # Tests the checked-in library fork using the read-only host module cache
+  # (test/library/run.sh). Results go to test/library/out/ by default.
   # run.sh limits parallel test execution and splits the root package. The
   # container limit constrains its memory impact on other Docker projects.
   tests:
@@ -85,7 +85,8 @@ services:
     environment: {GOMODCACHE: /hostmod, GOPROXY: "off",LIBRARY_VERSION: "${LIBRARY_VERSION:?}", LIBRARY_COMMIT: "${LIBRARY_COMMIT:?}"}
     volumes:
       - ./run.sh:/run.sh:ro
-      - ./out:/out
+      - ${LIBRARY_OUT_DIR:-./out}:/out
+      - ../../third_party/centrifuge:/fork:ro
       - ${HOSTMOD:?}:/hostmod:ro
       - gocache:/root/.cache/go-build
     command: ["bash", "/run.sh"]

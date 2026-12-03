@@ -88,7 +88,12 @@ func generate() ([]byte, error) {
 				continue // standard library or our own module
 			}
 			if m.Replace != nil {
-				m.Version, m.Dir = m.Replace.Path+" "+m.Replace.Version, m.Replace.Dir
+				m.Dir = m.Replace.Dir
+				if m.Replace.Version == "" {
+					m.Version += " => " + m.Replace.Path
+				} else {
+					m.Version = m.Replace.Path + " " + m.Replace.Version
+				}
 			}
 			mods[m.Path] = *m
 		}

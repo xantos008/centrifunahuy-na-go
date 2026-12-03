@@ -853,8 +853,11 @@ func reloadConfig(
 	tokenVerifier *jwtverify.VerifierJWT, subTokenVerifier *jwtverify.VerifierJWT,
 ) (err error) {
 	old := cfgContainer.ConfigRef()
+	if (old.ClickHouseAnalytics.Enabled || newCfg.ClickHouseAnalytics.Enabled) && !reflect.DeepEqual(old.ClickHouseAnalytics, newCfg.ClickHouseAnalytics) {
+		return errors.New("changes to ClickHouse analytics require a restart")
+	}
 	if (old.ClickHouseAnalytics.Snapshots.Enabled || newCfg.ClickHouseAnalytics.Snapshots.Enabled) &&
-		(!reflect.DeepEqual(old.ClickHouseAnalytics, newCfg.ClickHouseAnalytics) || old.Database != newCfg.Database || old.Admin.Enabled != newCfg.Admin.Enabled) {
+		(old.Database != newCfg.Database || old.Admin.Enabled != newCfg.Admin.Enabled) {
 		return errors.New("admin snapshot configuration changed and requires a restart")
 	}
 	if old.Connections.Enabled != newCfg.Connections.Enabled {
@@ -870,6 +873,17 @@ func reloadConfig(
 		old.Client.RateLimit.RedisUserCommand.Enabled && !reflect.DeepEqual(old.RateLimitRedis(), newCfg.RateLimitRedis()) ||
 		old.Prometheus.ChannelNamespaceResolution != newCfg.Prometheus.ChannelNamespaceResolution {
 		return errors.New("operation rate limits and metric namespace resolution require a restart")
+	}
+	if old.Sentry != newCfg.Sentry {
+		return errors.New("changes to Sentry configuration require a restart")
+	}
+	if !reflect.DeepEqual(old.OpenTelemetry, newCfg.OpenTelemetry) || old.Prometheus.NativeHistograms != newCfg.Prometheus.NativeHistograms {
+		return errors.New("OpenTelemetry and histogram configuration changes require a restart")
+	}
+	if old.Prometheus.ExposeTransportAcceptProtocol != newCfg.Prometheus.ExposeTransportAcceptProtocol ||
+		!slices.Equal(old.Prometheus.AdditionalClientNames, newCfg.Prometheus.AdditionalClientNames) ||
+		!slices.Equal(old.Prometheus.ClientLabels, newCfg.Prometheus.ClientLabels) {
+		return errors.New("client metric dimensions require a restart")
 	}
 	if err := checkUserStatusReload(old, &newCfg); err != nil {
 		return err
