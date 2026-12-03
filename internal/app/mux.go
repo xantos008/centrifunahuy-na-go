@@ -178,6 +178,10 @@ func (a *App) Mux(flags HandlerFlag, routes []Route, wtServer *webtransport.Serv
 	if keepHeadersInContext {
 		connMiddlewares = append(connMiddlewares, middleware.HeadersToContext)
 	}
+	connectionAnalytics := cfg.ClickHouseAnalytics.Export.Connections
+	if a.analyticsProjector != nil && connectionAnalytics.Enabled && len(connectionAnalytics.HTTPHeaders) > 0 {
+		connMiddlewares = append(connMiddlewares, a.captureAnalyticsHeaders)
+	}
 	connCheckOrigin, err := getCheckOrigin(cfg)
 	if err != nil {
 		return nil, nil, err

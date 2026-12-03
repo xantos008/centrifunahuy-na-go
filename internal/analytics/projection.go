@@ -206,6 +206,35 @@ func (p *Projector) ProjectConnection(e ConnectionEvent) (Row, bool) {
 	}}, true
 }
 
+// CaptureHTTPHeaders copies only allowed, bounded values for later connection samples.
+func (p *Projector) CaptureHTTPHeaders(headers http.Header) http.Header {
+	return p.headers("headers", headers, p.httpHeaders, strings.ToLower)
+}
+
+// CaptureGRPCMetadata reads selected keys from the incoming transport metadata.
+func (p *Projector) CaptureGRPCMetadata(values func(string) []string) map[string][]string {
+	if _, suppressed := p.suppressed["metadata"]; suppressed || len(p.grpcMetadata) == 0 {
+		return nil
+	}
+	input := make(map[string][]string, len(p.grpcMetadata))
+	for key := range p.grpcMetadata {
+		if v := values(key); len(v) > 0 {
+			input[key] = v
+		}
+	}
+	return p.headers("metadata", input, p.grpcMetadata, nil)
+}
+
+// SamplesSubscriptions reports whether a user's subscriptions are selected.
+func (p *Projector) SamplesSubscriptions(user string) bool {
+	return p.selects(configtypes.AnalyticsSubscriptions, p.subscriptionUsers, user)
+}
+
+// SamplesConnection reports whether a user's connection is selected.
+func (p *Projector) SamplesConnection(user string) bool {
+	return p.selects(configtypes.AnalyticsConnections, p.connectionUsers, user)
+}
+
 func (p *Projector) ProjectSubscription(e SubscriptionEvent) (Row, bool) {
 	if !p.accept(configtypes.AnalyticsSubscriptions, p.subscriptionUsers, e.User, e.Time) {
 		return nil, false
@@ -282,11 +311,15 @@ func (p *Projector) ProjectNotification(e NotificationEvent) (Row, bool) {
 }
 
 func (p *Projector) accept(kind string, filter map[string]struct{}, value string, at time.Time) bool {
+	return p.selects(kind, filter, value) && validDateTime(at)
+}
+
+func (p *Projector) selects(kind string, filter map[string]struct{}, value string) bool {
 	if _, enabled := p.enabled[kind]; !enabled {
 		return false
 	}
 	_, matches := filter[value]
-	return (len(filter) == 0 || matches) && validDateTime(at)
+	return len(filter) == 0 || matches
 }
 
 func validDateTime(at time.Time) bool {

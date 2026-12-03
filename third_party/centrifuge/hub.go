@@ -164,6 +164,27 @@ func (h *Hub) Connections() map[string]*Client {
 	return connections
 }
 
+// VisitConnections visits a snapshot of each connection shard in turn. It
+// calls visit outside hub locks and stops when the callback returns false.
+func (h *Hub) VisitConnections(ctx context.Context, visit func(*Client) bool) {
+	for _, shard := range h.connShards {
+		if ctx.Err() != nil {
+			return
+		}
+		for _, c := range shard.allClientsSnapshot() {
+			if ctx.Err() != nil {
+				return
+			}
+			c.mu.RLock()
+			connected := c.status == statusConnected
+			c.mu.RUnlock()
+			if connected && !visit(c) {
+				return
+			}
+		}
+	}
+}
+
 // UserConnections returns all user connections to the current Node.
 func (h *Hub) UserConnections(userID string) map[string]*Client {
 	return h.connShards[index(userID, numHubShards)].userConnections(userID)

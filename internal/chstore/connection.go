@@ -5,8 +5,11 @@ package chstore
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
+	"net"
+	"syscall"
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
@@ -42,11 +45,72 @@ func Open(ctx context.Context, cfg configtypes.ClickHouseAnalytics) (driver.Conn
 			}
 		}
 	}
+	// The driver drains idle connections on Close, but a checked-out native
+	// handshake can otherwise outlive the application's shutdown budget.
+	lifetime, stop := context.WithCancel(context.Background())
+	options.DialContext = poolDialer(lifetime, options)
 	conn, err := clickhouse.Open(&options)
 	if err != nil {
+		stop()
 		return nil, connectionError("open native ClickHouse connection pool", err)
 	}
-	return conn, nil
+	return &nativePool{Conn: conn, stop: stop}, nil
+}
+
+type nativePool struct {
+	driver.Conn
+	stop context.CancelFunc
+}
+
+func (p *nativePool) Close() error {
+	p.stop()
+	return p.Conn.Close()
+}
+
+type poolSocket struct {
+	net.Conn
+	unregister func() bool
+}
+
+func (s *poolSocket) Close() error {
+	s.unregister()
+	return s.Conn.Close()
+}
+
+// SyscallConn preserves the native driver's liveness check on pooled TCP sockets.
+func (s *poolSocket) SyscallConn() (syscall.RawConn, error) {
+	raw, ok := underlyingSocket(s.Conn).(syscall.Conn)
+	if !ok {
+		return nil, errors.ErrUnsupported
+	}
+	return raw.SyscallConn()
+}
+
+func underlyingSocket(conn net.Conn) net.Conn {
+	if secured, ok := conn.(*tls.Conn); ok {
+		return secured.NetConn()
+	}
+	return conn
+}
+
+func poolDialer(lifetime context.Context, options clickhouse.Options) func(context.Context, string) (net.Conn, error) {
+	dialer := &net.Dialer{Timeout: options.DialTimeout}
+	dial := dialer.DialContext
+	if options.TLS != nil {
+		dial = (&tls.Dialer{NetDialer: dialer, Config: options.TLS}).DialContext
+	}
+	return func(ctx context.Context, addr string) (net.Conn, error) {
+		ctx, cancel := context.WithTimeout(ctx, options.DialTimeout)
+		defer cancel()
+		stop := context.AfterFunc(lifetime, cancel)
+		defer stop()
+		conn, err := dial(ctx, "tcp", addr)
+		if err != nil {
+			return nil, err
+		}
+		unregister := context.AfterFunc(lifetime, func() { _ = underlyingSocket(conn).Close() })
+		return &poolSocket{Conn: conn, unregister: unregister}, nil
+	}
 }
 
 func nativeOptions(cfg configtypes.ClickHouseAnalytics) (clickhouse.Options, error) {

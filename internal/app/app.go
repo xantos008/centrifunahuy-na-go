@@ -84,6 +84,8 @@ type App struct {
 	clientHandler        *client.Handler
 	survey               *survey.Caller
 	revocation           *revocation.Manager
+	analyticsExporter    *analytics.Exporter
+	analyticsProjector   *analytics.Projector
 	adminAudit           adminaudit.Store
 	traceHub             *admintrace.Hub
 	snapshots            *adminsnapshot.Storage
@@ -246,8 +248,9 @@ func New(cmd *cobra.Command, configFile string, opts Options) (*App, error) {
 		a.setupProxies,          // 4
 		a.setupNode,             // 5
 		a.setupEngines,          // 6
-		a.setupHandlers,         // 7
-		a.setupServices,         // 8
+		a.setupAnalytics,
+		a.setupHandlers, // 7
+		a.setupServices, // 8
 	}
 	for _, phase := range phases {
 		err := phase()
@@ -554,6 +557,7 @@ func (a *App) setupHandlers() error {
 	if err != nil {
 		return a.fatal(err, "configuring operation rate limits")
 	}
+	processed = a.setupAnalyticsProducers(processed)
 	a.survey = survey.NewCaller(node, cfg.Connections.Enabled)
 	if cfg.Admin.Enabled {
 		a.traceHub = admintrace.New()
@@ -638,14 +642,7 @@ func (a *App) setupServices() error {
 	node := a.node
 
 	var writer adminsnapshot.RowWriter
-	// A snapshot-only deployment already opens and pings its ClickHouse pool.
-	if cfg.ClickHouseAnalytics.Enabled && (!cfg.ClickHouseAnalytics.Snapshots.Enabled || len(cfg.ClickHouseAnalytics.Export.EnabledKinds()) > 0) {
-		store, err := analytics.Open(a.lifecycle.Context(), cfg.ClickHouseAnalytics)
-		if err != nil {
-			return a.fatal(err, "error initializing ClickHouse analytics")
-		}
-		a.lifecycle.OnStop("ClickHouse analytics", func(context.Context) error { return store.Close() })
-	}
+
 	if cfg.ClickHouseAnalytics.Snapshots.Enabled {
 		store, err := adminsnapshot.NewStorage(a.lifecycle.Context(), cfg.Database.PostgreSQL.DSN, cfg.ClickHouseAnalytics)
 		if err != nil {

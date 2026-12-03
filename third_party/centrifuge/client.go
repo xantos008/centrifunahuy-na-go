@@ -530,9 +530,7 @@ func (c *Client) unidirectionalConnect(connectRequest *protocol.ConnectRequest, 
 	}
 	err := c.connectCmd(connectRequest, nil, time.Time{}, nil)
 	if err != nil {
-		if c.node.clientEvents.commandProcessedHandler != nil {
-			c.handleCommandFinished(cmd, protocol.FrameTypeConnect, err, nil, started, "")
-		}
+		c.handleUnidirectionalConnectFinished(cmd, connectRequest, err, started)
 		if errorToDisconnect {
 			d := c.extractUnidirectionalDisconnect(err)
 			go func() { _ = c.close(d) }()
@@ -540,12 +538,19 @@ func (c *Client) unidirectionalConnect(connectRequest *protocol.ConnectRequest, 
 		}
 		return err
 	}
-	if c.node.clientEvents.commandProcessedHandler != nil {
-		c.handleCommandFinished(cmd, protocol.FrameTypeConnect, nil, nil, started, "")
-	}
+	c.handleUnidirectionalConnectFinished(cmd, connectRequest, nil, started)
 	c.triggerConnect()
 	c.scheduleOnConnectTimers()
 	return nil
+}
+
+func (c *Client) handleUnidirectionalConnectFinished(cmd *protocol.Command, req *protocol.ConnectRequest, err error, started time.Time) {
+	if c.node.clientEvents.commandProcessedHandler != nil {
+		c.handleCommandFinished(cmd, protocol.FrameTypeConnect, err, nil, started, "")
+	}
+	if observer := c.node.clientEvents.commandProcessedFallback; cmd == nil && observer != nil {
+		observer(c, newCommandProcessedEvent(&protocol.Command{Id: 1, Connect: req}, err, nil, started))
+	}
 }
 
 func (c *Client) onTimerOp() {
@@ -6460,6 +6465,9 @@ func (c *Client) logWriteInternalErrorFlush(ch string, frameType protocol.FrameT
 	if errors.As(err, &clientErr) {
 		errorReply := &protocol.Reply{Error: clientErr.toProto()}
 		c.writeError(ch, frameType, cmd, errorReply, rw)
+		if observer := c.node.clientEvents.commandProcessedFallback; observer != nil {
+			observer(c, newCommandProcessedEvent(cmd, err, errorReply, started))
+		}
 		return
 	}
 	c.node.logger.log(newErrorLogEntry(err, message, map[string]any{"error": err.Error()}))

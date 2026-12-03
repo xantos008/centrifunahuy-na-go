@@ -28,7 +28,25 @@ Set `CEDRAZEKA_CLICKHOUSE_ANALYTICS_CLICKHOUSE_DSN` to a space-separated list of
 }
 ```
 
-Each of `connections`, `subscriptions`, `operations`, `publications` and `notifications` has its own enable switch and retention. Both analytics and the five exports default to disabled. Step 6.5 supplies projection, schema management and a native batch writer. Mounted realtime producers and background flushing are tracked in step 6.6. [Phase plan](../plan/phase-6.md)
+Each of `connections`, `subscriptions`, `operations`, `publications` and `notifications` has its own enable switch and retention. Both analytics and the five exports default to disabled.
+
+## What gets recorded
+
+Every ten seconds the node samples its connected clients and writes one connection row per selected client and one subscription row per selected client and channel. The sample interval is independent of the database flush interval. Connection rows carry the SDK name and version, transport, protocol, connection start time and latest ping/pong latency in nanoseconds. Short-lived connections can start and finish between samples.
+
+Operation rows record client commands, connection authentication (`connecting`) and established-client disconnects. They carry duration in nanoseconds where available and numeric error or disconnect codes. Channel operations use the resolved channel namespace, including configured patterns. RPC operations use the configured RPC namespace boundary.
+
+A successful local broker publication produces one row on its originating node, independent of subscriber count. The source is `client` for publishes with a client identity and `api` for server-originated publishes. A direct subscribe-stream write uses `subscribe_stream`. Each row includes a generated UUID and payload size. Failed or suppressed broker writes produce no publication row. The notification table and exporter accept projected notification events. The production push producer is scheduled for phase 8.
+
+## Buffering, outages and shutdown
+
+Each enabled export has its own in-memory FIFO and worker. The default `max_buffer_size` is 1,000,000 rows, including the batch waiting for acknowledgment. Every `flush_interval` (default 10 seconds) the worker sends up to `flush_size` rows (default 100,000). A full queue drops the arriving row. Realtime handlers enqueue locally and do not wait for ClickHouse.
+
+The worker retries a failed insert once immediately. If both attempts fail, the batch stays at the head of its queue for the next flush. A lost acknowledgment can produce duplicate rows when an insert is replayed. An abrupt process exit loses rows held only in memory.
+
+Graceful shutdown stops admission and drains pending batches within the remaining `shutdown.timeout`. At expiry the node counts all unacknowledged rows as dropped by export type, reports those counts in the shutdown error and closes the native pool. A server that accepted an insert before its acknowledgment was lost can still contain a row counted as dropped.
+
+Monitor `cedrazeka_clickhouse_analytics_drop_count{type}`, `batch_size_histogram` and `flush_duration_seconds_histogram` under the same prefix. Compatibility mode uses `centrifugo_`. Classic histogram mode also exposes the older summaries `batch_size` and `flush_duration_seconds`. Flush duration measures the full attempt cycle. Successful flushes use `result="ok"` and `retries="1"` or `"2"` for the successful attempt. Failed cycles use `result="error"` and an empty retries label.
 
 ## Provisioning, startup and migration
 

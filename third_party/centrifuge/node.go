@@ -1,3 +1,5 @@
+// Modified by the Cedrazeka authors, 2026. See NOTICE.
+
 package centrifuge
 
 import (
@@ -58,7 +60,8 @@ type Node struct {
 	// shutdownCh is a channel which is closed when node shutdown initiated.
 	shutdownCh chan struct{}
 	// clientEvents to manage event handlers attached to node.
-	clientEvents *eventHub
+	clientEvents       *eventHub
+	onLocalPublication func(LocalPublicationEvent)
 	// logger allows to log throughout library code and proxy log entries to
 	// configured log handler.
 	logger *logger
@@ -927,8 +930,26 @@ func (n *Node) publish(ch string, data []byte, opts ...PublishOption) (PublishRe
 	}
 	if result.Suppressed {
 		n.metrics.incBrokerPublishSuppressed(result.SuppressReason, ch)
+	} else if n.onLocalPublication != nil {
+		event := LocalPublicationEvent{Channel: ch, Size: len(data)}
+		if info := pubOpts.ClientInfo; info != nil {
+			event.ClientID, event.UserID = info.ClientID, info.UserID
+		}
+		n.onLocalPublication(event)
 	}
 	return result, nil
+}
+
+// LocalPublicationEvent describes a successful local broker publication.
+type LocalPublicationEvent struct {
+	Channel, ClientID, UserID string
+	Size                      int
+}
+
+// OnLocalPublication registers an observer before Run. It runs synchronously
+// after the broker accepts a publication, so it must return promptly.
+func (n *Node) OnLocalPublication(handler func(LocalPublicationEvent)) {
+	n.onLocalPublication = handler
 }
 
 // PublishResult returned from Publish operation.
@@ -2075,13 +2096,14 @@ func (n *Node) OnNodeInfoSend(handler NodeInfoSendHandler) {
 // All eventHub methods are not goroutine-safe and supposed
 // to be called once before Node Run called.
 type eventHub struct {
-	connectingHandler       ConnectingHandler
-	connectHandler          ConnectHandler
-	transportWriteHandler   TransportWriteHandler
-	commandReadHandler      CommandReadHandler
-	commandProcessedHandler CommandProcessedHandler
-	cacheEmptyHandler       CacheEmptyHandler
-	sharedPollHandler       SharedPollHandler
+	connectingHandler        ConnectingHandler
+	connectHandler           ConnectHandler
+	transportWriteHandler    TransportWriteHandler
+	commandReadHandler       CommandReadHandler
+	commandProcessedHandler  CommandProcessedHandler
+	commandProcessedFallback CommandProcessedHandler
+	cacheEmptyHandler        CacheEmptyHandler
+	sharedPollHandler        SharedPollHandler
 }
 
 // OnConnecting allows setting ConnectingHandler.
@@ -2112,6 +2134,12 @@ func (n *Node) OnCommandRead(handler CommandReadHandler) {
 // OnCommandProcessed allows setting CommandProcessedHandler. This should be done before Node.Run called.
 func (n *Node) OnCommandProcessed(handler CommandProcessedHandler) {
 	n.clientEvents.commandProcessedHandler = handler
+}
+
+// OnCommandProcessedFallback observes terminal command metadata omitted by
+// OnCommandProcessed. Register it before Run along with OnCommandProcessed.
+func (n *Node) OnCommandProcessedFallback(handler CommandProcessedHandler) {
+	n.clientEvents.commandProcessedFallback = handler
 }
 
 // OnCacheEmpty allows setting CacheEmptyHandler.
