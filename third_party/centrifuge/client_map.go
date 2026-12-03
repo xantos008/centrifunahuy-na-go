@@ -1,3 +1,5 @@
+// Modified by the Cedrazeka authors, 2026. See NOTICE.
+
 package centrifuge
 
 import (
@@ -1141,7 +1143,7 @@ func (c *Client) handleMapTransitionToLive(
 	if subscribingCh != nil {
 		close(subscribingCh)
 	}
-	c.handleCommandFinished(cmd, protocol.FrameTypeSubscribe, nil, protoReply, started, "")
+	c.handleCommandFinished(cmd, protocol.FrameTypeSubscribe, nil, protoReply, started, channel)
 	c.releaseSubscribeCommandReply(protoReply)
 	c.node.metrics.incActionCount(params.metricsAction, channel)
 	if params.isRecovery && req.Recover {
@@ -1692,7 +1694,7 @@ func (c *Client) writeMapSubscribeReply(
 		return ErrorInternal
 	}
 	c.writeEncodedCommandReply(channel, protocol.FrameTypeSubscribe, cmd, protoReply, rw)
-	c.handleCommandFinished(cmd, protocol.FrameTypeSubscribe, nil, protoReply, started, "")
+	c.handleCommandFinished(cmd, protocol.FrameTypeSubscribe, nil, protoReply, started, channel)
 	c.releaseSubscribeCommandReply(protoReply)
 	return nil
 }

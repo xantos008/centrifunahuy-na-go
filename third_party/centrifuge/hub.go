@@ -1,3 +1,5 @@
+// Modified by the Cedrazeka authors, 2026. See NOTICE.
+
 package centrifuge
 
 import (
@@ -784,6 +786,8 @@ type subInfo struct {
 	// entry — which is how hub routing stays consistent with c.channels without
 	// holding a lock across both.
 	subGen uint64
+	// The inflight series keeps its namespace for this entry's lifetime.
+	metricNamespace string
 }
 
 type subShard struct {
@@ -838,14 +842,17 @@ func (s *subShard) addSub(ch string, sub subInfo) (int64, bool, error) {
 			s.mapChannels[ch] = true
 		}
 	}
-	if _, exists := s.subs[ch][uid]; !exists {
+	if previous, exists := s.subs[ch][uid]; exists {
+		sub.metricNamespace = previous.metricNamespace
+	} else {
 		s.numSubs++
 		// Inflight is co-located with numSubs (same condition) so the two stay in
 		// lockstep. Doing it here, rather than unconditionally in addSubscription,
 		// avoids over-counting when a resubscribe overwrites an existing
 		// client+channel entry (no new subscription) — its stale generation's
 		// removeSub is a no-op that never Dec's, which would otherwise drift.
-		baseLabels := []string{sub.client.metricName, s.metrics.getChannelNamespaceLabel(ch)}
+		sub.metricNamespace = s.metrics.getChannelNamespaceLabel(ch)
+		baseLabels := []string{sub.client.metricName, sub.metricNamespace}
 		s.metrics.subscriptionsInflight.WithLabelValues(s.metrics.appendClientLabels(baseLabels, sub.client)...).Inc()
 	}
 	s.subs[ch][uid] = sub
@@ -946,7 +953,7 @@ func (s *subShard) removeSub(ch string, c *Client, subGen uint64) (bool, bool, b
 	s.numSubs--
 	// Mirror of the Inc in addSub — only when a subscription is actually removed
 	// (matched generation), so a stale-generation removeSub does not Dec.
-	baseLabels := []string{c.metricName, s.metrics.getChannelNamespaceLabel(ch)}
+	baseLabels := []string{c.metricName, sub.metricNamespace}
 	s.metrics.subscriptionsInflight.WithLabelValues(s.metrics.appendClientLabels(baseLabels, c)...).Dec()
 
 	// clean up subs map if it's needed.

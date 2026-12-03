@@ -39,3 +39,5 @@ require (
 	golang.org/x/text v0.44.0 // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20261118221215-c8830f628b3f // indirect
 )
+
+replace github.com/centrifugal/centrifuge => ../../third_party/centrifuge

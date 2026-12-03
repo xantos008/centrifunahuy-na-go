@@ -14,6 +14,7 @@ import (
 	"github.com/xantos008/centrifunahuy-na-go/internal/configtypes"
 	"github.com/xantos008/centrifunahuy-na-go/internal/pro/channelcel"
 	"github.com/xantos008/centrifunahuy-na-go/internal/pro/channelpattern"
+	"github.com/xantos008/centrifunahuy-na-go/internal/pro/metriclabels"
 	"github.com/xantos008/centrifunahuy-na-go/internal/tools"
 
 	"github.com/centrifugal/centrifuge"
@@ -27,6 +28,9 @@ func (c Config) Validate() error {
 }
 
 func (c *Config) prepareValidated() error {
+	if err := metriclabels.ValidateKeys(c.Prometheus.ClientLabels); err != nil {
+		return err
+	}
 	if err := c.validateRateLimits(); err != nil {
 		return err
 	}

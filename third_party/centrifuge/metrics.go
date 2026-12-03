@@ -1,3 +1,5 @@
+// Modified by the Cedrazeka authors, 2026. See NOTICE.
+
 package centrifuge
 
 import (
@@ -265,6 +267,10 @@ func (m *metrics) getOrCreateClientLabelCombinationFromLabels(labels map[string]
 		return nil
 	}
 
+	if m.config.GetClientMetricLabels != nil {
+		labels = m.config.GetClientMetricLabels(labels)
+	}
+
 	// Build cache key directly from the map to check if it's already cached
 	cacheKey := buildClientLabelsCacheKeyFromMap(m.config.ClientLabels, labels)
 
@@ -323,11 +329,10 @@ func (m *metrics) extractClientLabelValues(c *Client) []string {
 		return combo.labelValues
 	}
 
-	// Fallback: client doesn't have combination cached (e.g., in tests)
-	// Build label values directly from client.labels map
-	// Note: c.labels is set once during connect and never modified, so safe to read without lock
 	values := make([]string, len(m.config.ClientLabels))
-	if c.labels != nil {
+	// Before registration, no projected tuple exists. Keep these observations
+	// on the empty tuple instead of admitting raw labels or spending the budget.
+	if m.config.GetClientMetricLabels == nil && c.labels != nil {
 		for i, label := range m.config.ClientLabels {
 			values[i] = c.labels[label]
 		}

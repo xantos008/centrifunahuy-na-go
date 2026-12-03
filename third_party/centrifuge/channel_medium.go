@@ -1,3 +1,5 @@
+// Modified by the Cedrazeka authors, 2026 (gofmt). See NOTICE.
+
 package centrifuge
 
 import (
@@ -50,7 +52,6 @@ type ChannelMediumOptions struct {
 func (o ChannelMediumOptions) isMediumEnabled() bool {
 	return o.SharedPositionSync || o.KeepLatestPublication || o.enableQueue || o.broadcastDelay > 0
 }
-
 
 // channelMedium is initialized when first subscriber comes into channel, and dropped as soon as last
 // subscriber leaves the channel on the Node.

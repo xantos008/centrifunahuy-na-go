@@ -366,6 +366,7 @@ type UsageStats struct {
 }
 
 type Prometheus struct {
+	ClientLabels                  []string `mapstructure:"client_labels" json:"client_labels" envconfig:"client_labels" yaml:"client_labels" toml:"client_labels" doc:"Trusted low-cardinality connection label keys exported as bounded app_* metric dimensions."`
 	AdditionalClientNames         []string `mapstructure:"additional_client_names" json:"additional_client_names" envconfig:"additional_client_names" yaml:"additional_client_names" toml:"additional_client_names" doc:"Additional SDK names that may appear in the client_name metric label."`
 	ExposeTransportAcceptProtocol bool     `mapstructure:"expose_transport_accept_protocol" json:"expose_transport_accept_protocol" envconfig:"expose_transport_accept_protocol" yaml:"expose_transport_accept_protocol" toml:"expose_transport_accept_protocol" doc:"Populates the accept_protocol label on accepted and inflight client connection metrics."`
 	ChannelNamespaceResolution    bool     `mapstructure:"channel_namespace_resolution" json:"channel_namespace_resolution" envconfig:"channel_namespace_resolution" yaml:"channel_namespace_resolution" toml:"channel_namespace_resolution" doc:"Resolves channel namespaces in metric labels."`

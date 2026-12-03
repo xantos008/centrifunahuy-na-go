@@ -5842,7 +5842,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-github.com/centrifugal/centrifuge v0.40.2-0.20261031074606-ae446d43faf0 (MIT)
+github.com/centrifugal/centrifuge v0.40.2-0.20261031074606-ae446d43faf0 => ./third_party/centrifuge (MIT)
 ==============================================================================
 
 MIT License

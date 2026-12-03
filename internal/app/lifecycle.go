@@ -872,8 +872,9 @@ func reloadConfig(
 		return errors.New("operation rate limits and metric namespace resolution require a restart")
 	}
 	if old.Prometheus.ExposeTransportAcceptProtocol != newCfg.Prometheus.ExposeTransportAcceptProtocol ||
-		!slices.Equal(old.Prometheus.AdditionalClientNames, newCfg.Prometheus.AdditionalClientNames) {
-		return errors.New("client name and transport protocol metric dimensions require a restart")
+		!slices.Equal(old.Prometheus.AdditionalClientNames, newCfg.Prometheus.AdditionalClientNames) ||
+		!slices.Equal(old.Prometheus.ClientLabels, newCfg.Prometheus.ClientLabels) {
+		return errors.New("client metric dimensions require a restart")
 	}
 	if err := checkUserStatusReload(old, &newCfg); err != nil {
 		return err

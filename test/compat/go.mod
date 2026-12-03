@@ -48,3 +48,5 @@ require (
 )
 
 replace github.com/xantos008/centrifunahuy-na-go => ../..
+
+replace github.com/centrifugal/centrifuge => ../../third_party/centrifuge

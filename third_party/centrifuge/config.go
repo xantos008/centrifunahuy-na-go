@@ -1,3 +1,5 @@
+// Modified by the Cedrazeka authors, 2026. See NOTICE.
+
 package centrifuge
 
 import (
@@ -454,6 +456,10 @@ type MetricsConfig struct {
 	// If empty (the default), client labels are disabled and there is no
 	// overhead on the metric emission path.
 	ClientLabels []string
+	// GetClientMetricLabels optionally projects application labels before the
+	// per-node metrics caches see them. Called once at connection registration.
+	// The callback must be concurrency-safe and leave the input map unchanged.
+	GetClientMetricLabels func(map[string]string) map[string]string
 	// EnableNativeHistograms switches every Histogram instrument in the
 	// package to Prometheus native (sparse, exponential) schema with no
 	// explicit buckets exposed, and stops exposing the legacy Summary

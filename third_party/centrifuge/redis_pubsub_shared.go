@@ -1,3 +1,5 @@
+// Modified by the Cedrazeka authors, 2026 (gofmt). See NOTICE.
+
 package centrifuge
 
 import (
@@ -555,4 +557,3 @@ func runPubSubLoop(
 		}
 	}
 }
-

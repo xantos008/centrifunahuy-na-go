@@ -51,6 +51,13 @@ Status values:
 | KD-24 | Labels | Size limits undocumented (PRO-OQ-15) | Optional `client.label_limits` caps on final count and decoded key/value byte lengths. Each defaults to zero (disabled) per the project owner. | implemented (EXT-10) |
 | KD-25 | gRPC server API | No auth by default | Same default (compatibility), plus a startup WARN when exposed without a key | proposed |
 | KD-26 | gRPC server reflection | Describes `centrifugal.centrifugo.api.CentrifugoApi` | In default mode the API service is `cedrazeka.api.v1.Api`, but reflection still describes only the upstream name; `grpcurl` by our name needs `api/proto/cedrazeka/api.proto` | accepted (limitation; ADR-0022), revisit in phase 9 |
+| KD-27 | Prometheus client-label budgets | The public PRO guide advises trusted, finite value sets and defines `app_*` names and empty values. It leaves numeric limits and overflow semantics unspecified. | Cedrazeka validates up to four keys, admits 16 safe values per key and admits 64 nonempty tuples per process. Overflow uses `other` and preserves empty values. These limits apply to metric export. [Operator settings](../operations/connection-metrics.md#client-labels) | accepted ([ADR-0038](../architecture/adr/0038-bounded-metric-dimensions.md)) |
+
+## Observability behavior
+
+| ID | Upstream observation | Cedrazeka behavior | Status |
+|---|---|---|---|
+| KD-28 | The OSS library at the pinned revision omits the channel from successful subscribe timing and resolves the namespace again during inflight subscription removal. The public PRO guide specifies opt-in namespace resolution. | Successful stream and map client subscribe timing includes the channel namespace when enabled. Each inflight subscription decrements the same namespace series that recorded its increment, including across routing reloads. [Namespace rules](../operations/namespace-metrics.md) | accepted ([ADR-0038](../architecture/adr/0038-bounded-metric-dimensions.md)) |
 
 ## Extensions (additive, off by default or invisible to compatible clients)
 
