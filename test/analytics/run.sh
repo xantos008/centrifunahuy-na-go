@@ -70,4 +70,7 @@ run_snapshots "$CEDRAZEKA_ANALYTICS_TEST_CLICKHOUSE" "$CEDRAZEKA_ANALYTICS_TEST_
 "${compose[@]}" exec -T postgres psql --set ON_ERROR_STOP=1 -U postgres -d snapshots \
     < internal/adminsnapshot/storage_postgres_schema.sql
 go test -tags=integration -count=1 -v ./internal/analytics
-go test -tags=integration -count=1 -v ./internal/app -run '^TestAnalyticsApp(Startup|Delivery|OutageRecovery|ShutdownDeadline|Dashboard)$'
+go test -tags=integration -count=1 -v ./internal/app -run '^(TestAnalyticsApp(Startup|Delivery|OutageRecovery|ShutdownDeadline|Dashboard)|TestObservabilityExitMetricFixtures)$'
+if [[ ${CEDRAZEKA_OBSERVABILITY_MEASURE_TRAFFIC:-} == 1 ]]; then
+    go test -tags=integration -count=3 -v ./internal/app -run '^TestObservabilityExitTraffic$'
+fi

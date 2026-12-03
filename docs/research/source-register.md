@@ -257,3 +257,7 @@ The public analytics guide defines per-export row and batch limits, one immediat
 ## Step 6.7 sources checked on 2026-12-03
 
 The public admin guide describes the trend catalog, four leaderboards, user and channel explorers and the experimental recorder. Its recorder uses browser-local time and exports UTC timestamps. The guide specifies export dependencies and retention gaps. Cedrazeka owns the query and CSV routes, opt-in recorder switch and access controls. [Pinned dashboard guide](https://github.com/centrifugal/centrifugal.dev/blob/69da71466274f741bfe924bbf4a62a9124ec5776/docs/pro/admin_ui.md#analytics-dashboards) · [Pinned export guide](https://github.com/centrifugal/centrifugal.dev/blob/69da71466274f741bfe924bbf4a62a9124ec5776/docs/pro/analytics.md)
+
+## Step 6.8 sources checked on 2026-12-04
+
+The pinned metric reference defines the channel state queue lag as a gauge in milliseconds with queue name and partition dimensions. It distinguishes client command limits from the distributed limiter and identifies the ClickHouse flush, batch and drop families. The Cedrazeka dashboard and alert thresholds are local operator assets. [Pinned PRO metric reference](https://github.com/centrifugal/centrifugal.dev/blob/69da71466274f741bfe924bbf4a62a9124ec5776/docs/pro/observability_enhancements.md#pro-metrics-reference) · [Channel state hook](https://github.com/centrifugal/centrifugal.dev/blob/69da71466274f741bfe924bbf4a62a9124ec5776/docs/pro/event_hooks.md#channel-state-events)

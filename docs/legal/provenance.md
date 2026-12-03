@@ -110,6 +110,7 @@ Bun locks the exact versions in `web/admin/bun.lock`. Vite emits the licenses of
 | `third_party/centrifuge/{client,hub,node}.go` | Visit active local clients one hub shard at a time, observe locally accepted broker publications, and supply command metadata for unidirectional connects and typed command errors. | 6.6 | PRO-03.02, ADR-0012 |
 | `internal/app/{app,mux}.go`, `internal/client/handler.go`, `internal/config/container.go`, `internal/proxy/subscribe_stream_handler.go` | Mount optional analytics event producers, select handshake headers, capture client SDK identity, resolve RPC namespaces from the current configuration, and observe direct subscribe stream writes. | 6.6 | PRO-03.02, PRO-03.06, ADR-0012 |
 | `internal/app/{app,mux}.go` | Mount deployment-scoped analytics reads on the admin router. Cedrazeka owns the query engine, recorder flag, authorization, console and export formats. | 6.7 | PRO-03.08–09, ADR-0012, ADR-0025 |
+| `.github/workflows/test.yml`, `Makefile` | Exercise Redis state-queue observations and alert rules in CI. Allow the full differential and golden scenario packages 20 minutes for the accumulated lifecycle waits. | 6.8 | PRO-09.10–11 |
 
 ## 4. Attribution files to create at import
 

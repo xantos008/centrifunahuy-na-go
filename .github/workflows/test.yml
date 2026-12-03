@@ -136,6 +136,8 @@ jobs:
           docker compose up -d --wait
 
       - name: Integration tests
+        env:
+          CEDRAZEKA_TEST_STATE_REDIS_PORT: "6379"
         run: make test-integration TEST_PACKAGES="${{ steps.packages.outputs.integration }}"
 
   analytics:
@@ -151,6 +153,11 @@ jobs:
           cache-dependency-path: go.sum
       - name: Test native TLS, migration, privacy and two-shard storage
         run: bash test/analytics/run.sh
+      - name: Check observability alert rules in both naming modes
+        run: |
+          docker run --rm --entrypoint /bin/promtool -v "$PWD:/repo:ro" \
+            prom/prometheus:v3.5.0@sha256:63805ebb8d2b3920190daf1cb14a60871b16fd38bed42b857a3182bc621f4996 \
+            test rules /repo/test/observability/alerts.test.yml
 
   compat:
     name: Compatibility suite, profile ${{ matrix.profile }} (ref centrifugo v6.10.3 vs sut)

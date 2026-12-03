@@ -8,9 +8,12 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
+	"strconv"
 	"time"
 
 	"github.com/centrifugal/centrifuge"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/xantos008/centrifunahuy-na-go/internal/brand"
 	"github.com/xantos008/centrifunahuy-na-go/internal/config"
 	"github.com/xantos008/centrifunahuy-na-go/internal/configtypes"
 	"github.com/xantos008/centrifunahuy-na-go/internal/metrics"
@@ -37,7 +40,23 @@ func (a *App) configureChannelState(fallback centrifuge.PresenceManager) (centri
 	summary := metrics.ProxyCallDurationSummary.WithLabelValues(labels...)
 	histogram := metrics.ProxyCallDurationHistogram.WithLabelValues(labels...)
 	failures := metrics.ProxyCallErrorCount.WithLabelValues(labels...)
+	lag := prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Namespace: brand.Ident(), Name: "channel_state_events_queue_consuming_lag_milliseconds",
+		Help:        "Age in milliseconds of the oldest queued channel state event at the last Redis poll.",
+		ConstLabels: prometheus.Labels{"name": config.DefaultProxyName},
+	}, []string{"partition"})
+	if err := a.metricsRegistry.Register(lag); err != nil {
+		return nil, fmt.Errorf("register channel state queue metric: %w", err)
+	}
 	manager, err := channelstate.New(channelstate.Options{
+		ObserveQueueLag: func(partition int, milliseconds int64, available bool) {
+			label := strconv.Itoa(partition)
+			if available {
+				lag.WithLabelValues(label).Set(float64(milliseconds))
+			} else {
+				lag.DeleteLabelValues(label)
+			}
+		},
 		Redis:        presence.Redis,
 		Prefix:       presence.Prefix,
 		TTL:          presence.PresenceTTL.ToDuration(),

@@ -23,6 +23,8 @@ import (
 )
 
 type Options struct {
+	// ObserveQueueLag receives Redis observations from the partition consumer.
+	ObserveQueueLag   func(partition int, milliseconds int64, available bool)
 	Redis             configtypes.Redis
 	Prefix            string
 	TTL, VacatedDelay time.Duration
@@ -39,6 +41,7 @@ const queueLimit = 4096
 const batchSize = 64
 
 type partition struct {
+	index int
 	shard *redisshard.RedisShard
 	key   string
 }
@@ -76,7 +79,7 @@ func New(opts Options) (*Manager, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	m := &Manager{opts: opts, shards: shards, ctx: ctx, cancel: cancel, presence: rueidis.NewLuaScriptNoSha(presenceSource)}
 	for i := range opts.Partitions {
-		m.parts = append(m.parts, partition{shard: shards[i%len(shards)], key: fmt.Sprintf("%s.channel_state.{cs%d}.", opts.Prefix, i)})
+		m.parts = append(m.parts, partition{index: i, shard: shards[i%len(shards)], key: fmt.Sprintf("%s.channel_state.{cs%d}.", opts.Prefix, i)})
 	}
 	return m, nil
 }

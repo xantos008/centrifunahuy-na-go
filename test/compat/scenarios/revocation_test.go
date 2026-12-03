@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/centrifugal/protocol"
 	h "github.com/xantos008/centrifunahuy-na-go/test/compat/harness"
 )
 
@@ -151,7 +152,7 @@ func awaitRevocationReconciliation(t *testing.T, s *h.Session, rule string, enfo
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("%s did not enforce the recovered %s", s.Target.Name, rule)
+			t.Fatalf("%s did not reach %s after reconciliation", s.Target.Name, rule)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
@@ -187,6 +188,26 @@ func withRevocationStores(t *testing.T, check func(*testing.T, *h.Session, *h.Se
 					t.Fatal(err)
 				}
 				awaitRevocationCluster(t, s)
+				if store.name != "memory" {
+					// After a database restart cluster membership can recover
+					// before this node reloads its revocation state.
+					token := revocationToken(s.Ch("revoke-ready"), "", "", 0)
+					awaitRevocationReconciliation(t, s, "persistent store readiness", func(probe *h.Session) bool {
+						ws := beginRevocationConnect(probe, token)
+						defer ws.Close()
+						ws.Next()
+						events := probe.Transcript().Events
+						event := events[len(events)-1]
+						if event.Kind == "ws_close" && event.Code == 3004 {
+							return false
+						}
+						var reply protocol.Reply
+						if event.Kind != "ws_recv" || json.Unmarshal(event.Body, &reply) != nil || reply.GetConnect().GetClient() == "" {
+							t.Fatalf("%s: unexpected response to readiness connect (event %s, code %d)", s.Target.Name, event.Kind, event.Code)
+						}
+						return true
+					})
+				}
 			}
 			check(t, a, b)
 		})

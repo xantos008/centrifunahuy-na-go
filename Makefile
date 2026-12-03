@@ -45,6 +45,8 @@ local-deps:
 # Golden files are re-recorded only for the scenarios named in COMPAT_RECORD.
 COMPAT_GOARCH ?= $(shell go env GOARCH)
 PROFILE ?= m
+# Full Redis differential runs include sequential reconnect, expiry and restart cases.
+COMPAT_TEST_TIMEOUT ?= 20m
 COMPAT_PROFILES ?= m r r-opt r-lists rs rc rsh n n-raw p p-notify cloud kafka
 COMPAT_ENV = COMPAT_PROFILE=$(PROFILE)
 COMPAT_COMPOSE = cd test/compat && $(COMPAT_ENV) docker compose --profile $(PROFILE)
@@ -76,10 +78,10 @@ ifeq ($(PROFILE),rsh)
 endif
 
 compat:
-	cd test/compat && $(COMPAT_ENV) COMPAT_MODE=diff go test -count=1 ./...
+	cd test/compat && $(COMPAT_ENV) COMPAT_MODE=diff go test -timeout=$(COMPAT_TEST_TIMEOUT) -count=1 ./...
 
 compat-golden:
-	cd test/compat && $(COMPAT_ENV) COMPAT_MODE=golden go test -count=1 ./scenarios/
+	cd test/compat && $(COMPAT_ENV) COMPAT_MODE=golden go test -timeout=$(COMPAT_TEST_TIMEOUT) -count=1 ./scenarios/
 
 compat-record:
 	@test -n "$(COMPAT_RECORD)" || { echo "COMPAT_RECORD=<scenario>[,…] is required: golden files are never re-recorded wholesale"; exit 1; }

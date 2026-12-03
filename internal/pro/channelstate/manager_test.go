@@ -178,3 +178,38 @@ func TestStateRedisQueueBound(t *testing.T) {
 	require.Len(t, oldest, 1)
 	require.Equal(t, "2", oldest[0].FieldValues["channel"])
 }
+
+func TestStateRedisLagObservation(t *testing.T) {
+	opts := redisOptions(t)
+	var lag int64
+	var available bool
+	opts.ObserveQueueLag = func(partition int, milliseconds int64, ok bool) {
+		require.Zero(t, partition)
+		lag, available = milliseconds, ok
+	}
+	m := testManager(t, opts)
+	p := m.parts[0]
+	// Give the stream entry a known age and an unrelated logical event time.
+	seed := rueidis.NewLuaScriptNoSha(`
+local clock = redis.call('TIME')
+local now = tonumber(clock[1]) * 1000 + math.floor(tonumber(clock[2]) / 1000)
+return redis.call('XADD', KEYS[1], string.format('%.0f-0', now - 2500),
+    'channel', 'state:test', 'type', 'vacated', 'ms', '1')`)
+	require.NoError(t, p.exec(t.Context(), seed, []string{p.key + "events"}, nil).Error())
+	count, err := m.process(t.Context(), p)
+	require.NoError(t, err)
+	require.Equal(t, 1, count)
+	require.True(t, available)
+	require.GreaterOrEqual(t, lag, int64(2500))
+	require.Less(t, lag, time.Hour.Milliseconds())
+	count, err = m.process(t.Context(), p)
+	require.NoError(t, err)
+	require.Zero(t, count)
+	require.True(t, available)
+	require.Zero(t, lag)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err = m.process(ctx, p)
+	require.Error(t, err)
+	require.False(t, available)
+}

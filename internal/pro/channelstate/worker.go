@@ -73,7 +73,11 @@ func (m *Manager) process(ctx context.Context, p partition) (int, error) {
 	lease := rand.Text()
 	keys := []string{p.key + "due", p.key + "events", p.key + "lease", p.key + "retry"}
 	leaseMS := strconv.FormatInt(leaseTime.Milliseconds(), 10)
-	rows, err := p.exec(ctx, claimBatch, keys, []string{lease, leaseMS, strconv.Itoa(batchSize), strconv.Itoa(queueLimit)}).AsXRange()
+	reply := p.exec(ctx, claimBatch, keys, []string{lease, leaseMS, strconv.Itoa(batchSize), strconv.Itoa(queueLimit)})
+	lag, rows, err := parseClaim(reply)
+	if observe := m.opts.ObserveQueueLag; observe != nil {
+		observe(p.index, lag, err == nil)
+	}
 	if err != nil || len(rows) == 0 {
 		return 0, err
 	}
@@ -117,4 +121,20 @@ func (m *Manager) process(ctx context.Context, p partition) (int, error) {
 	args := append([]string{lease, status, strconv.Itoa(jitter)}, ids...)
 	err = p.exec(ctx, finishBatch, []string{keys[1], keys[2], keys[3], p.key + "failures"}, args).Error()
 	return len(rows), errors.Join(notifyErr, err)
+}
+
+func parseClaim(reply rueidis.RedisResult) (int64, []rueidis.XRangeEntry, error) {
+	parts, err := reply.ToArray()
+	if err != nil {
+		return 0, nil, err
+	}
+	if len(parts) != 2 {
+		return 0, nil, errors.New("invalid channel state claim")
+	}
+	lag, err := parts[0].ToInt64()
+	if err != nil || lag < 0 {
+		return 0, nil, errors.New("invalid channel state queue lag")
+	}
+	rows, err := parts[1].AsXRange()
+	return lag, rows, err
 }

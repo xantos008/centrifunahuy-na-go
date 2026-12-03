@@ -113,8 +113,63 @@ A headless Chrome session signed in to the mounted console under a custom handle
 
 Both memory compatibility modes passed the prior inventory of 54 scenarios and the HTTP/2 WebSocket regression. The disposable analytics suite passed with and without the Go race detector. Project and integration-tagged lint, vet, unit and scoped race tests, frontend type and format checks and production build, both strict CLI naming modes, vulnerability scans and license verification passed. The strict JSON decoder fuzz target completed 83,581 executions in 30 seconds. [CI analytics runner](../../test/analytics/run.sh)
 
+## Step 6.8 progress
+
+The Redis state worker now samples the age of the oldest queued event in the same operation that sweeps and claims the partition. Two mounted servers, one per naming mode, each exposed two partition series: a failed HTTP hook left the affected partition above 500 ms, the other stayed at zero, and delivery after recovery returned both to zero. A Redis regression exercises distinct queue and event timestamps and an unavailable read. CI exercises the Redis test through the mounted app and the ClickHouse job evaluates the Prometheus rules. [Producer inventory and dependencies](../operations/observability-families.md) · [Monitoring setup, dashboard and alerts](../../misc/observability/README.md)
+
+The cardinality workload reached 130 authenticated WebSocket clients subscribed while exercising successful commands, rejected subscriptions, enforced and dry-run limits, and a ClickHouse outage. It supplied unique SDK names, versions, users, channels, request IDs and tokens. Two permitted client label keys admitted 64 ordinary tuples, one overflow tuple and one empty tuple. The following counts are logical label sets per family, excluding classic bucket and quantile expansion. The mounted Prometheus response and the OTLP collection agreed in both naming modes. The fixture scanned the serialized exports for private values and generated client IDs and all 130 JWTs, and checked the OTLP service name and node instance ID. [Workload and assertions](../../internal/app/observability_exit_integration_test.go)
+
+| Family suffix (each listed family measured separately) | Workload bound | Observed |
+|---|---:|---:|
+| `client_{connections,subscriptions}_{accepted,inflight}` | 66 | 66 |
+| `client_command_duration_seconds_histogram` and classic summary | 279 | 277 |
+| `client_num_reply_errors` | 68 | 68 |
+| `transport_messages_received`, `transport_messages_received_size` | 266 | 266 |
+| `transport_messages_sent`, `transport_messages_sent_size` | 332 | 332 |
+| `node_messages_{sent,received}_count` | 5 | 5 |
+| `node_pub_sub_lag_seconds`, `node_broadcast_duration_seconds` | 1 | 1 |
+| `rate_limit_client_over_limit_count` | 4 | 4 |
+| `clickhouse_analytics_drop_count`, `clickhouse_analytics_batch_size_histogram` and classic batch summary | 1 | 1 |
+| `clickhouse_analytics_flush_duration_seconds_histogram` and classic flush summary | 3 | 2 |
+| `channel_state_events_queue_consuming_lag_milliseconds` (separate two-partition Redis scrape) | 2 | 2 |
+
+The four naming/encoding combinations used classic text or native protobuf on the mounted scrape endpoint and a local OTLP HTTP/protobuf receiver. Enabling native histograms removed the deprecated summaries. In the default-name classic fixture, two successive snapshots showed 120 and 242 drops, and one and two enforced RPC hits. After recovery, the exporter delivered the retained publications. [Fixture instructions](../../test/observability/README.md)
+
+Grafana 12.0.2 rendered all 13 panels for each product name in both classic and native histogram modes. Prometheus 3.5.0 replayed successive real server scrapes. The four active selections returned positive samples, and the two missing-target selections showed zero availability with empty producer panels. The verifier exercised 14 queries across all six selections and all five loaded alert expressions. Promtool also verified alert hold times, dry-run isolation, missing inputs and inter-deployment isolation. [Grafana and Prometheus reproduction](../../test/observability/README.md)
+
+### Realtime traffic with both exporters under load
+
+Four loopback WebSocket clients on the memory broker each published 4,096 messages, one outstanding at a time, after two warm-up windows of 1,024 total publishes each. Each sample includes the publish acknowledgement and the subscriber's receipt of the payload. The same Apple M3 Pro, Go 1.27.4 (darwin/arm64), `GOMAXPROCS=4` and ClickHouse 25.8.33.6 were used in all three modes. Enabled runs used 8,192-row queues, 4,096-row batches, 25 ms flush intervals for operations and publications, and 100 ms OTLP collection. Each cell gives the median of three runs. [Reproducible opt-in traffic measurement](../../internal/app/observability_traffic_integration_test.go)
+
+| Exporters | Publishes/s (range) | p50 / p95 / p99 round trip, µs | Bytes / allocations per publish |
+|---|---:|---:|---:|
+| Disabled | 39,838 (28,359–44,700) | 87 / 192 / 322 | 3,190 / 30.02 |
+| Healthy | 28,852 (21,947–31,312) | 114 / 298 / 636 | 10,242 / 79.36 |
+| ClickHouse and OTLP unavailable | 26,141 (17,471–27,517) | 123 / 299 / 681 | 5,160 / 53.77 |
+
+All realtime publishes received both replies. The healthy exporter stored 18,432 publications including warm-up. With ClickHouse connections refused and OTLP returning HTTP 503, 9,216 publications were accounted for as drops and 9,216 were present after recovery. Allocation measurements include the Go client driver, server, proxy and local OTLP receiver. ClickHouse ran in a separate process. These short runs shared the development host with other verification work.
+
+The CI unit package group, scoped race tests, root and compatibility-module vet, integration-tagged app vet and project lint passed. Both vulnerability scans reported zero findings, the upstream pin check returned no advisory, and license verification passed. `FuzzConnectLabelValue` completed 499,051 executions in 30 seconds. The isolated ClickHouse/PostgreSQL suite passed in ordinary and race builds, including analytics dashboard, storage migration, shutdown and snapshot coexistence. The Redis integration also passed with the race detector. [Analytics runner](../../test/analytics/run.sh) · [Redis regression](../../internal/pro/channelstate/manager_test.go)
+
+The pinned library integration suite matched all 1,531 baseline results (1,526 passes and five expected skips). During an earlier run alongside the load and race suites, a timing test measured a 565 ms ping gap against a 400 ms limit. It passed three standalone repetitions and then the complete isolated rerun with the original threshold. [Library baseline](../testing/baseline-library-tests.md)
+
+The Redis profile includes sequential expiry, restart, recovery and proxy deadline scenarios. Its first differential run reached the last applicable case as Go's default ten-minute package timer expired. The compatibility targets now allow 20 minutes for a complete package. After a broker restart, a node can report both cluster members while its persistent revocation state is still reloading. The fixture checks that a valid test user can connect to each persistent-store node before the first assertion, retrying only the temporary 3004 close within the existing reconciliation deadline. The four affected PostgreSQL scenarios passed separately in both modes. [Compatibility targets](../../Makefile) · [Revocation fixture](../../test/compat/scenarios/revocation_test.go)
+
 ## Phase exit
 
 Run the inherited compatibility groups affected by instrumentation in differential and golden modes. Include the memory profile and the applicable transport profiles for transport acceptance changes. Capture scrapes and local OTLP output in both naming modes under a high-cardinality workload. Record each family tested, its configured series budget, the observed bound and the credential redaction results. Compare analytics and metrics disabled, enabled and under an exporter outage on the same workload and runtime. Record latency, throughput, allocations and concurrency settings.
 
 Exercise ClickHouse failure and recovery under sustained realtime traffic and across the startup, flush and shutdown boundaries. Include standalone and clustered storage, retry and drop accounting, versioned schema and TTL checks, and tenant isolation. Verify analytics access and flight recorder export with browser and direct HTTP tests. Run applicable formatting, vet, lint, unit, race, fuzz, vulnerability and license gates. Record versions, commands, results, producer dependencies and any unverified behavior as steps land. Open one phase PR from `phase-6/observability` to `main` after local acceptance. Record local acceptance and remote merge separately. [Repository handoff rules](../../AGENTS.md#local-git-and-handoff)
+
+### Local acceptance on 2026-12-04
+
+All eight steps passed local acceptance. The applicable compatibility inventory matched in differential and golden modes against the pinned v6.10.3 reference. Each column gives the number of applicable CS scenarios for that profile. Memory also ran the separate unidirectional HTTP/2 WebSocket regression in both modes.
+
+| Mode | m | r | r-opt | r-lists | rs | rc | rsh | n | n-raw | p | p-notify |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Differential | 54 | 64 | 2 | 4 | 8 | 10 | 9 | 12 | 1 | 42 | 3 |
+| Golden | 54 | 64 | 2 | 4 | 8 | 10 | 9 | 12 | 1 | 42 | 3 |
+
+The full Redis differential and golden packages completed in 482 s and 268 s respectively. The sharded Redis profile exercised TLS HTTP/2 gRPC and QUIC WebTransport JSON and protobuf delivery, including the pinned reference ALPN difference. Cloud and Kafka adapter profiles are part of the CI matrix; this local exit run covered the eleven broker and transport profiles listed above. [Compatibility harness](../testing/compatibility-suite.md)
+
+The local acceptance date precedes the remote merge. The phase is submitted as one PR from `phase-6/observability` into `main`. The repository owner handles the merge.
