@@ -41,6 +41,9 @@ func TestReloadConfigAllOrNothing(t *testing.T) {
 		modify func(cfg *config.Config)
 	}{
 		{"ok", func(cfg *config.Config) {}},
+		{"telemetry metrics require restart", func(cfg *config.Config) {
+			cfg.OpenTelemetry.Metrics = true
+		}},
 		{"client metric labels require restart", func(cfg *config.Config) {
 			cfg.Prometheus.ClientLabels = []string{"tier"}
 		}},

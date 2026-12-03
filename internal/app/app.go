@@ -450,7 +450,7 @@ func (a *App) setupProxies() error {
 	return nil
 }
 
-// setupNode creates the node and sets up tracing (phase 5).
+// setupNode creates the node and sets up telemetry (phase 5).
 func (a *App) setupNode() error {
 	cfg := a.cfg
 	a.nodeCfg = a.centrifugeNodeConfig()
@@ -461,13 +461,11 @@ func (a *App) setupNode() error {
 	}
 
 	if cfg.OpenTelemetry.Enabled {
-		provider, err := telemetry.SetupTracing(context.Background(), cfg.OpenTelemetry, a.node.ID())
+		stopTelemetry, err := telemetry.Setup(context.Background(), cfg.OpenTelemetry, a.node.ID(), a.metricsRegistry)
 		if err != nil {
-			return a.fatal(err, "error setting up opentelemetry tracing")
+			return a.fatal(err, "error setting up opentelemetry")
 		}
-		a.lifecycle.OnStop("tracing", func(ctx context.Context) error {
-			return telemetry.ShutdownTracing(ctx, provider)
-		})
+		a.lifecycle.OnStop("tracing", stopTelemetry)
 	}
 	return nil
 }

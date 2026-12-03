@@ -103,6 +103,7 @@ Bun locks the exact versions in `web/admin/bun.lock`. Vite emits the licenses of
 | `third_party/centrifuge/{client,client_map,hub}.go` | Pass the channel into successful stream and map subscribe timing. Keep an inflight subscription's original metric namespace through overwrite and cleanup. | 6.2 | PRO-09.02, ADR-0038 |
 | `third_party/centrifuge/{broker_redis,channel_medium,redis_pubsub_shared}.go` | Apply the repository's Go formatter to the imported source. | 6.2 | ADR-0038 |
 | `go.mod`, `misc/snapshot/go.mod`, `test/compat/go.mod`, `Makefile` | Resolve the pinned library to the local module. Exercise it with the original library test inventory and include the upstream module version in advisory checks. | 6.2 | ADR-0038 |
+| `internal/app/{app,lifecycle,run_test}.go`, `internal/config/{config,validate}.go`, `internal/configtypes/types.go`, `internal/telemetry/{detectors,provider,shutdown_test}.go` | Wire opt-in OTLP metrics to the application registry. Share cloud identity, ADC and lifecycle with traces. Validate resource detector names and restart-only settings. New exporter and ECS adapters reside in the same telemetry package. Go module licenses ship in `THIRD_PARTY_LICENSES`. | 6.3 | PRO-09.06–09, PRO-38, ADR-0018 |
 
 ## 4. Attribution files to create at import
 

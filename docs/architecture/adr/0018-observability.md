@@ -17,5 +17,9 @@ The original Phase 0 text below is kept for history.
 - Logging uses stdlib `log/slog` with JSON/text handlers and a redaction helper for tokens, DSNs and keys.
 - Sentry (PRO-35) is behind an interface and off by default.
 
+## Step 6.3 implementation
+
+Each node supplies its own registry to the OpenTelemetry Prometheus bridge. The periodic SDK reader collects on a background interval. The trace and metric providers share one resource built at startup, and both receive the server shutdown deadline for their final flush. ADC authenticates both signals and caps direct Google metric requests at 200 data points. Changes to OpenTelemetry or histogram configuration require a restart. [Operator settings](../../operations/otel-metrics.md) · [Step evidence](../../plan/phase-6.md#step-63-progress)
+
 ## Sources
 docs/server/observability.md, monitoring.md, docs/pro/observability_enhancements.md.
