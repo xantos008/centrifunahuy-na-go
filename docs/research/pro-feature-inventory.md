@@ -538,7 +538,7 @@ The `/pro` JSON-LD `featureList` also includes "Idle connection memory tuning". 
 | PRO-02 filters | PARTIAL | CEL filter in the tracing UI (RN v6.2.5). Variables undocumented |
 | PRO-02 time windows, sampling, volume limits, redaction, RBAC/audit for tracing, bounded buffers/drop counters | **NOT DOCUMENTED** | Only the viewer role (sees everything) and the audit log of admin changes exist |
 | PRO-03 current stats, trends, connection drill-down, flight recorder, TTL | SUPPORTED (flight recorder experimental) | analytics.md, admin_ui.md |
-| PRO-03 partitioning, materialized aggregates, analytics API, PII field suppression, tenant isolation | **NOT DOCUMENTED** | Only `export_users`/`export_channels`, header allowlists and TTL exist. Partitioning and engine details are in DDL not reviewed here (OQ-10) |
+| PRO-03 partitioning, materialized aggregates, analytics API, PII field suppression, tenant isolation | **PARTLY DOCUMENTED** | The guide includes filters, header and metadata allowlists, TTLs and example table DDL with daily partitions. Materialized aggregates, additional field suppression and deployment isolation are Cedrazeka requirements. See OQ-10. |
 | PRO-04 limits per connection/user/namespace, RPC method, cluster-wide (per user via Redis), error limits | SUPPORTED | rate_limiting.md |
 | PRO-04 limits by client labels, per channel (other than namespace), global/cluster-wide total, admin/API limits | **NOT DOCUMENTED** | — |
 | PRO-05 PKCE, issuer/audience checks, per-request checks, claims→roles | SUPPORTED | admin_ui.md |
@@ -601,9 +601,7 @@ The `/pro` JSON-LD `featureList` also includes "Idle connection memory tuning". 
 - **OQ-07:** Wire details of channel compaction for the JSON protocol.
 - **OQ-08:** The idle-connections blog calls `websocket.use_write_buffer_pool` and `websocket.read_buffer_size` PRO options, but the OSS docs document them. Treat them as OSS?
 - **OQ-09:** The full `distributed_rate_limit` configuration block. Only `.enabled` and `.storage_type` (=redis) appear. Redis address and reuse keys are undocumented.
-- **OQ-10:** ClickHouse table DDL.
-  - analytics.md shows only `SHOW CREATE TABLE` commands, not the column lists. Exact columns are known only for the v6.8.2 additions.
-  - Need column lists, engines and partition keys.
+- **OQ-10:** ClickHouse table DDL, clarified during phase 6. The [pinned analytics guide](https://github.com/centrifugal/centrifugal.dev/blob/69da71466274f741bfe924bbf4a62a9124ec5776/docs/pro/analytics.md) gives example columns, engines, partitions and distributed tables for all five exports, plus migration statements for v6.8.2. Exact schema parity across deployments remains unverified. See KD-12.
 - **OQ-11:** Admin OIDC details are not documented:
   - state/nonce handling, logout, `cookie_domain` (appears only in RN v6.10.0), session expiry
   - the CSRF model for server-side flow

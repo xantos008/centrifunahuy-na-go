@@ -143,9 +143,7 @@ Source annex: [pro-feature-inventory.md](pro-feature-inventory.md) §5 (IDs ther
 - **PRO-OQ-07:** Wire details of channel compaction for the JSON protocol.
 - **PRO-OQ-08:** The idle-connections blog calls `websocket.use_write_buffer_pool` and `websocket.read_buffer_size` PRO options, but the OSS docs document them. Treat them as OSS?
 - **PRO-OQ-09:** The full `distributed_rate_limit` configuration block. Only `.enabled` and `.storage_type` (=redis) appear. Redis address and reuse keys are undocumented.
-- **PRO-OQ-10:** ClickHouse table DDL.
-  - analytics.md shows only `SHOW CREATE TABLE` commands, not the column lists. Exact columns are known only for the v6.8.2 additions.
-  - Need column lists, engines and partition keys.
+- **PRO-OQ-10:** ClickHouse table DDL, clarified during phase 6. The [pinned analytics guide](https://github.com/centrifugal/centrifugal.dev/blob/69da71466274f741bfe924bbf4a62a9124ec5776/docs/pro/analytics.md) gives example columns, engines, partitions and distributed tables for all five exports, plus migration statements for v6.8.2. Exact schema parity across deployments remains unverified. See KD-12.
 - **PRO-OQ-11:** Admin OIDC details are not documented:
   - state/nonce handling, logout, `cookie_domain` (appears only in RN v6.10.0), session expiry
   - the CSRF model for server-side flow

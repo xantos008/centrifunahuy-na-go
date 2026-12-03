@@ -13,7 +13,7 @@ The docs specify:
 - automatic schema creation and migration;
 - snapshots stored in ClickHouse.
 
-The exact upstream DDL is not public (PRO-OQ-10).
+The [pinned analytics guide](https://github.com/centrifugal/centrifugal.dev/blob/69da71466274f741bfe924bbf4a62a9124ec5776/docs/pro/analytics.md) shows example local and distributed DDL and a migration for v6.8.2. PRO-OQ-10 records the limits of these examples.
 
 ## Decision
 - `github.com/ClickHouse/clickhouse-go/v2` (Apache-2.0), native protocol, batch insert.
