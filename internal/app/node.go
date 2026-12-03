@@ -28,6 +28,19 @@ func (a *App) centrifugeNodeConfig() centrifuge.Config {
 		EnableNativeHistograms:               appCfg.Prometheus.NativeHistograms,
 		RegistererGatherer:                   a.metricsRegistry,
 	}
+	if appCfg.Prometheus.ChannelNamespaceResolution {
+		cfg.Metrics.GetChannelNamespaceLabel = func(ch string) string {
+			ns, _ := cfgContainer.OperationNamespace(ch)
+			return ns
+		}
+		cfg.Metrics.ChannelNamespaceCacheSize = -1
+	} else if appCfg.Admin.Enabled {
+		// The pinned library carries the channel into its transport write hook
+		// only when a namespace resolver is installed. Preserve its default
+		// empty metric label without allocating a cache of channel names.
+		cfg.Metrics.GetChannelNamespaceLabel = func(string) string { return "" }
+		cfg.Metrics.ChannelNamespaceCacheSize = -1
+	}
 	cfg.Name = nodeName(appCfg)
 	cfg.ChannelMaxLength = appCfg.Channel.MaxLength
 	cfg.ClientPresenceUpdateInterval = appCfg.Client.PresenceUpdateInterval.ToDuration()

@@ -3,12 +3,15 @@
 package logging
 
 import (
+	"encoding/json"
 	"io"
 	"os"
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 
+	"github.com/xantos008/centrifunahuy-na-go/internal/adminaudit"
 	"github.com/xantos008/centrifunahuy-na-go/internal/config"
 	"github.com/xantos008/centrifunahuy-na-go/internal/logutils"
 
@@ -211,10 +214,12 @@ func Setup(cfg config.Config, opts Options) (centrifuge.LogHandler, func(), erro
 	}
 	zerolog.SetGlobalLevel(logLevel)
 
-	if len(writers) > 0 {
-		mw := io.MultiWriter(writers...)
-		log.Logger = log.Output(mw)
-	}
+	mw := zerolog.SyncWriter(io.MultiWriter(writers...))
+	log.Logger = log.Output(mw)
+	auditOutput.Lock()
+	previousOutput := auditOutput.writer
+	auditOutput.writer = mw
+	auditOutput.Unlock()
 
 	if !levelFound {
 		log.Warn().Msgf("unknown log level %s, defaulting to INFO", cfg.Log.Level)
@@ -227,6 +232,9 @@ func Setup(cfg config.Config, opts Options) (centrifuge.LogHandler, func(), erro
 			handler.close()
 			log.Logger = prevLogger
 			zerolog.SetGlobalLevel(prevLevel)
+			auditOutput.Lock()
+			auditOutput.writer = previousOutput
+			auditOutput.Unlock()
 			if file != nil {
 				_ = file.Close()
 			}
@@ -237,4 +245,38 @@ func Setup(cfg config.Config, opts Options) (centrifuge.LogHandler, func(), erro
 // Enabled checks if a specific logging level is enabled
 func Enabled(level Level) bool {
 	return level >= zerolog.GlobalLevel()
+}
+
+// Audit events use the configured process output even when ordinary info logging
+// is disabled. Switching log levels globally would race with unrelated loggers.
+var auditOutput = struct {
+	sync.RWMutex
+	writer io.Writer
+}{writer: os.Stderr}
+
+func WriteAdminAudit(event adminaudit.Event) error {
+	return writeAuditLine(struct {
+		Level     string `json:"level"`
+		Component string `json:"component"`
+		Message   string `json:"message"`
+		adminaudit.Event
+	}{"info", "admin_audit", "admin action", event})
+}
+
+// WriteAdminAuditSinkError reports a gap in durable storage to the same output,
+// including at log.level=none. Include only the server-generated correlation ID.
+func WriteAdminAuditSinkError(requestID string) error {
+	return writeAuditLine(struct {
+		Level     string    `json:"level"`
+		Time      time.Time `json:"time"`
+		Component string    `json:"component"`
+		RequestID string    `json:"request_id"`
+		Message   string    `json:"message"`
+	}{"error", time.Now().UTC(), "admin_audit_sink", requestID, "admin audit PostgreSQL unavailable or request storage budget exhausted"})
+}
+
+func writeAuditLine(record any) error {
+	auditOutput.RLock()
+	defer auditOutput.RUnlock()
+	return json.NewEncoder(auditOutput.writer).Encode(record)
 }

@@ -119,3 +119,19 @@ The instructions live in `.claude/skills/`. Each corresponding directory in `.ag
 The architecture, operations and defensive review workflows adapt practices inspected in the local SinoMotors repositories. The instructions are specific to Cedrazeka’s Go runtime, test profiles and compatibility contract.
 
 On 2026-11-24, all ten project skills passed `quick_validate.py` through their Codex paths. Each symlink resolved to its corresponding Claude skill file. The validation used PyYAML 6.0.4 from a temporary directory. The `isolated-ci` instructions now cover delegated parallel Compose runs, including endpoint selection and per-run logs.
+
+## Frontend design and review skills
+
+The following third-party skills were inspected and installed on 2026-12-03. The files live in `.claude/skills/` with relative symlinks in `.agents/skills/` for Codex discovery.
+
+| Skill | Pinned upstream | License | Use |
+|---|---|---|---|
+| `frontend-design` | [anthropics/skills at `6e83444ffacecd38b93d1be8381967de84a427f6`](https://github.com/anthropics/skills/tree/6e83444ffacecd38b93d1be8381967de84a427f6/skills/frontend-design) | Apache-2.0, bundled `LICENSE.txt` | Visual direction, typography and layout. Markdown instructions only. |
+| `ui-ux-pro-max` | [nextlevelbuilder/ui-ux-pro-max-skill at `5b829a25718a9156c809403bc09d259ca87e89b7`](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill/tree/5b829a25718a9156c809403bc09d259ca87e89b7/.claude/skills/ui-ux-pro-max) | MIT, copied from the upstream root. The catalog retains its source and font license metadata. | Local design and UX search. The six Python scripts use the standard library. The installed skill includes its data and references. Upstream maintenance tests and fixtures were omitted. Trailing spaces in the design-system generator were normalized. |
+| `web-design-guidelines` | [vercel-labs/agent-skills v1.1.0 at `5a37a6329fbad3666c3207392a6a7c0110e92efb`](https://github.com/vercel-labs/agent-skills/tree/5a37a6329fbad3666c3207392a6a7c0110e92efb/skills/web-design-guidelines) | MIT. The skill repository declares MIT and the rules repository supplies the bundled copyright and license notice. | Local UI review against bundled accessibility, interaction and performance rules. |
+
+Vercel's bundled `references/command.md` was compared byte for byte with the [original rules at `434b7f91364665f2f733b310ec54809bf8f37937`](https://github.com/vercel-labs/web-interface-guidelines/blob/434b7f91364665f2f733b310ec54809bf8f37937/command.md). Both copies have SHA-256 `d246b026f4f29b5823a9cc857f9edf3d2507002e055e32040cadeaf3b38e0234`. Reviews read the local copy. Updating the rules is a separate, reviewed change to the pin.
+
+Search and catalog validation run offline with `python3 -B .agents/skills/ui-ux-pro-max/scripts/search.py` and `python3 -B .agents/skills/ui-ux-pro-max/scripts/validate_data.py`. The optional `--persist` and `--preview` flags can write local output. An opened HTML preview may request fonts from `fonts.googleapis.com` and `fonts.gstatic.com`. The installation added no hooks, global settings or product dependencies.
+
+Smoke tests generated a dashboard design system and found three React guidance matches. The catalog validator passed for 12 domains, 23 stacks and `ui-reasoning.csv`. All three Codex links resolve to the matching Claude skill files.

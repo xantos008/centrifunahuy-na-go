@@ -3,7 +3,6 @@
 package config
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -14,9 +13,6 @@ import (
 )
 
 func (c Config) validateRevocation() error {
-	if c.Database.Enabled && strings.TrimSpace(c.Database.PostgreSQL.DSN) == "" {
-		return errors.New("database.postgresql.dsn is required when database.enabled is true")
-	}
 	for _, feature := range []struct {
 		key string
 		cfg configtypes.Revocation

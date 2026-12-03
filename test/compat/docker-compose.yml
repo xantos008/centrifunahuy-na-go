@@ -261,6 +261,16 @@ services:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8001/health"]
       interval: 1s
       retries: 30
+  admin-insecure-ref:
+    <<: *ref
+    profiles: [m]
+    environment: {CENTRIFUGO_ADMIN_INSECURE: "true"}
+    ports: ["127.0.0.1:18009:8000"]
+  admin-insecure-sut:
+    <<: *sut
+    profiles: [m]
+    environment: {CENTRIFUGO_ADMIN_INSECURE: "true"}
+    ports: ["127.0.0.1:28009:8000"]
   wt-ref:
     <<: *ref
     profiles: [rsh]
@@ -316,6 +326,9 @@ services:
     # The branding probe must not claim messages intended for the compared node.
     environment:
       CEDRAZEKA_CONSUMERS: "[]"
+      CEDRAZEKA_CLIENT_RATE_LIMIT_CLIENT_COMMAND_ENABLED: "true"
+      CEDRAZEKA_CLIENT_RATE_LIMIT_CLIENT_COMMAND_PUBLISH_NAMESPACE_OVERRIDES: >-
+        [{"namespace_name":"pub","enabled":true,"buckets":[{"rate":1,"interval":"1h"}]}]
       CEDRAZEKA_CLIENT_LABEL_LIMITS_MAX_COUNT: "8"
       CEDRAZEKA_CLIENT_LABEL_LIMITS_MAX_KEY_BYTES: "16"
       CEDRAZEKA_CLIENT_LABEL_LIMITS_MAX_VALUE_BYTES: "48"

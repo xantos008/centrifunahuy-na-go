@@ -16,6 +16,9 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/xantos008/centrifunahuy-na-go/internal/adminaudit"
+	"github.com/xantos008/centrifunahuy-na-go/internal/adminsnapshot"
+	"github.com/xantos008/centrifunahuy-na-go/internal/admintrace"
 	"github.com/xantos008/centrifunahuy-na-go/internal/api"
 	"github.com/xantos008/centrifunahuy-na-go/internal/brand"
 	"github.com/xantos008/centrifunahuy-na-go/internal/build"
@@ -79,6 +82,10 @@ type App struct {
 	clientHandler        *client.Handler
 	survey               *survey.Caller
 	revocation           *revocation.Manager
+	adminAudit           adminaudit.Store
+	traceHub             *admintrace.Hub
+	snapshots            *adminsnapshot.Storage
+	inspection           *adminsnapshot.Gatherer
 	httpAPIExecutor      *api.Executor
 	grpcAPIExecutor      *api.Executor
 	consumingAPIExecutor *api.Executor
@@ -533,7 +540,33 @@ func (a *App) setupHandlers() error {
 
 	a.clientHandler = client.NewHandler(node, cfgContainer, a.tokenVerifier, a.subTokenVerifier, a.proxyMap)
 
+	processed, err := a.configureRateLimit()
+	if err != nil {
+		return a.fatal(err, "configuring operation rate limits")
+	}
 	a.survey = survey.NewCaller(node, cfg.Connections.Enabled)
+	if cfg.Admin.Enabled {
+		a.traceHub = admintrace.New()
+		a.traceHub.Attach(node, processed)
+		a.traceHub.AttachCluster(node, a.survey)
+		// Stop streams as soon as shutdown begins, before HTTP drains.
+		a.lifecycle.Go("admin traces", func(ctx context.Context) {
+			<-ctx.Done()
+			a.traceHub.Close()
+		})
+		if err := a.metricsRegistry.Register(prometheus.NewCounterFunc(prometheus.CounterOpts{
+			Namespace: brand.Ident(), Name: "admin_trace_dropped_total", Help: "Matching frame copies dropped because an admin trace queue was full.",
+		}, func() float64 { return float64(a.traceHub.Dropped()) })); err != nil {
+			return a.fatal(err, "registering admin trace metric")
+		}
+		if err := a.metricsRegistry.Register(prometheus.NewCounterFunc(prometheus.CounterOpts{
+			Namespace: brand.Ident(), Name: "admin_trace_incomplete_polls_total", Help: "Trace polls with missing or unsuccessful peer replies.",
+		}, func() float64 { return float64(a.traceHub.IncompletePolls()) })); err != nil {
+			return a.fatal(err, "registering admin trace cluster metric")
+		}
+	} else if processed != nil {
+		node.OnCommandProcessed(processed)
+	}
 
 	useAPIOpentelemetry := cfg.OpenTelemetry.Enabled && cfg.OpenTelemetry.API
 	useConsumingOpentelemetry := cfg.OpenTelemetry.Enabled && cfg.OpenTelemetry.Consuming
@@ -588,11 +621,38 @@ func (a *App) setupHandlers() error {
 	return nil
 }
 
-// setupServices creates consumers, graphite exporter and usage sender, and
-// registers notification handlers (phase 8).
+// setupServices creates admin audit storage, consumers, graphite exporter and
+// usage sender, and registers notification handlers (phase 8).
 func (a *App) setupServices() error {
 	cfg := a.cfg
 	node := a.node
+
+	var writer adminsnapshot.RowWriter
+	if cfg.ClickHouseAnalytics.Snapshots.Enabled {
+		store, err := adminsnapshot.NewStorage(a.lifecycle.Context(), cfg.Database.PostgreSQL.DSN, cfg.ClickHouseAnalytics)
+		if err != nil {
+			return a.fatal(err, "error initializing snapshot storage")
+		}
+		a.lifecycle.OnStop("admin snapshot storage", func(context.Context) error { store.Close(); return nil })
+		a.snapshots = store
+		writer = store
+	}
+	if writer != nil || cfg.Connections.Enabled {
+		a.inspection = adminsnapshot.NewGatherer(node, a.survey, writer, cfg.Connections.Enabled)
+		a.lifecycle.OnStop("admin inspections", a.inspection.Close)
+	}
+
+	if cfg.Admin.Enabled && cfg.Admin.Audit.PostgreSQL.Enabled {
+		store, err := adminaudit.NewPostgres(a.lifecycle.Context(), cfg.Database.PostgreSQL.DSN)
+		if err != nil {
+			return a.fatal(err, "error initializing admin audit PostgreSQL storage")
+		}
+		a.lifecycle.OnStop("admin audit PostgreSQL storage", func(context.Context) error {
+			store.Close()
+			return nil
+		})
+		a.adminAudit = store
+	}
 
 	useConsumingOpentelemetry := cfg.OpenTelemetry.Enabled && cfg.OpenTelemetry.Consuming
 	consumingHandler := api.NewConsumingHandler(node, a.consumingAPIExecutor, api.ConsumingHandlerConfig{

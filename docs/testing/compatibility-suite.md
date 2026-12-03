@@ -68,7 +68,7 @@ Normalization replaces **only** these values with stable placeholders (`<client:
 | timestamps (`time`, `expires`, `ttl` countdowns) | wall clock |
 | order of map-valued results (presence, channels) | unordered upstream |
 | `Server`/`Date` HTTP headers | per process (headers are not recorded at all) |
-| `token` values in sent commands | tokens embed `exp` times and random ECDSA signatures; only the server's reaction is compared |
+| `token` values in client commands and admin login replies | client tokens can contain expiry times and random ECDSA signatures. Admin login tokens contain signing timestamps and are replayed unchanged in subsequent authenticated requests. |
 | the per-run suffix of channel names (`Session.Ch`) → `RUN` | keeps long-running targets' memory state (history, presence) apart between runs |
 | keys of maps keyed by client ID (presence results) | numbered like `client` values, in a stable order (by `user`, then ID) |
 | `info`: `metrics` and `uptime` dropped, all other values reduced to their type (`KeysOnly`) | node counters and observed-metric sets depend on process history; `uptime` is omitted (zero) while a node is younger than 1 s, so its presence depends on timing |
@@ -173,6 +173,10 @@ Each scenario lists the engine profiles it runs on: `M` memory, `R` Redis, `N` N
 - CS-API-04: `error_mode` variants; `disconnect`, `unsubscribe`, `refresh` by user across 2 nodes. M R
 - CS-API-05 compares plaintext on `m` with verified TLS on `rsh`. It checks reflection, the unary Publish descriptor, default and per-request error handling, and gRPC status details.
 
+### CS-ADMIN: admin HTTP API (OSS-ADM-01)
+
+- CS-ADMIN-01 compares anonymous initialization, password login, authenticated initialization and an admin API publication delivered to a WebSocket subscriber. The memory profile mounts the routes under `/ops`. Separate loopback services explicitly enable insecure mode and exercise initialization and delivery without a token. Their default ports are 18009 and 28009. Isolated stacks can override the endpoints with `COMPAT_REF_ADMIN_INSECURE_URL` and `COMPAT_SUT_ADMIN_INSECURE_URL`.
+
 ### CS-RPC: client RPC (phase 3)
 
 - CS-RPC-01 runs on the ping-only `m` profile. The custom RPC ping method returns an empty result. The default name and an unknown method return error 104. Verified in diff and golden mode.
@@ -248,6 +252,7 @@ Two sut nodes against two ref nodes. Each scenario first waits until `info` on b
 
 - CS-SERVER-TAGS-FILTER-01 and -02 use signed subscriptions, tagged publications and ordered delivery markers on the memory profile. They check stream and cache recovery, map state/catch-up/removal, history denial, client-filter intersection and delta negotiation. On Redis, -03 changes a direct stream's rule over JWT refresh and checks both unidirectional and bidirectional gRPC delivery against allowed and excluded tags. [Source contract](https://github.com/centrifugal/centrifugal.dev/blob/69da71466274f741bfe924bbf4a62a9124ec5776/docs/pro/server_tags_filter.md)
 - CS-CHANNEL-STATE-01 uses two Cedrazeka nodes on profile `r` with their own Redis prefix. The fixture records occupancy, verifies that a quick resubscription suppresses vacancy, returns an application error to the first vacated request and observes the retry. These scenarios check fields, offsets and actual deliveries directly in diff and golden modes. [Pinned preview contract](https://github.com/centrifugal/centrifugal.dev/blob/69da71466274f741bfe924bbf4a62a9124ec5776/docs/pro/event_hooks.md)
+- CS-RATE-01 on the memory profile checks a per-connection publish override on `sut-default`. It observes temporary error 111, a fresh budget on a second connection for the same user, and the two accepted publications at a subscriber. Both modes compare the replies with the public operation-limit contract. [Expected replies](../../test/compat/testdata/expected/CS-RATE-01.json)
 - CS-CAPS-01 uses two WebSocket clients on the memory profile. It combines exact and wildcard connection grants, observes real publications and checks the scope and removal of a subscription grant in a closed namespace. [Expected transcript](../../test/compat/testdata/expected/CS-CAPS-01.json) · [Pinned capability contract](https://github.com/centrifugal/centrifugal.dev/blob/69da71466274f741bfe924bbf4a62a9124ec5776/docs/pro/capabilities.md)
 - CS-LABEL-01 drives five WebSockets for one user. Two receive distinct JWT labels, one receives proxy labels and one connection from each authentication source has no labels. The connect backend identifies its transport on tokenless connects. The subscribe backend returns the client ID and labels it received over HTTP on `m` and gRPC on `r`. On `m`, a successful client refresh supplies different labels and both labeled JWT sockets keep their original values. [Pinned label contract](https://github.com/centrifugal/centrifugal.dev/blob/69da71466274f741bfe924bbf4a62a9124ec5776/docs/pro/client_authentication.md#client-labels)
 - CS-META-01 uses `sut-default` on memory/HTTP and Redis/gRPC with metadata forwarding enabled for subscribe and disabled for publish. It observes claim types, exact large integers, null versus absent fields and independent labels. On memory it also refreshes the JWT and opens a second connection. [Expected callbacks](../../test/compat/testdata/expected/CS-META-01.json)

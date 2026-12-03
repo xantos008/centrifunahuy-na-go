@@ -4,15 +4,19 @@ package admin
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/xantos008/centrifunahuy-na-go/internal/adminaudit"
 	"github.com/xantos008/centrifunahuy-na-go/internal/api"
 	"github.com/xantos008/centrifunahuy-na-go/internal/configtypes"
 	"github.com/xantos008/centrifunahuy-na-go/internal/middleware"
 	"github.com/xantos008/centrifunahuy-na-go/internal/reverseproxy"
 	"github.com/xantos008/centrifunahuy-na-go/internal/tools"
+
+	adminui "github.com/xantos008/centrifunahuy-na-go/web/admin"
 
 	"github.com/centrifugal/centrifuge"
 	"github.com/gorilla/securecookie"
@@ -23,17 +27,33 @@ type Config = configtypes.Admin
 
 // Handler handles admin web UI endpoints.
 type Handler struct {
-	mux    *http.ServeMux
-	node   *centrifuge.Node
-	config configtypes.Admin
+	mux          *http.ServeMux
+	authenticate func(*http.Request) identity
+	audit        auditor
+	config       configtypes.Admin
 }
 
 // NewHandler creates new Handler. It returns an error when the admin web reverse
 // proxy can not be created.
 func NewHandler(n *centrifuge.Node, apiExecutor *api.Executor, c Config) (*Handler, error) {
-	h := &Handler{
-		node:   n,
-		config: c,
+	return NewHandlerWithAudit(n, apiExecutor, c, nil)
+}
+
+// NewHandlerWithAudit binds the application's shared durable store to the admin ingress.
+func NewHandlerWithAudit(n *centrifuge.Node, apiExecutor *api.Executor, c Config, store adminaudit.Store) (*Handler, error) {
+	if c.Audit.PostgreSQL.Enabled && (!c.Audit.Log.Enabled || store == nil) {
+		return nil, errors.New("admin audit requires a process log and PostgreSQL store")
+	}
+	if c.OIDC.Enabled {
+		return newOIDCHandler(n, apiExecutor, c, http.DefaultClient, store)
+	}
+	return newHandler(n, apiExecutor, c, func(r *http.Request) identity { return legacyIdentity(c, r) }, store)
+}
+
+func newHandler(n *centrifuge.Node, apiExecutor *api.Executor, c Config, authenticate func(*http.Request) identity, store adminaudit.Store) (*Handler, error) {
+	h := &Handler{config: c, authenticate: authenticate, audit: auditor{enabled: c.Audit.Log.Enabled}}
+	if c.Audit.PostgreSQL.Enabled {
+		h.audit.store = store
 	}
 	mux := http.NewServeMux()
 	prefix := strings.TrimRight(h.config.HandlerPrefix, "/")
@@ -49,8 +69,13 @@ func NewHandler(n *centrifuge.Node, apiExecutor *api.Executor, c Config) (*Handl
 	// raises the bar for brute-force but is not a substitute for that: the primary
 	// protection of the admin endpoint must be done at the infrastructure level.
 	authThrottle := middleware.NewAuthThrottle(10, time.Minute, nil)
-	mux.Handle(prefix+"/admin/auth", middleware.Post(authThrottle.Middleware(http.HandlerFunc(h.authHandler))))
-	mux.Handle(prefix+"/admin/api", middleware.Post(h.adminSecureTokenAuth(api.NewHandler(n, apiExecutor, api.Config{}).OldRoute())))
+	mux.Handle(prefix+"/admin/auth", middleware.Post(h.passwordAudit(authThrottle.Middleware(http.HandlerFunc(h.authHandler)))))
+	commands := api.NewHandler(n, apiExecutor, api.Config{})
+	mux.Handle(prefix+"/admin/api", middleware.Post(h.commandHandler(commands)))
+
+	if c.Audit.PostgreSQL.Enabled {
+		mux.Handle(prefix+"/admin/x/v1/audit/export", middleware.Method(http.MethodGet, http.HandlerFunc(h.exportAudit)))
+	}
 
 	webPrefix := prefix + "/"
 	if c.WebProxyAddress != "" {
@@ -63,10 +88,7 @@ func NewHandler(n *centrifuge.Node, apiExecutor *api.Executor, c Config) (*Handl
 	} else if c.WebPath != "" {
 		mux.Handle(webPrefix, http.StripPrefix(webPrefix, http.FileServer(http.Dir(c.WebPath))))
 	} else {
-		// The upstream embedded web UI is not shipped (ADR-0016, ADR-0022).
-		mux.HandleFunc(webPrefix, func(w http.ResponseWriter, r *http.Request) {
-			http.Error(w, "admin web UI is not bundled: set admin.web_path or admin.web_proxy_address", http.StatusNotFound)
-		})
+		mux.Handle(webPrefix, http.StripPrefix(webPrefix, http.FileServerFS(adminui.FileSystem())))
 	}
 	h.mux = mux
 	return h, nil
@@ -74,47 +96,6 @@ func NewHandler(n *centrifuge.Node, apiExecutor *api.Executor, c Config) (*Handl
 
 func (s *Handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	s.mux.ServeHTTP(rw, r)
-}
-
-func (s *Handler) adminSecureTokenAuth(h http.Handler) http.Handler {
-	secret := s.config.Secret
-	insecure := s.config.Insecure
-
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if insecure {
-			h.ServeHTTP(w, r)
-			return
-		}
-
-		if secret == "" {
-			log.Error().Msg("no admin secret key found in configuration")
-			w.WriteHeader(http.StatusUnauthorized)
-			return
-		}
-
-		var token string
-
-		authorization := r.Header.Get("Authorization")
-		if authorization != "" {
-			parts := strings.Fields(authorization)
-			if len(parts) != 2 {
-				w.WriteHeader(http.StatusUnauthorized)
-				return
-			}
-			authMethod := strings.ToLower(parts[0])
-			if authMethod != "token" {
-				w.WriteHeader(http.StatusUnauthorized)
-				return
-			}
-			token = parts[1]
-		}
-
-		if token == "" || !checkSecureAdminToken(secret, token) {
-			w.WriteHeader(http.StatusUnauthorized)
-			return
-		}
-		h.ServeHTTP(w, r)
-	})
 }
 
 // initHandler allows to get admin web interface settings.
@@ -125,30 +106,23 @@ func (s *Handler) initHandler(w http.ResponseWriter, r *http.Request) {
 		"edition":  "oss",
 	}
 
-	secret := s.config.Secret
-	authenticated := false
-
-	if s.config.Insecure {
-		authenticated = true
-	} else if secret != "" {
-		var token string
-		authorization := r.Header.Get("Authorization")
-		if authorization != "" {
-			parts := strings.Fields(authorization)
-			if len(parts) == 2 && strings.ToLower(parts[0]) == "token" {
-				token = parts[1]
-			}
-		}
-		if token != "" && checkSecureAdminToken(secret, token) {
-			authenticated = true
-		}
+	if s.config.OIDC.Enabled {
+		resp["oidc"] = oidcLoginSettings(s.config.OIDC)
 	}
-	resp["authenticated"] = authenticated
+	w.Header().Set("Cache-Control", "no-store")
+	if s.config.InstanceName != "" {
+		resp["instance_name"] = s.config.InstanceName
+	}
+	resp["authenticated"] = s.authenticate(r).authenticated()
 	_ = json.NewEncoder(w).Encode(resp)
 }
 
 // authHandler allows to get admin web interface token.
 func (s *Handler) authHandler(w http.ResponseWriter, r *http.Request) {
+	if s.config.OIDC.Enabled {
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1024*1024) // 1MB limit.
 	formPassword := r.FormValue("password")
 

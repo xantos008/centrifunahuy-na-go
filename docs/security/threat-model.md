@@ -46,10 +46,10 @@ Method: list the trust boundaries, then STRIDE per boundary, then mitigations th
 | 5 | SSRF through JWKS URLs (templated from claims, OSS dynamic JWKS) | Upstream template safety rule, fixed HTTPS provider URLs, same-origin redirects and a decoded response cap. Optional dial-time IP restrictions cover client and server API JWKS (KD-20) | OSS-AUTH (JWKS), PRO-10 |
 | 5 | Provider credential theft | Load from file/env/secret manager; never logged; never sent to the UI | PRO-01 |
 | 5 | Template injection in push templating | `text/template` with a fixed variable set, no functions beyond an allowlist, size limit | PRO-01.16 |
-| 6 | Viewer mutating state; missing per-request checks | One authorization middleware, deny by default, per-action allowlist; tests enumerate every admin route | PRO-06 |
-| 6 | OIDC: code interception, CSRF, session fixation | PKCE, state/nonce, Secure HttpOnly SameSite cookies, rotation on login, CSRF tokens | PRO-05, KD-21 |
-| 6 | Trace and snapshot data exposure | RBAC, bounded trace buffers, redaction of tokens in frames | PRO-02, PRO-07 |
-| 6 | Repudiation | Audit every privileged mutation (`component=admin_audit`), optional durable sink | PRO-06, KD-22 |
+| 6 | Viewer mutating state; missing per-request checks | Authenticated role on the admin command route; explicit viewer allowlist applied to each decoded method before dispatch, including multi-command requests. [Admin access](../operations/admin-access.md) | PRO-06 |
+| 6 | OIDC: code interception, CSRF, session fixation | Server-side S256 PKCE, a five-minute browser-bound flow, nonce and client audience checks, fresh host-only encrypted cookies per login and a session-bound CSRF header on command POSTs. Public clients send a signed access JWT. Both modes evaluate claims on each request. [Admin sessions](../operations/admin-access.md#server-side-login-for-a-custom-ui) | PRO-05, KD-21 |
+| 6 | Trace and snapshot data exposure | RBAC, authenticated per-page inspection, admin-only snapshot creation and exports, bounded collection, TTL and explicit node coverage. Snapshot rows omit opaque connection data. Trace creation requires admin access. Wire hooks project safe fields before bounded queues, peer transport or export; streaming credentials are rechecked. [Trace controls](../operations/admin-tracing.md) [Snapshot controls](../operations/admin-snapshots.md) | PRO-02, PRO-07 |
+| 6 | Repudiation | Audit each admin mutation and viewer denial when enabled. The durable service role can append and read the default scope. Export requires admin access and retains its own audit trail. [Controls and outage behavior](../operations/admin-access.md#audit-log) | PRO-06, KD-22 |
 | 7 | Secrets committed in config examples | Examples use placeholders; `.env` is gitignored; secret scanning in CI | Phase 9 |
 | 8 | Malicious dependency or AI tool | Pinned modules (`go.sum`), govulncheck, SBOM, minimal deps; AI tools vetted and locked (docs/ai/tooling-lock.md) | OSS-OPS |
 | 8 | Tampered upstream import or upgrade diff (DEC-01) | Fetch by tag, verify the peeled commit hash against `upstream/BASE`; pristine import commit; upgrade diffs reviewed like our own code; reference image pinned by digest | ADR-0002, ADR-0029 |
@@ -64,6 +64,8 @@ Cache and state callbacks identify a channel and carry no subscriber credentials
 ## Resource and abuse limits (checklist, every limit needs a config key, a metric and an error)
 
 Payload size; channel name length (255); channels per connection (128); connections per user; queue bytes (1 MiB); labels (count and size, KD-24); `meta` size; history page (300); presence response size; API batch size; `broadcast` channel count; consumer batch; CEL cost; push batch sizes (FCM 500, HMS 1000, APNs/WebPush 100 per docs); ClickHouse buffer (1e6 rows); trace buffer.
+
+Operation limits charge authenticated users across connections. Redis shares a budget across application nodes and expires idle keys. Connection balances and the bounded local user table use configured rule identities. Channel names, arbitrary RPC methods and user IDs cannot create metric series. An enforced distributed check fails closed on a storage error, and cleanup remains available under exhaustion. [Configuration and failure behavior](../operations/operation-rate-limits.md)
 
 ## Tenant isolation
 

@@ -355,9 +355,16 @@ func (a *App) Mux(flags HandlerFlag, routes []Route, wtServer *webtransport.Serv
 
 	if flags&HandlerAdmin != 0 {
 		adminPrefix := strings.TrimRight(cfg.Admin.HandlerPrefix, "/")
-		adminHandler, err := admin.NewHandler(n, apiExecutor, cfg.Admin)
+		adminHandler, err := admin.NewHandlerWithAudit(n, apiExecutor, cfg.Admin, a.adminAudit)
 		if err != nil {
-			return nil, nil, logFatal(err, "error creating admin web reverse proxy")
+			return nil, nil, logFatal(err, "error creating admin handler")
+		}
+		if err := adminHandler.MountInspection(cfgContainer, a.inspection, a.snapshots); err != nil {
+			return nil, nil, logFatal(err, "error creating admin inspection routes")
+		}
+		adminHandler.MountTrace(a.traceHub)
+		if err := adminHandler.MountInspector(cfgContainer, a.inspection, a.httpAPIExecutor, a.revocation, a.survey); err != nil {
+			return nil, nil, logFatal(err, "error creating admin inspector")
 		}
 		handle(adminPrefix+"/", basicChain.Then(adminHandler))
 	}

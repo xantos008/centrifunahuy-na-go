@@ -57,6 +57,12 @@
   "http_api": {
     "key": "compat-test-api-key"
   },
+  "admin": {
+    "enabled": true,
+    "handler_prefix": "/ops",
+    "password": "compat-test-admin-password",
+    "secret": "compat-test-admin-signing-key-not-a-real-secret"
+  },
   "grpc_api": {
     "enabled": true,
     "key": "compat-test-api-key"

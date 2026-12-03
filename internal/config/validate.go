@@ -27,8 +27,14 @@ func (c Config) Validate() error {
 }
 
 func (c *Config) prepareValidated() error {
+	if err := c.validateRateLimits(); err != nil {
+		return err
+	}
 	if err := c.prepareUserStatus(); err != nil {
 		return err
+	}
+	if c.Database.Enabled && strings.TrimSpace(c.Database.PostgreSQL.DSN) == "" {
+		return errors.New("database.postgresql.dsn is required when database.enabled is true")
 	}
 	if err := c.validateRevocation(); err != nil {
 		return err
@@ -107,6 +113,23 @@ func (c Config) validate() error {
 	}
 	if err := c.GrpcAPI.JWKS.Validate(); err != nil {
 		return fmt.Errorf("grpc_api.jwks.%w", err)
+	}
+	if err := c.Admin.ValidateOIDC(); err != nil {
+		return err
+	}
+	if c.ClickHouseAnalytics.Snapshots.Enabled && (!c.Admin.Enabled || !c.Database.Enabled) {
+		return errors.New("snapshots require admin.enabled and database.enabled")
+	}
+	if err := c.ClickHouseAnalytics.ValidateSnapshots(); err != nil {
+		return err
+	}
+	if c.Admin.Audit.PostgreSQL.Enabled {
+		if !c.Admin.Audit.Log.Enabled {
+			return errors.New("admin.audit.postgresql.enabled requires admin.audit.log.enabled")
+		}
+		if !c.Database.Enabled {
+			return errors.New("admin.audit.postgresql.enabled requires database.enabled")
+		}
 	}
 	if c.Client.LabelLimits.MaxCount < 0 {
 		return errors.New("client.label_limits.max_count must be non-negative")

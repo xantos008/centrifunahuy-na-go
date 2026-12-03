@@ -59,7 +59,7 @@ type Token struct {
 	RSAPublicKey                        string `mapstructure:"rsa_public_key" json:"rsa_public_key" envconfig:"rsa_public_key" yaml:"rsa_public_key" toml:"rsa_public_key" expose:"full" doc:"RSA public key (PEM) used to verify RS256/RS384/RS512 signed tokens."`
 	ECDSAPublicKey                      string `mapstructure:"ecdsa_public_key" json:"ecdsa_public_key" envconfig:"ecdsa_public_key" yaml:"ecdsa_public_key" toml:"ecdsa_public_key" expose:"full" doc:"ECDSA public key (PEM) used to verify ES256/ES384/ES512 signed tokens."`
 	Ed25519PublicKey                    string `mapstructure:"ed25519_public_key" json:"ed25519_public_key" envconfig:"ed25519_public_key" yaml:"ed25519_public_key" toml:"ed25519_public_key" expose:"full" doc:"Ed25519 public key (PEM) used to verify EdDSA signed tokens."`
-	JWKSPublicEndpoint                  string `mapstructure:"jwks_public_endpoint" json:"jwks_public_endpoint" envconfig:"jwks_public_endpoint" yaml:"jwks_public_endpoint" toml:"jwks_public_endpoint" expose:"full" doc:"URL of the JWKS endpoint used to fetch public keys for token verification."`
+	JWKSPublicEndpoint                  string `mapstructure:"jwks_public_endpoint" json:"jwks_public_endpoint" envconfig:"jwks_public_endpoint" yaml:"jwks_public_endpoint" toml:"jwks_public_endpoint" expose:"url" doc:"URL of the JWKS endpoint used to fetch public keys for token verification."`
 	Audience                            string `mapstructure:"audience" json:"audience" envconfig:"audience" yaml:"audience" toml:"audience" expose:"full" doc:"Expected JWT audience claim (<<aud>>) value. When set, tokens without a matching audience are rejected."`
 	AudienceRegex                       string `mapstructure:"audience_regex" json:"audience_regex" envconfig:"audience_regex" yaml:"audience_regex" toml:"audience_regex" expose:"full" doc:"Regular expression that the JWT audience claim (<<aud>>) must match. Alternative to audience for more flexible matching."`
 	Issuer                              string `mapstructure:"issuer" json:"issuer" envconfig:"issuer" yaml:"issuer" toml:"issuer" expose:"full" doc:"Expected JWT issuer claim (<<iss>>) value. When set, tokens without a matching issuer are rejected."`
@@ -217,7 +217,7 @@ type ConnectCodeToHTTPResponseTransform struct {
 
 type TransformedConnectErrorHttpResponse struct {
 	StatusCode int    `mapstructure:"status_code" json:"status_code" envconfig:"status_code" yaml:"status_code" toml:"status_code" doc:"HTTP status code to use in the response when the connect error is matched."`
-	Body       string `mapstructure:"body" json:"body" envconfig:"body" yaml:"body" toml:"body" expose:"full" doc:"HTTP response body to use when the connect error is matched."`
+	Body       string `mapstructure:"body" json:"body" envconfig:"body" yaml:"body" toml:"body" doc:"HTTP response body to use when the connect error is matched."`
 }
 
 // UniGRPC client real-time transport configuration.
@@ -366,8 +366,9 @@ type UsageStats struct {
 }
 
 type Prometheus struct {
-	Enabled       bool   `mapstructure:"enabled" json:"enabled" envconfig:"enabled" yaml:"enabled" toml:"enabled" doc:"Enables the Prometheus metrics endpoint."`
-	HandlerPrefix string `mapstructure:"handler_prefix" json:"handler_prefix" envconfig:"handler_prefix" default:"/metrics" yaml:"handler_prefix" toml:"handler_prefix" expose:"full" doc:"URL prefix for the Prometheus metrics handler. Default <</metrics>>."`
+	ChannelNamespaceResolution bool   `mapstructure:"channel_namespace_resolution" json:"channel_namespace_resolution" envconfig:"channel_namespace_resolution" yaml:"channel_namespace_resolution" toml:"channel_namespace_resolution" doc:"Resolves channel namespaces in metric labels."`
+	Enabled                    bool   `mapstructure:"enabled" json:"enabled" envconfig:"enabled" yaml:"enabled" toml:"enabled" doc:"Enables the Prometheus metrics endpoint."`
+	HandlerPrefix              string `mapstructure:"handler_prefix" json:"handler_prefix" envconfig:"handler_prefix" default:"/metrics" yaml:"handler_prefix" toml:"handler_prefix" expose:"full" doc:"URL prefix for the Prometheus metrics handler. Default <</metrics>>."`
 	// InstrumentHTTPHandlers enables additional instrumentation of HTTP handlers
 	// (extra middleware to track status codes). Optional since adds some overhead.
 	InstrumentHTTPHandlers bool `mapstructure:"instrument_http_handlers" json:"instrument_http_handlers" envconfig:"instrument_http_handlers" yaml:"instrument_http_handlers" toml:"instrument_http_handlers" doc:"Enables extra Prometheus instrumentation of HTTP handlers to track response status codes. Adds some overhead."`
@@ -427,7 +428,7 @@ type Client struct {
 	// Proxy is a configuration for client connection-wide proxies.
 	Proxy ClientProxyContainer `mapstructure:"proxy" json:"proxy" envconfig:"proxy" toml:"proxy" yaml:"proxy" doc:"Configuration for client connection-level proxies (connect and refresh)."`
 	// AllowedOrigins is a list of allowed origins for client connections.
-	AllowedOrigins []string `mapstructure:"allowed_origins" json:"allowed_origins" envconfig:"allowed_origins" yaml:"allowed_origins" toml:"allowed_origins" expose:"full" doc:"List of allowed WebSocket origins (CORS). Use <<*>> to allow all origins."`
+	AllowedOrigins []string `mapstructure:"allowed_origins" json:"allowed_origins" envconfig:"allowed_origins" yaml:"allowed_origins" toml:"allowed_origins" expose:"url" doc:"List of allowed WebSocket origins (CORS). Use <<*>> to allow all origins."`
 	// Token is a configuration for token generation and verification. When enabled, this configuration
 	// is used for both connection and subscription tokens. See also SubscriptionToken to use a separate
 	// configuration for subscription tokens.
@@ -437,6 +438,7 @@ type Client struct {
 	// used for connection tokens.
 	SubscriptionToken SubscriptionToken `mapstructure:"subscription_token" json:"subscription_token" envconfig:"subscription_token" yaml:"subscription_token" toml:"subscription_token" doc:"Separate JWT token verification configuration for subscription tokens. When enabled, connection tokens still use the main token configuration."`
 	LabelLimits       LabelLimits       `mapstructure:"label_limits" json:"label_limits" envconfig:"label_limits" yaml:"label_limits" toml:"label_limits" doc:"Limits applied to connection labels from JWTs and connect proxies."`
+	RateLimit         ClientRateLimit   `mapstructure:"rate_limit" json:"rate_limit" envconfig:"rate_limit" yaml:"rate_limit" toml:"rate_limit" doc:"Limits client command and error rates."`
 	// AllowAnonymousConnectWithoutToken allows to connect to Centrifugo without a token. In this case connection will
 	// be accepted but client will be anonymous (i.e. will have empty user ID).
 	AllowAnonymousConnectWithoutToken bool `mapstructure:"allow_anonymous_connect_without_token" json:"allow_anonymous_connect_without_token" envconfig:"allow_anonymous_connect_without_token" yaml:"allow_anonymous_connect_without_token" toml:"allow_anonymous_connect_without_token" doc:"Allows clients to connect without a token. Such connections will be anonymous (empty user ID)."`
@@ -627,10 +629,12 @@ type Node struct {
 type Admin struct {
 	Enabled       bool   `mapstructure:"enabled" json:"enabled" envconfig:"enabled" yaml:"enabled" toml:"enabled" doc:"Enables the admin web UI and admin API endpoints."`
 	HandlerPrefix string `mapstructure:"handler_prefix" json:"handler_prefix" envconfig:"handler_prefix" default:"" yaml:"handler_prefix" toml:"handler_prefix" expose:"full" doc:"URL prefix for the admin web UI. Empty string serves the UI at the root path."`
+	APIKey        string `mapstructure:"api_key" json:"api_key" envconfig:"api_key" yaml:"api_key" toml:"api_key" doc:"Secret key accepted by the admin trace endpoint."`
+	InstanceName  string `mapstructure:"instance_name" json:"instance_name" envconfig:"instance_name" yaml:"instance_name" toml:"instance_name" expose:"full" doc:"Public instance name shown on the admin login page."`
 	// Password is an admin password.
 	Password string `mapstructure:"password" json:"password" envconfig:"password" yaml:"password" toml:"password" doc:"Password for accessing the admin web UI."`
-	// Secret is a secret to generate auth token for admin requests.
-	Secret string `mapstructure:"secret" json:"secret" envconfig:"secret" yaml:"secret" toml:"secret" doc:"Secret used to sign admin auth tokens. Must be set alongside password."`
+	// Secret signs admin auth tokens and encrypts server-side OIDC sessions.
+	Secret string `mapstructure:"secret" json:"secret" envconfig:"secret" yaml:"secret" toml:"secret" doc:"Secret used to sign admin auth tokens and encrypt server-side OIDC sessions. Required with password or server-side OIDC."`
 	// Insecure turns on insecure mode for admin endpoints - no auth
 	// required to connect to web interface and for requests to admin API.
 	// Admin resources must be protected by firewall rules in production when
@@ -642,16 +646,18 @@ type Admin struct {
 	// WebProxyAddress is an address for proxying to the running admin web application app.
 	// So it's possible to run web app in dev mode and point Centrifugo to its address for
 	// development purposes.
-	WebProxyAddress string `mapstructure:"web_proxy_address" json:"web_proxy_address" envconfig:"web_proxy_address" yaml:"web_proxy_address" toml:"web_proxy_address" expose:"full" doc:"Address of a running admin web app to proxy requests to. Used for local development of the admin UI."`
+	WebProxyAddress string `mapstructure:"web_proxy_address" json:"web_proxy_address" envconfig:"web_proxy_address" yaml:"web_proxy_address" toml:"web_proxy_address" expose:"url" doc:"Address of a running admin web app to proxy requests to. Used for local development of the admin UI."`
 	// External is a flag to run admin interface on external port.
-	External bool `mapstructure:"external" json:"external" envconfig:"external" yaml:"external" toml:"external" doc:"Serves the admin UI on the external HTTP port instead of the internal port."`
+	External bool       `mapstructure:"external" json:"external" envconfig:"external" yaml:"external" toml:"external" doc:"Serves the admin UI on the external HTTP port instead of the internal port."`
+	OIDC     AdminOIDC  `mapstructure:"oidc" json:"oidc" envconfig:"oidc" yaml:"oidc" toml:"oidc" doc:"OpenID Connect authentication and role assignment for the admin web UI."`
+	Audit    AdminAudit `mapstructure:"audit" json:"audit" envconfig:"audit" yaml:"audit" toml:"audit" doc:"Logging and storage for admin audit events."`
 }
 
 type TransformError struct {
 	// Code of error.
 	Code uint32 `mapstructure:"code" json:"code" envconfig:"code" yaml:"code" toml:"code" doc:"Centrifugo protocol error code to use."`
 	// Message is a human-readable message of error.
-	Message string `mapstructure:"message" json:"message" envconfig:"message" yaml:"message" toml:"message" expose:"full" doc:"Human-readable error message sent to the client."`
+	Message string `mapstructure:"message" json:"message" envconfig:"message" yaml:"message" toml:"message" doc:"Human-readable error message sent to the client."`
 	// Temporary is a flag to mark error as temporary.
 	Temporary bool `mapstructure:"temporary" json:"temporary" envconfig:"temporary" yaml:"temporary" toml:"temporary" doc:"Marks the error as temporary, suggesting the client may retry."`
 }
@@ -660,7 +666,7 @@ type TransformDisconnect struct {
 	// Code of disconnect.
 	Code uint32 `mapstructure:"code" json:"code" envconfig:"code" yaml:"code" toml:"code" doc:"Centrifugo protocol disconnect code to use."`
 	// Reason is a human-readable reason of disconnect.
-	Reason string `mapstructure:"reason" json:"reason" envconfig:"reason" yaml:"reason" toml:"reason" expose:"full" doc:"Human-readable disconnect reason sent to the client."`
+	Reason string `mapstructure:"reason" json:"reason" envconfig:"reason" yaml:"reason" toml:"reason" doc:"Human-readable disconnect reason sent to the client."`
 }
 
 type HttpStatusToCodeTransform struct {
@@ -890,7 +896,7 @@ type KafkaConsumerConfig struct {
 
 	// SASLMechanism when not empty enables SASL auth.
 	SASLMechanism string `mapstructure:"sasl_mechanism" json:"sasl_mechanism" envconfig:"sasl_mechanism" yaml:"sasl_mechanism" toml:"sasl_mechanism" expose:"full" doc:"SASL authentication mechanism. Supported values: <<plain>>, <<scram-sha-256>>, <<scram-sha-512>>, <<aws-msk-iam>>. Empty disables SASL."`
-	SASLUser      string `mapstructure:"sasl_user" json:"sasl_user" envconfig:"sasl_user" yaml:"sasl_user" toml:"sasl_user" expose:"full" doc:"SASL username for authentication."`
+	SASLUser      string `mapstructure:"sasl_user" json:"sasl_user" envconfig:"sasl_user" yaml:"sasl_user" toml:"sasl_user" doc:"SASL username for authentication."`
 	SASLPassword  string `mapstructure:"sasl_password" json:"sasl_password" envconfig:"sasl_password" yaml:"sasl_password" toml:"sasl_password" doc:"SASL password for authentication."`
 	// AssumeRoleARN, when set with sasl_mechanism aws-msk-iam, uses AWS STS AssumeRole to obtain
 	// temporary credentials for MSK IAM authentication (e.g. cross-account MSK). Base credentials
@@ -1023,7 +1029,7 @@ type NatsJetStreamConsumerConfig struct {
 	// If provided, it overrides username/password and token.
 	CredentialsFile string `mapstructure:"credentials_file" json:"credentials_file" envconfig:"credentials_file" toml:"credentials_file" yaml:"credentials_file" expose:"full" doc:"Path to a NATS credentials file (nats.UserCredentials). Takes precedence over username/password and token."`
 	// Username is used for basic authentication (along with Password) if CredentialsFile is not provided.
-	Username string `mapstructure:"username" json:"username" envconfig:"username" toml:"username" yaml:"username" expose:"full" doc:"NATS username for basic authentication (used when credentials_file is not set)."`
+	Username string `mapstructure:"username" json:"username" envconfig:"username" toml:"username" yaml:"username" doc:"NATS username for basic authentication (used when credentials_file is not set)."`
 	// Password is used with Username for basic authentication.
 	Password string `mapstructure:"password" json:"password" envconfig:"password" toml:"password" yaml:"password" doc:"NATS password for basic authentication."`
 	// Token is an alternative authentication mechanism if CredentialsFile and Username are not provided.

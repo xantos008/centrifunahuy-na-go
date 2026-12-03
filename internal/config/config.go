@@ -54,11 +54,12 @@ type Config struct {
 	// cross-node communication in multi-node clusters.
 	Controller configtypes.Controller `mapstructure:"controller" json:"controller" envconfig:"controller" toml:"controller" yaml:"controller" doc:"Configures the controller used for cross-node communication in multi-node clusters."`
 
-	UserStatus           configtypes.UserStatus `mapstructure:"user_status" json:"user_status" envconfig:"user_status" toml:"user_status" yaml:"user_status" doc:"Configures Redis-backed user activity and online status."`
-	UserBlock            configtypes.Revocation `mapstructure:"user_block" json:"user_block" envconfig:"user_block" toml:"user_block" yaml:"user_block" doc:"Configures user blocking."`
-	TokenRevoke          configtypes.Revocation `mapstructure:"token_revoke" json:"token_revoke" envconfig:"token_revoke" toml:"token_revoke" yaml:"token_revoke" doc:"Configures revocation of tokens by their unique ID."`
-	UserTokensInvalidate configtypes.Revocation `mapstructure:"user_tokens_invalidate" json:"user_tokens_invalidate" envconfig:"user_tokens_invalidate" toml:"user_tokens_invalidate" yaml:"user_tokens_invalidate" doc:"Configures invalidation of a user's tokens by issue time."`
-	Database             configtypes.Database   `mapstructure:"database" json:"database" envconfig:"database" toml:"database" yaml:"database" doc:"Configures the shared database for persistent features."`
+	UserStatus           configtypes.UserStatus          `mapstructure:"user_status" json:"user_status" envconfig:"user_status" toml:"user_status" yaml:"user_status" doc:"Configures Redis-backed user activity and online status."`
+	UserBlock            configtypes.Revocation          `mapstructure:"user_block" json:"user_block" envconfig:"user_block" toml:"user_block" yaml:"user_block" doc:"Configures user blocking."`
+	TokenRevoke          configtypes.Revocation          `mapstructure:"token_revoke" json:"token_revoke" envconfig:"token_revoke" toml:"token_revoke" yaml:"token_revoke" doc:"Configures revocation of tokens by their unique ID."`
+	UserTokensInvalidate configtypes.Revocation          `mapstructure:"user_tokens_invalidate" json:"user_tokens_invalidate" envconfig:"user_tokens_invalidate" toml:"user_tokens_invalidate" yaml:"user_tokens_invalidate" doc:"Configures invalidation of a user's tokens by issue time."`
+	ClickHouseAnalytics  configtypes.ClickHouseAnalytics `mapstructure:"clickhouse_analytics" json:"clickhouse_analytics" yaml:"clickhouse_analytics" toml:"clickhouse_analytics" envconfig:"clickhouse_analytics" doc:"ClickHouse connectivity and snapshot storage."`
+	Database             configtypes.Database            `mapstructure:"database" json:"database" envconfig:"database" toml:"database" yaml:"database" doc:"Configures the shared database for persistent features."`
 
 	// SharedPoll contains configuration for shared poll subscriptions.
 	SharedPoll configtypes.SharedPoll `mapstructure:"shared_poll" json:"shared_poll" envconfig:"shared_poll" toml:"shared_poll" yaml:"shared_poll" doc:"Configures shared poll subscriptions."`
@@ -185,7 +186,8 @@ func DefineFlags(rootCmd *cobra.Command) {
 }
 
 func GetConfig(cmd *cobra.Command, configFile string) (Config, Meta, error) {
-	v := viper.NewWithOptions(viper.WithDecodeHook(mapstructure.ComposeDecodeHookFunc(
+	rateDecoder := &rateLimitDecoder{registry: viper.NewCodecRegistry()}
+	v := viper.NewWithOptions(viper.WithDecoderRegistry(rateDecoder), viper.WithDecodeHook(mapstructure.ComposeDecodeHookFunc(
 		mapstructure.StringToTimeDurationHookFunc(),
 		configtypes.StringToDurationHookFunc(),
 		configtypes.StringToPEMDataHookFunc(),
@@ -229,6 +231,11 @@ func GetConfig(cmd *cobra.Command, configFile string) (Config, Meta, error) {
 	err := v.Unmarshal(conf)
 	if err != nil {
 		return Config{}, Meta{}, fmt.Errorf("error unmarshalling config: %w", err)
+	}
+
+	rateDecoder.apply(conf)
+	if err := rejectUnsupportedRateLimitEnvs(os.LookupEnv); err != nil {
+		return Config{}, Meta{}, err
 	}
 
 	var flagsSet []string
@@ -283,7 +290,7 @@ func GetConfig(cmd *cobra.Command, configFile string) (Config, Meta, error) {
 		extendKnownEnvVars(knownEnvVars, varInfo)
 	}
 
-	meta.UnknownKeys = findUnknownKeys(v.AllSettings(), conf, "")
+	meta.UnknownKeys = append(findUnknownKeys(v.AllSettings(), conf, ""), rateDecoder.unknown...)
 	if err := rejectRevocationRedisReuse(meta.UnknownKeys); err != nil {
 		return Config{}, Meta{}, err
 	}

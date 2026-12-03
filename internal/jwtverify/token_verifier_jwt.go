@@ -967,7 +967,7 @@ func (verifier *VerifierJWT) VerifyConnectToken(t string, skipVerify bool) (Conn
 		}
 	}
 	ct := ConnectToken{
-		Identity:   tokenIdentity(claims.RegisteredClaims),
+		Identity:   tokenIdentity(claims.RegisteredClaims, !skipVerify || provider != nil),
 		Info:       info,
 		Subs:       subs,
 		ExpireAt:   expireAt,
@@ -985,8 +985,8 @@ func (verifier *VerifierJWT) VerifyConnectToken(t string, skipVerify bool) (Conn
 	return ct, nil
 }
 
-func tokenIdentity(claims jwt.RegisteredClaims) TokenIdentity {
-	id := TokenIdentity{UID: claims.ID}
+func tokenIdentity(claims jwt.RegisteredClaims, verified bool) TokenIdentity {
+	id := TokenIdentity{UID: claims.ID, UIDVerified: claims.ID != "" && verified}
 	if claims.IssuedAt != nil {
 		id.HasIssuedAt = true
 		id.IssuedAt = claims.IssuedAt.Unix()
@@ -1096,7 +1096,7 @@ func (verifier *VerifierJWT) VerifySubscribeToken(t string, skipVerify bool) (Su
 		return SubscribeToken{}, err
 	}
 	st := SubscribeToken{
-		Identity: tokenIdentity(claims.RegisteredClaims),
+		Identity: tokenIdentity(claims.RegisteredClaims, !skipVerify || provider != nil),
 		UserID:   claims.RegisteredClaims.Subject,
 		Channel:  claims.Channel,
 		Client:   claims.Client,

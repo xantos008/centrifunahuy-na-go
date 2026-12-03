@@ -65,4 +65,6 @@ The scoped race tests, both module vulnerability scans and the pinned library co
 
 Local acceptance completed on 2026-12-02 on `phase-4/authorization`. The 13 compatibility profiles passed in differential and golden modes. They cover `m`, `r`, `r-opt`, `r-lists`, `rs`, `rc`, `rsh`, `n`, `n-raw`, `p`, `p-notify`, `cloud` and `kafka`. The existing OSS transcripts matched the pinned reference and goldens. Eight new phase-specific transcripts cover labels, metadata and capabilities. The authorization tests cover grant sources and precedence, CEL cost exhaustion, live clients on two nodes and recovery after node loss.
 
-The phase is ready for one PR into `main`. Remote publication and merge are pending. The separate channel-variable proxy extension, EXT-18, has its requested design in ADR-0033. Its wire contract remains proposed. [Compatibility suite](../testing/compatibility-suite.md)
+Phase 4 merged into `main` on 2026-12-02 at `c407ff8`. [PR #10](https://github.com/xantos008/centrifunahuy-na-go/pull/10)
+
+The separate channel-variable proxy extension, EXT-18, has its requested design in ADR-0033. Its wire contract remains proposed. [Compatibility suite](../testing/compatibility-suite.md)

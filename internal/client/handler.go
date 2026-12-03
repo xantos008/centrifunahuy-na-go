@@ -20,6 +20,7 @@ import (
 	"github.com/xantos008/centrifunahuy-na-go/internal/logging"
 	"github.com/xantos008/centrifunahuy-na-go/internal/pro/capability"
 	"github.com/xantos008/centrifunahuy-na-go/internal/pro/channelcel"
+	"github.com/xantos008/centrifunahuy-na-go/internal/pro/ratelimit"
 	"github.com/xantos008/centrifunahuy-na-go/internal/pro/revocation"
 	"github.com/xantos008/centrifunahuy-na-go/internal/pro/streamfilter"
 	"github.com/xantos008/centrifunahuy-na-go/internal/proxy"
@@ -107,6 +108,7 @@ type Handler struct {
 	rpcExtension     map[string]RPCExtensionFunc
 	onlineStatus     *onlineStatus
 	revocation       *revocation.Manager
+	rateLimit        *ratelimit.Manager
 	reviewClients    chan *centrifuge.Client
 	reviewOverflow   atomic.Bool
 
@@ -116,6 +118,9 @@ type Handler struct {
 	trackSigPrevVerifier    *trackSignatureVerifier
 	trackSigPrevVerifierKey string
 }
+
+// SetRateLimit attaches the operation limiter before the node starts serving.
+func (h *Handler) SetRateLimit(limiter *ratelimit.Manager) { h.rateLimit = limiter }
 
 // NewHandler creates new Handler.
 func NewHandler(
@@ -542,6 +547,25 @@ func (h *Handler) OnClientConnecting(
 			}
 		}
 	}
+	if h.rateLimit != nil {
+		base := newCtx
+		if base == nil {
+			base = ctx
+		}
+		identity := credentials
+		if identity == nil {
+			identity, _ = centrifuge.GetCredentials(base)
+		}
+		var user string
+		if identity != nil {
+			user = identity.UserID
+		}
+		var err error
+		newCtx, err = h.rateLimit.Connect(base, user)
+		if err != nil {
+			return centrifuge.ConnectReply{}, err
+		}
+	}
 	// Handle single connection enforcement before establishing connection.
 	if credentials != nil && cfg.Client.SubscribeToUserPersonalChannel.Enabled && cfg.Client.SubscribeToUserPersonalChannel.SingleConnection && credentials.UserID != "" {
 		personalChannel := h.cfgContainer.PersonalChannel(credentials.UserID)
@@ -684,7 +708,7 @@ func (h *Handler) OnClientConnecting(
 		}
 	}
 
-	if cfg.Connections.Enabled && (e.Name != "" || e.Version != "") {
+	if (cfg.Connections.Enabled || cfg.ClickHouseAnalytics.Snapshots.Enabled) && (e.Name != "" || e.Version != "") {
 		storage[connectionAppKey] = clientApp{e.Name, e.Version}
 	}
 	finalReply := centrifuge.ConnectReply{

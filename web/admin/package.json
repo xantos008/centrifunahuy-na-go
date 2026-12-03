@@ -1,0 +1,23 @@
+{
+  "name": "cedrazeka-admin",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc && vite build",
+    "format": "prettier --write src index.html vite.config.ts",
+    "check": "tsc && prettier --check src index.html vite.config.ts"
+  },
+  "dependencies": {
+    "oidc-client-ts": "3.5.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "prettier": "3.10.1",
+    "typescript": "7.0.2",
+    "vite": "8.4.1"
+  },
+  "packageManager": "bun@1.4.4"
+}

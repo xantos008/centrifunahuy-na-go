@@ -20,6 +20,7 @@ type TokenIdentity struct {
 	UID         string
 	IssuedAt    int64
 	HasIssuedAt bool
+	UIDVerified bool
 }
 
 type ConnectToken struct {

@@ -35,6 +35,17 @@ Rules (ADR-0002, user requirement E):
 | PRV-13 | github.com/gorilla/websocket (compatibility and snapshot test clients) | v1.5.4-0.20240701034025-d67f41855da4 | BSD-2-Clause | raw WebSocket client of the compatibility suite. Not distributed in the binary. The test module also uses github.com/centrifugal/protocol v0.23.1 (MIT, PRV-11) for Protobuf frames. centrifuge-go v0.13.0 (MIT) will be added when SDK-level scenarios need it |
 | PRV-15 | github.com/quic-go/quic-go, github.com/quic-go/webtransport-go, cloud.google.com/go/pubsub/v2, golang.org/x/net | Same versions as the server module, pinned in `test/compat/go.mod` | MIT (QUIC and WebTransport), Apache-2.0 (Pub/Sub), BSD-3-Clause (x/net) | The compatibility client uses HTTP/3, HTTP/2 framing and the local Pub/Sub emulator. Server dependencies are already covered by PRV-12. |
 | PRV-16 | github.com/Azure/azure-sdk-for-go/sdk/messaging/azservicebus | v1.11.0, same version as the server | MIT | Direct AMQP client for the opt-in local Service Bus comparison. The server module is covered by PRV-12. |
+| PRV-17 | github.com/coreos/go-oidc/v3 and github.com/go-jose/go-jose/v4 | v3.21.0 and v4.1.4 | Apache-2.0 | OIDC discovery, JWT signature verification and signing keys for admin login. Token exchange uses the existing golang.org/x/oauth2 dependency. Both new modules are included in THIRD_PARTY_LICENSES. |
+| PRV-18 | github.com/ClickHouse/clickhouse-go/v2 | v2.50.0 | Apache-2.0 | Native ClickHouse connections for beta snapshot storage. Driver and transitive notices are included in THIRD_PARTY_LICENSES. |
+
+### Bundled console dependencies
+
+| ID | Component | Versions | License | Use |
+|---|---|---|---|---|
+| PRV-19 | React, React DOM, Scheduler | 19.3.1, 19.3.1, 0.28.0 | MIT | Render the independently authored console. |
+| PRV-20 | oidc-client-ts, jwt-decode | 3.5.0, 4.0.0 | Apache-2.0, MIT | Browser OIDC code flow and token processing. |
+
+Bun locks the exact versions in `web/admin/bun.lock`. Vite emits the licenses of the packages in the production bundle into `web/admin/dist/third-party-licenses.txt`; the Go file server serves this file alongside the console.
 
 ## 3. Upstream files modified or deleted
 
@@ -79,6 +90,12 @@ Rules (ADR-0002, user requirement E):
 | `internal/api/{api,handler,handler_legacy}.go`, API generators and generated handlers/codecs, `internal/apiproto/{decode,encode}.go`, `internal/survey/survey.go`, `internal/app/{app,lifecycle}.go`, `internal/client/handler.go`, `internal/config/{config,validate}.go`, `internal/jwtverify/{token_verifier,token_verifier_jwt}.go` | Wire opt-in inspections and Redis status through server API transports and the client lifecycle. Forward control selectors through the pinned library and capture token summaries for live clients. | 4.5 | PRO-12.02, PRO-13.01–03, PRO-14.01, ADR-0036 |
 | `api/proto/cedrazeka/api.proto`, `internal/api` handlers, `internal/gen` generators, generated API codecs, `internal/app/{app,lifecycle}.go`, `internal/client/handler.go`, `internal/config/{config,validate}.go`, `internal/jwtverify/{token_verifier,token_verifier_jwt}.go`, `internal/survey/survey.go` | Connect opt-in revocation to existing API, JWT verification and session lifecycle. Independently authored storage and replication follow the public access revocation contract. | 4.6 | PRO-15.01–03, ADR-0037 |
 | `go.mod`, `go.sum`, `THIRD_PARTY_LICENSES`, `misc/snapshot/{go.mod,go.sum}`, `test/compat/{go.mod,go.sum}` | Apply 14 Dependabot updates (PR #12), including CEL-Go, the AWS SDK, NATS, rueidis and the Google API client. Refresh the linked license inventory and synchronize both modules that replace the server with the local checkout. | post-4.6 | ADR-0029 |
+| `internal/admin/{handlers,handlers_test}.go`, `internal/api/handler_legacy.go` | Share admin identity resolution between initialization and protected commands, enforce viewer permissions on decoded commands and exercise the mounted routes. | 5.1 | OSS-ADM-01, PRO-06.01, ADR-0016 |
+| `internal/admin/handlers.go`, `internal/app/mux.go`, `internal/config/validate.go`, `internal/configtypes/types.go`, `go.mod`, `go.sum` | Mount optional OIDC authentication, load and validate admin identity-provider settings, and link the OIDC verifier. | 5.2 | PRO-05, PRO-06.01, EXT-07, ADR-0016 |
+| `internal/admin/handlers.go`, `internal/api/handler_legacy.go`, `internal/app/{app,lifecycle,mux}.go`, `internal/config/validate.go`, `internal/configtypes/types.go`, `internal/logging/logging.go` | Record admin login and command outcomes at the mounted handler, share the configured process output and manage optional audit storage. | 5.3 | PRO-06.02, EXT-08, ADR-0025 |
+| `internal/app/{app,lifecycle,mux}.go`, `internal/client/handler.go`, `internal/config/{config,validate}.go`, `internal/configredact/configredact.go`, `internal/configtypes/{redis,types}.go`, `go.mod`, `go.sum` | Wire effective configuration and snapshot inspection into the admin listener, collect client SDK identity when snapshots are enabled, refine credential masking, register a bounded cluster survey handler in `internal/survey/survey.go` and link native ClickHouse. | 5.4 | PRO-07.01, PRO-08.01, EXT-03, EXT-12 |
+| `internal/admin/handlers.go`, `internal/app/{app,mux,node}.go`, `internal/configtypes/types.go`, `internal/jwtverify/{token_verifier,token_verifier_jwt}.go`, `internal/survey/survey.go` | Serve the independent React console, attach redacted frame hooks and cluster collection, and add trace and inspector routes and public instance names. Register a targeted survey for verified token IDs used by the inspector's existing revoke command. UI runtime dependency notices ship with the embedded assets. | 5.5 | PRO-02, PRO-37, ADR-0016 |
+| `internal/app/{app,lifecycle,node}.go`, `internal/client/handler.go`, `internal/config/{config,container,migrations,validate}.go`, `internal/configtypes/types.go` | Wire operation limits into authenticated connect and command dispatch, resolve bounded namespaces and validate startup policies and legacy configuration. | 5.6 | PRO-04.01–09, KD-14 |
 
 ## 4. Attribution files to create at import
 

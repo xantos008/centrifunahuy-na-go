@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"reflect"
 	"runtime"
 	"slices"
 	"strconv"
@@ -851,17 +852,32 @@ func reloadConfig(
 	newCfg config.Config, cfgContainer *config.Container, proxyMap *client.ProxyMap,
 	tokenVerifier *jwtverify.VerifierJWT, subTokenVerifier *jwtverify.VerifierJWT,
 ) (err error) {
-	if cfgContainer.ConfigRef().Connections.Enabled != newCfg.Connections.Enabled {
+	old := cfgContainer.ConfigRef()
+	if (old.ClickHouseAnalytics.Snapshots.Enabled || newCfg.ClickHouseAnalytics.Snapshots.Enabled) &&
+		(!reflect.DeepEqual(old.ClickHouseAnalytics, newCfg.ClickHouseAnalytics) || old.Database != newCfg.Database || old.Admin.Enabled != newCfg.Admin.Enabled) {
+		return errors.New("admin snapshot configuration changed and requires a restart")
+	}
+	if old.Connections.Enabled != newCfg.Connections.Enabled {
 		return errors.New("connections.enabled changed and requires a restart")
 	}
-	if err := checkChannelStateReload(cfgContainer.ConfigRef(), &newCfg); err != nil {
+	if err := checkChannelStateReload(old, &newCfg); err != nil {
 		return err
 	}
-	if err := checkRevocationReload(cfgContainer.ConfigRef(), &newCfg); err != nil {
+	if err := checkRevocationReload(old, &newCfg); err != nil {
 		return err
 	}
-	if err := checkUserStatusReload(cfgContainer.ConfigRef(), &newCfg); err != nil {
+	if !reflect.DeepEqual(old.Client.RateLimit, newCfg.Client.RateLimit) ||
+		old.Client.RateLimit.RedisUserCommand.Enabled && !reflect.DeepEqual(old.RateLimitRedis(), newCfg.RateLimitRedis()) ||
+		old.Prometheus.ChannelNamespaceResolution != newCfg.Prometheus.ChannelNamespaceResolution {
+		return errors.New("operation rate limits and metric namespace resolution require a restart")
+	}
+	if err := checkUserStatusReload(old, &newCfg); err != nil {
 		return err
+	}
+	if old.Admin.Audit != newCfg.Admin.Audit ||
+		old.Admin.Audit.Log.Enabled && old.Admin.Enabled != newCfg.Admin.Enabled ||
+		old.Admin.Audit.PostgreSQL.Enabled && old.Database != newCfg.Database {
+		return errors.New("admin audit configuration changed and requires a restart")
 	}
 	if err := checkProxiesBuilt(newCfg, proxyMap); err != nil {
 		return err
