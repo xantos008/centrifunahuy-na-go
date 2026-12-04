@@ -185,6 +185,9 @@ type Config struct {
 	// for Node.History (including recovery), Node.Presence/Node.PresenceStats,
 	// and Node.MapStateRead/Node.MapStreamRead/Node.MapStats calls.
 	UseSingleFlight bool
+	// UseReadSingleFlight coalesces history, presence and presence stats while
+	// leaving context-bound map reads independent.
+	UseReadSingleFlight bool
 	// HistoryMetaTTL sets a time of stream meta key expiration in Redis. Stream
 	// meta key is a Redis HASH that contains top offset in channel and epoch value.
 	// In some cases – when channels created for а short time and then

@@ -60,11 +60,11 @@ The URL uses the page front-matter `id`. Each ID points to a row in [feature-mat
 | https://centrifugal.dev/docs/pro/namespace_engines | `docs/pro/namespace_engines.md` | orphan duplicate page (not in sidebar); superseded by the sidebar page, see pro-feature-inventory §0 |
 | https://centrifugal.dev/docs/pro/observability_enhancements | `docs/pro/observability_enhancements.md` | PRO-09.01, PRO-09.02, PRO-09.03, PRO-09.04, PRO-09.06, PRO-09.07, PRO-09.08, PRO-09.09, PRO-09.10, PRO-09.11, PRO-35 |
 | https://centrifugal.dev/docs/pro/overview | `docs/pro/overview.md` | PRO feature list, sandbox limits (PRO-36, not applicable) |
-| https://centrifugal.dev/docs/pro/performance | `docs/pro/performance.md` | PRO-20.01, PRO-20.02, PRO-32.01, PRO-32.02, PRO-33.01, PRO-33.02, PRO-33.03, PRO-34.01, PRO-34.02, PRO-34.03, PRO-34.04, PRO-34.05 |
+| https://centrifugal.dev/docs/pro/performance | `docs/pro/performance.md` | PRO-34.01, PRO-34.02, PRO-34.03, PRO-34.04, PRO-34.05 |
 | https://centrifugal.dev/docs/pro/process_stats | `docs/pro/process_stats.md` | PRO-09.05 (orphan page) |
 | https://centrifugal.dev/docs/pro/push_notifications | `docs/pro/push_notifications.md` | PRO-01.01, PRO-01.02, PRO-01.03, PRO-01.04, PRO-01.05, PRO-01.06, PRO-01.07, PRO-01.08, PRO-01.09, PRO-01.10, PRO-01.11, PRO-01.12, PRO-01.13, PRO-01.14 … (+9) |
 | https://centrifugal.dev/docs/pro/rate_limiting | `docs/pro/rate_limiting.md` | PRO-04.01, PRO-04.02, PRO-04.03, PRO-04.04, PRO-04.05, PRO-04.06, PRO-04.07, PRO-04.08, PRO-04.09 |
-| https://centrifugal.dev/docs/pro/scalability | `docs/pro/scalability.md` | OSS-ENG-06, OSS-ENG-19, PRO-21.01, PRO-21.02, PRO-22.01, PRO-40.01, PRO-40.02 |
+| https://centrifugal.dev/docs/pro/scalability | `docs/pro/scalability.md` | OSS-ENG-06, OSS-ENG-19, PRO-20.01, PRO-20.02, PRO-21.01, PRO-21.02, PRO-22.01, PRO-32.01, PRO-32.02, PRO-33.01, PRO-33.02, PRO-33.03, PRO-40.01, PRO-40.02 |
 | https://centrifugal.dev/docs/pro/server_api_enhancements | `docs/pro/server_api_enhancements.md` | PRO-12.01, PRO-12.02, PRO-31 |
 | https://centrifugal.dev/docs/pro/server_tags_filter | `docs/pro/server_tags_filter.md` | PRO-25.01 |
 | https://centrifugal.dev/docs/pro/shared_poll | `docs/pro/shared_poll.md` | PRO-27.01, PRO-27.02, PRO-27.03, PRO-27.04, PRO-27.05 |
@@ -261,3 +261,9 @@ The public admin guide describes the trend catalog, four leaderboards, user and 
 ## Step 6.8 sources checked on 2026-12-04
 
 The pinned metric reference defines the channel state queue lag as a gauge in milliseconds with queue name and partition dimensions. It distinguishes client command limits from the distributed limiter and identifies the ClickHouse flush, batch and drop families. The Cedrazeka dashboard and alert thresholds are local operator assets. [Pinned PRO metric reference](https://github.com/centrifugal/centrifugal.dev/blob/69da71466274f741bfe924bbf4a62a9124ec5776/docs/pro/observability_enhancements.md#pro-metrics-reference) · [Channel state hook](https://github.com/centrifugal/centrifugal.dev/blob/69da71466274f741bfe924bbf4a62a9124ec5776/docs/pro/event_hooks.md#channel-state-events)
+
+## Step 7.1 sources checked on 2026-12-05
+
+The pinned scalability guide specifies opt-in `singleflight.enabled` for overlapping identical history, presence and presence stats requests, including automatic recovery through history. It documents `CENTRIFUGO_SINGLEFLIGHT_ENABLED` and a namespace option for sharing periodic position checks among positioned subscribers on a node. The pinned performance guide links to the scalability guide for these options. [Singleflight](https://github.com/centrifugal/centrifugal.dev/blob/69da71466274f741bfe924bbf4a62a9124ec5776/docs/pro/scalability.md#L9-L48) · [Shared position sync](https://github.com/centrifugal/centrifugal.dev/blob/69da71466274f741bfe924bbf4a62a9124ec5776/docs/pro/scalability.md#L50-L74)
+
+The pinned open-source Centrifuge library exposes `UseSingleFlight`, which also covers map calls, and `SharedPositionSync` in the channel medium. All six request groups at that pin have package scope. The inherited history key concatenates the channel, offset and epoch using unescaped field separators. Cedrazeka scopes all six groups to each `Node`, quotes the channel and epoch in the history key, and wires the server flag to history and presence reads. [Pinned groups](https://github.com/centrifugal/centrifuge/blob/ae446d43faf0e6f34619e42c11935340257669a7/node.go#L1566-L1573) · [Pinned history key](https://github.com/centrifugal/centrifuge/blob/ae446d43faf0e6f34619e42c11935340257669a7/node.go#L1785-L1805) · [Pinned channel medium](https://github.com/centrifugal/centrifuge/blob/ae446d43faf0e6f34619e42c11935340257669a7/channel_medium.go) · [Operator settings](../operations/read-coalescing.md)

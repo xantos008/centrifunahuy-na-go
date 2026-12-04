@@ -58,3 +58,58 @@ Record which connection and channel counts the test host sustains. SPEC stages l
 Record exact commands, revisions, configurations, benchmark results, and documented limits for each step. Run affected compatibility groups in differential and golden modes using isolated reference and server backends. Verify Phase 7 behavior on mounted transports and real multi-node engine topologies through public SDK and Cedrazeka contract tests. Cover disabled and enabled options, restart, failover, shutdown, bounds and data isolation, with actual delivery, history, and recovery checked independently. Run the pinned library suite and applicable formatting, lint, vet, unit, integration, race, fuzz, vulnerability and license gates.
 
 Keep channel compaction beta and node-grouped Redis Pub/Sub and periodic event batching experimental. Preserve the experimental status of the underlying map and shared poll protocols and the existing scope decision for the WIP relay (PRO-27.05). Use one PR from `phase-7/performance` to `main` after local acceptance. Record local acceptance and remote merge separately. [Compatibility harness](../testing/compatibility-suite.md) · [Repository handoff rules](../../AGENTS.md#local-git-and-handoff)
+
+## Step 7.1 results
+
+The server enables history, presence and presence stats coalescing with `singleflight.enabled`. Each node owns its in-flight groups. History request identity includes the channel, cursor presence, offset, epoch, limit, direction and metadata TTL. Map reads retain their caller contexts. The library's existing `UseSingleFlight` option still covers map reads for library callers. Shared position sync uses the existing channel medium for opted-in namespaces, including pattern routes. Both server settings default to false. [Operator configuration](../operations/read-coalescing.md)
+
+A mounted WebSocket test interrupts broker delivery after the clients receive the first publication. It checks the insufficient-state disconnect, reconnects with the previous cursor, verifies replay of the missing payload, and checks delivery of the next live publication. The library tests exercise overlapping operations, per-node isolation, distinct query keys, backend errors and subsequent retries, and independent map cancellation. [Server scenario](../../internal/app/performance_test.go) · [Library regressions](../../third_party/centrifuge/read_singleflight_test.go)
+
+### Verification commands
+
+Run the server commands at the repository root. The library tests and microbenchmarks use the bundled module. The mounted reconnect test also passed ten consecutive runs during development.
+
+```sh
+go test ./internal/app ./internal/config ./internal/configtypes
+go test -race ./internal/app ./internal/config ./internal/configtypes
+go -C third_party/centrifuge test -race -count=3 -run 'Test(SingleFlight|NodeMapStatsWithSingleFlight|ChannelMediumPositionSync)' .
+go test -run='^$' -fuzz=FuzzChannelPatternRouting -fuzztime=30s -parallel=2 ./internal/config
+go vet ./...
+go -C third_party/centrifuge vet ./...
+make lint
+make vuln
+make licenses-check
+```
+
+The routing fuzz run completed 221,779 executions. Both project lint targets reported zero issues. The root vulnerability scan and the advisory check for the pinned upstream module passed.
+
+The pinned library integration suite (`make library-test`) matched all 1,531 baseline results, including the five expected skips. Bundled-module lint passed on changed lines. An unrestricted bundled-module lint run reported three existing unchecked errors in `broker_redis.go` and `client_test.go`. [Library inventory](../testing/baseline-library-tests.md)
+
+With both options at their defaults, the applicable `TestCS_(HIST|REC|PRES)_` scenarios passed in differential and golden modes on `m`, `r`, `r-lists`, `r-opt`, `rs`, `rc`, `rsh`, `n` and `p`. A separate two-node Redis run enabled singleflight on both Cedrazeka nodes and shared position sync for the default and tested history namespaces. The reference ran its pinned OSS configuration. All 13 selected cases passed in both modes (44.501 s differential, 31.577 s golden), including cross-node recovery and presence. The harness verified backend isolation before each run. After starting the Redis stack with those settings, run the following in `test/compat`. [Harness](../testing/compatibility-suite.md)
+
+```sh
+for mode in diff golden; do
+  COMPAT_PROFILE=r COMPAT_MODE="$mode" go test -count=1 -timeout=5m \
+    -run '^TestCS_(HIST_(01|02|04)|REC_0[1-5]|PRES_0[12]|ENG_0[134])$' ./scenarios
+done
+```
+
+### Paired node benchmarks
+
+Three runs on the same Apple M3 Pro with Go 1.27.4 (darwin/arm64) and four logical CPUs. Each timing is median [min–max] in ns/op. The read fixture issues overlapping identical requests against a memory backend with a simulated 100 µs delay. The position fixture performs 32 checks on a hot channel per interval. Measurements ran after the integration stacks stopped. [Benchmark source](../../third_party/centrifuge/node_read_bench_test.go)
+
+| Operation | Baseline disabled, `feb7ef6` | Step 7.1 disabled | Step 7.1 enabled | Backend calls/op, disabled → enabled | B/op, disabled → enabled |
+|---|---:|---:|---:|---:|---:|
+| History | 29,371 [29,363–29,555] | 29,357 [29,270–29,479] | 29,728 [29,388–29,919] | 1 → 0.25 | 64 → 176 |
+| Presence | 29,290 [29,231–29,309] | 29,324 [29,322–29,343] | 29,462 [29,452–29,464] | 1 → 0.25 | 256 → 84 |
+| Presence stats | 29,297 [29,260–29,302] | 29,302 [29,300–29,331] | 29,360 [29,289–29,458] | 1 → 0.25 | 0 → 24 |
+| Batch of 32 position checks | 5,319 [5,303–5,323] | 5,307 [5,294–5,367] | 1,731 [1,712–1,736] | 32 → 1 | 0 → 0 |
+
+Singleflight reduced backend calls by 75% with similar throughput in this four-worker case. Shared position sync reduced elapsed time per batch by about 67%. The reported allocs/op changed from 3 to 5 for history, 2 to 0 for presence, and remained at 0 for stats and position. Go displays integer allocs/op, so a displayed zero can include allocations amortized over a group.
+
+```sh
+cd third_party/centrifuge
+go test -run '^$' -bench '^BenchmarkNode(ReadSingleFlight|SharedPositionSync)$' -benchmem -cpu 4 -count 3 .
+```
+
+For the baseline, copy the same fixture into the archived `feb7ef6` module, replace its `UseReadSingleFlight` field name with the original `UseSingleFlight`, and select only the disabled cases with `-bench '^BenchmarkNodeReadSingleFlight$/./^Disabled$|^BenchmarkNodeSharedPositionSync$/^Disabled$'`. Step 7.1 passed local acceptance on 2026-12-05.

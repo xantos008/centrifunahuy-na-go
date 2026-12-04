@@ -92,7 +92,7 @@ func checkChannelStateReload(old, next *config.Config) error {
 	if !oldEnabled && !nextEnabled {
 		return nil
 	}
-	if oldEnabled != nextEnabled || channelStateRoutesChanged(old.Channel, next.Channel) {
+	if oldEnabled != nextEnabled || channelFlagRoutesChanged(old.Channel, next.Channel, func(opts *configtypes.ChannelOptions) bool { return opts.StateProxyEnabled }) {
 		return errors.New("channel state routing changed and requires a restart")
 	}
 	oldProxy, nextProxy := old.Channel.Proxy.State, next.Channel.Proxy.State
@@ -106,25 +106,26 @@ func checkChannelStateReload(old, next *config.Config) error {
 	return nil
 }
 
-func channelStateRoutesChanged(old, next configtypes.Channel) bool {
-	if old.WithoutNamespace.StateProxyEnabled != next.WithoutNamespace.StateProxyEnabled || old.Patterns != next.Patterns ||
+func channelFlagRoutesChanged(old, next configtypes.Channel, enabled func(*configtypes.ChannelOptions) bool) bool {
+	if enabled(&old.WithoutNamespace) != enabled(&next.WithoutNamespace) || old.Patterns != next.Patterns ||
 		old.PrivatePrefix != next.PrivatePrefix || old.NamespaceBoundary != next.NamespaceBoundary {
 		return true
 	}
-	// An unmonitored slash pattern can take precedence over a monitored one.
+	// An opted-out slash pattern can take precedence over an opted-in one.
 	type route struct {
 		pattern string
-		state   bool
+		enabled bool
 	}
 	routes := func(c configtypes.Channel) map[string]route {
 		matches := make(map[string]route)
 		for _, ns := range c.Namespaces {
+			active := enabled(&ns.ChannelOptions)
 			pattern := ""
 			if c.Patterns {
 				pattern = ns.Pattern
 			}
-			if ns.StateProxyEnabled || pattern != "" {
-				matches[ns.Name] = route{pattern: pattern, state: ns.StateProxyEnabled}
+			if active || pattern != "" {
+				matches[ns.Name] = route{pattern: pattern, enabled: active}
 			}
 		}
 		return matches

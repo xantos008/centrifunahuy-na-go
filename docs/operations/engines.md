@@ -64,3 +64,5 @@ Observed black-box against Centrifugo v6.10.3 (phase-2 step 2.8). Ref and Cedraz
 Sentinel failover: after a new master is elected, publishing works again within seconds, and history written before the failover is on the new master (asynchronous replication; nothing was lost in the test). Live delivery is not clean at once: from about 3.5 s to 17.5 s after the failover, about one publication per second did not reach its subscriber, on ref and Cedrazeka alike. Redis PUB/SUB is at-most-once while servers reconnect. Clients that must not miss publications should use history recovery.
 
 Engine configuration and failure behavior are documented in [phase 2](../plan/phase-2.md) as the profiles are verified.
+
+To reduce concurrent reads arriving at the broker or presence manager, see [Singleflight and shared position sync](read-coalescing.md).

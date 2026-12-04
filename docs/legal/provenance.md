@@ -23,7 +23,7 @@ Rules (ADR-0002, user requirement E):
 | PRV-05 | Swagger UI bundle (statik) | github.com/swagger-api/swagger-ui `v4.18.1` | as embedded in PRV-01 | Apache-2.0 | in bundle | `internal/swaggerui/statik.go` | the spec title is rebranded through the generated `api.swagger.json`. The bundle itself is unchanged |
 | PRV-06 | Google API annotation protos | github.com/googleapis/googleapis | as in PRV-01 | Apache-2.0 (file headers) | "Copyright 2015 Google LLC" | `internal/apiproto/swagger/google/api/*.proto` | none |
 | PRV-07 | Server API / proxy / uni-stream schemas | part of PRV-01 | as in PRV-01 | Apache-2.0 | as PRV-01 | `internal/apiproto/api.proto`, `internal/proxyproto/proxy.proto`, `internal/unigrpc/unistream/unistream.proto` | in default mode, copies under our package names are generated next to the originals. The originals stay unchanged for compatibility mode (ADR-0022) |
-| PRV-08 | Centrifuge core library module | github.com/centrifugal/centrifuge | `v0.40.2-0.20261031074606-ae446d43faf0`, `ae446d43faf0e6f34619e42c11935340257669a7` | MIT | Copyright (c) 2023 Centrifugal Labs LTD, retained in `third_party/centrifuge/LICENSE` | `third_party/centrifuge/` | Complete pinned module source imported in `5c6f851`. Local metrics patches listed in §3. [ADR-0038](../architecture/adr/0038-bounded-metric-dimensions.md) |
+| PRV-08 | Centrifuge core library module | github.com/centrifugal/centrifuge | `v0.40.2-0.20261031074606-ae446d43faf0`, `ae446d43faf0e6f34619e42c11935340257669a7` | MIT | Copyright (c) 2023 Centrifugal Labs LTD, retained in `third_party/centrifuge/LICENSE` | `third_party/centrifuge/` | Complete pinned module source imported in `5c6f851`. Local patches listed in §3. [ADR-0038](../architecture/adr/0038-bounded-metric-dimensions.md) |
 
 ## 2. Go module dependencies (not in-tree)
 
@@ -111,6 +111,8 @@ Bun locks the exact versions in `web/admin/bun.lock`. Vite emits the licenses of
 | `internal/app/{app,mux}.go`, `internal/client/handler.go`, `internal/config/container.go`, `internal/proxy/subscribe_stream_handler.go` | Mount optional analytics event producers, select handshake headers, capture client SDK identity, resolve RPC namespaces from the current configuration, and observe direct subscribe stream writes. | 6.6 | PRO-03.02, PRO-03.06, ADR-0012 |
 | `internal/app/{app,mux}.go` | Mount deployment-scoped analytics reads on the admin router. Cedrazeka owns the query engine, recorder flag, authorization, console and export formats. | 6.7 | PRO-03.08–09, ADR-0012, ADR-0025 |
 | `.github/workflows/test.yml`, `Makefile` | Exercise Redis state-queue observations and alert rules in CI. Allow the full differential and golden scenario packages 20 minutes for the accumulated lifecycle waits. | 6.8 | PRO-09.10–11 |
+| `internal/app/{channel_state,lifecycle,node,run_test}.go`, `internal/config/config.go`, `internal/configtypes/namespace.go` | Wire opt-in history and presence read coalescing into the server and resolve periodic position sharing through namespace routes. Validate restart-required changes. | 7.1 | PRO-20.01–02, ADR-0008 |
+| `third_party/centrifuge/{config,node,node_test}.go` | Scope history, presence and map coalescing groups to each node and encode the channel and epoch unambiguously in history keys. Expose a library option that restricts coalescing to history and presence reads. | 7.1 | PRO-20.01, ADR-0008 |
 
 ## 4. Attribution files to create at import
 

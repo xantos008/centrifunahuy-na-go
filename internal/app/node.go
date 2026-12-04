@@ -4,12 +4,14 @@ package app
 
 import (
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/xantos008/centrifunahuy-na-go/internal/brand"
 	"github.com/xantos008/centrifunahuy-na-go/internal/build"
 	"github.com/xantos008/centrifunahuy-na-go/internal/config"
+	"github.com/xantos008/centrifunahuy-na-go/internal/configtypes"
 	"github.com/xantos008/centrifunahuy-na-go/internal/logging"
 	"github.com/xantos008/centrifunahuy-na-go/internal/pro/metriclabels"
 	"github.com/xantos008/centrifunahuy-na-go/internal/pro/processstats"
@@ -70,6 +72,13 @@ func (a *App) centrifugeNodeConfig() centrifuge.Config {
 	cfg.NodeInfoMetricsAggregateInterval = appCfg.Node.InfoMetricsAggregateInterval.ToDuration()
 	cfg.HistoryMaxPublicationLimit = appCfg.Client.HistoryMaxPublicationLimit
 	cfg.RecoveryMaxPublicationLimit = appCfg.Client.RecoveryMaxPublicationLimit
+	cfg.UseReadSingleFlight = appCfg.Singleflight.Enabled
+	if hasSharedPositionSync(appCfg.Channel) {
+		cfg.GetChannelMediumOptions = func(channel string) centrifuge.ChannelMediumOptions {
+			chOpts, ok, err := cfgContainer.ChannelOptionsRef(channel)
+			return centrifuge.ChannelMediumOptions{SharedPositionSync: err == nil && ok && chOpts.SharedPositionSync}
+		}
+	}
 	cfg.Map.GetMapChannelOptions = func(channel string) centrifuge.MapChannelOptions {
 		_, _, chOpts, ok, err := cfgContainer.ChannelOptions(channel)
 		if err != nil || !ok {
@@ -139,6 +148,12 @@ func (a *App) centrifugeNodeConfig() centrifuge.Config {
 		cfg.UnidirectionalCodeToDisconnect = uniCodeTransforms
 	}
 	return cfg
+}
+
+func hasSharedPositionSync(cfg configtypes.Channel) bool {
+	return cfg.WithoutNamespace.SharedPositionSync || slices.ContainsFunc(cfg.Namespaces, func(ns configtypes.ChannelNamespace) bool {
+		return ns.SharedPositionSync
+	})
 }
 
 // nodeName returns a name for this Centrifugo node. If no name provided

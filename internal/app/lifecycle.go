@@ -22,6 +22,7 @@ import (
 	"github.com/xantos008/centrifunahuy-na-go/internal/client"
 	"github.com/xantos008/centrifunahuy-na-go/internal/config"
 	"github.com/xantos008/centrifunahuy-na-go/internal/confighelpers"
+	"github.com/xantos008/centrifunahuy-na-go/internal/configtypes"
 	"github.com/xantos008/centrifunahuy-na-go/internal/jwtverify"
 	"github.com/xantos008/centrifunahuy-na-go/internal/service"
 
@@ -862,6 +863,13 @@ func reloadConfig(
 	}
 	if old.Connections.Enabled != newCfg.Connections.Enabled {
 		return errors.New("connections.enabled changed and requires a restart")
+	}
+	if old.Singleflight != newCfg.Singleflight {
+		return errors.New("singleflight.enabled changed and requires a restart")
+	}
+	if (hasSharedPositionSync(old.Channel) || hasSharedPositionSync(newCfg.Channel)) &&
+		channelFlagRoutesChanged(old.Channel, newCfg.Channel, func(opts *configtypes.ChannelOptions) bool { return opts.SharedPositionSync }) {
+		return errors.New("shared_position_sync routing changed and requires a restart")
 	}
 	if err := checkChannelStateReload(old, &newCfg); err != nil {
 		return err

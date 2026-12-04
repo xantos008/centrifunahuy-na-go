@@ -119,6 +119,8 @@ type ChannelOptions struct {
 
 	// AllowPositioning allows positioning when client asks about it.
 	AllowPositioning bool `mapstructure:"allow_positioning" json:"allow_positioning" envconfig:"allow_positioning" yaml:"allow_positioning" toml:"allow_positioning" doc:"Allows clients to enable positioning on their own when subscribing. Requires reasonable history_size and history_ttl."`
+	// SharedPositionSync coalesces periodic stream position checks for a channel.
+	SharedPositionSync bool `mapstructure:"shared_position_sync" json:"shared_position_sync" envconfig:"shared_position_sync" yaml:"shared_position_sync" toml:"shared_position_sync" doc:"Shares periodic stream position checks across local subscribers of a channel that use positioning. Default false. Requires a restart."`
 
 	// ForceRecovery enables recovery mechanism for channels. This means that
 	// server will try to recover missed messages for resubscribing client.

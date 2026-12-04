@@ -64,6 +64,8 @@ type Config struct {
 
 	// SharedPoll contains configuration for shared poll subscriptions.
 	SharedPoll configtypes.SharedPoll `mapstructure:"shared_poll" json:"shared_poll" envconfig:"shared_poll" toml:"shared_poll" yaml:"shared_poll" doc:"Configures shared poll subscriptions."`
+	// Singleflight contains configuration for coalescing storage reads.
+	Singleflight configtypes.Singleflight `mapstructure:"singleflight" json:"singleflight" envconfig:"singleflight" toml:"singleflight" yaml:"singleflight" doc:"Configures coalescing for concurrent identical history and presence reads."`
 
 	// Client contains real-time client connection related configuration.
 	Client      configtypes.Client      `mapstructure:"client" json:"client" envconfig:"client" toml:"client" yaml:"client" doc:"Configures real-time client connections: auth, tokens, allowed origins, limits, proxies, and the insecure mode."`

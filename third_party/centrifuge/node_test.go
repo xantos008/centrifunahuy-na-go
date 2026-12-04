@@ -1,3 +1,5 @@
+// Modified by the Cedrazeka authors, 2026. See NOTICE.
+
 package centrifuge
 
 import (
@@ -1206,6 +1208,8 @@ func TestErrors(t *testing.T) {
 
 func TestSingleFlightHistory(t *testing.T) {
 	t.Parallel()
+	t.Run("query identity", testHistoryFlightKey)
+	t.Run("node isolation and retry", testHistoryIsolationAndRetry)
 	node := defaultNodeNoHandlers()
 	node.config.UseSingleFlight = true
 	defer func() { _ = node.Shutdown(context.Background()) }()
@@ -1226,6 +1230,7 @@ func TestSingleFlightHistory(t *testing.T) {
 
 func TestSingleFlightPresence(t *testing.T) {
 	t.Parallel()
+	t.Run("overlapping presence and stats", testReadSingleFlightPresence)
 	node := defaultNodeNoHandlers()
 	node.config.UseSingleFlight = true
 
@@ -2134,6 +2139,7 @@ func TestNodeMapStreamReadWithSingleFlight(t *testing.T) {
 // TestNodeMapStatsWithSingleFlight covers the UseSingleFlight branch for stats.
 func TestNodeMapStatsWithSingleFlight(t *testing.T) {
 	t.Parallel()
+	t.Run("server read coalescing preserves independent contexts", testIndependentMapCancellation)
 	node, broker := newTestNodeWithMapBroker(t)
 	node.config.UseSingleFlight = true
 
