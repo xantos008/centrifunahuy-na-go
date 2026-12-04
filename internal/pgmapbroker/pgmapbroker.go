@@ -197,6 +197,8 @@ func durationToIntervalString(d time.Duration) string {
 }
 
 type PostgresMapBroker struct {
+	localSubscriptions sync.Map // channel -> struct{}, used only for direct delivery with named routing.
+
 	node         *centrifuge.Node
 	conf         PostgresMapBrokerConfig
 	names        pgNames
@@ -255,6 +257,10 @@ type OutboxConfig struct {
 
 // PostgresMapBrokerConfig configures the PostgreSQL map broker.
 type PostgresMapBrokerConfig struct {
+	// LocalSubscriptionsOnly limits direct outbox delivery to channels subscribed
+	// on this broker when a node routes channels across multiple backends.
+	LocalSubscriptionsOnly bool
+
 	// Name of broker, for observability purposes – i.e. becomes part of metrics/logs labels.
 	// By default, empty string is used.
 	Name string
@@ -934,18 +940,29 @@ func (e *PostgresMapBroker) EnsureSchema(ctx context.Context) error {
 	return pgschema.SetSchemaVersion(ctx, e.pool, label, schemaVersion, e.versionTables())
 }
 
-// Subscribe delegates to inner Broker when configured, otherwise no-op.
+// Subscribe registers the local channel for routed outbox delivery, or delegates
+// to the fan-out broker. A single default broker can deliver the whole outbox.
 func (e *PostgresMapBroker) Subscribe(channels ...string) error {
 	if e.conf.Broker != nil {
 		return e.conf.Broker.Subscribe(channels...)
 	}
+	if e.conf.LocalSubscriptionsOnly {
+		for _, ch := range channels {
+			e.localSubscriptions.Store(ch, struct{}{})
+		}
+	}
 	return nil
 }
 
-// Unsubscribe delegates to inner Broker when configured, otherwise no-op.
+// Unsubscribe mirrors Subscribe.
 func (e *PostgresMapBroker) Unsubscribe(channels ...string) error {
 	if e.conf.Broker != nil {
 		return e.conf.Broker.Unsubscribe(channels...)
+	}
+	if e.conf.LocalSubscriptionsOnly {
+		for _, ch := range channels {
+			e.localSubscriptions.Delete(ch)
+		}
 	}
 	return nil
 }
@@ -2020,6 +2037,11 @@ func (e *PostgresMapBroker) processOutboxBatch(ctx context.Context, pool *pgxpoo
 	// Deliver each entry.
 	for i := range buf.metas {
 		m := &buf.metas[i]
+		if e.conf.Broker == nil && e.conf.LocalSubscriptionsOnly {
+			if _, ok := e.localSubscriptions.Load(m.channel); !ok {
+				continue
+			}
+		}
 		pub := &pubBacking[i]
 		streamPos := centrifuge.StreamPosition{Offset: pub.Offset, Epoch: m.epoch}
 

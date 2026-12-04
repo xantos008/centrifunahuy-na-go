@@ -12,6 +12,7 @@ import (
 	"os"
 	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -95,6 +96,7 @@ type FieldDoc struct {
 	Level         int        `json:"level"`
 	Type          string     `json:"type"`
 	Default       string     `json:"default"`
+	Env           string     `json:"env,omitempty"`
 	Comment       string     `json:"comment"`
 	IsComplexType bool       `json:"is_complex_type"`
 	Children      []FieldDoc `json:"children,omitempty"`
@@ -122,33 +124,8 @@ func convertDocsToMarkdown(docs []FieldDoc, section string, baseLevel int, mdOut
 			typeDesc += fmt.Sprintf(". Default: `%s`", doc.Default)
 		}
 
-		var envVar string
-		if !strings.Contains(doc.Field, "[]") {
-			if !doc.IsComplexType {
-				envVar = brand.EnvVar("") + strings.ToUpper(strings.ReplaceAll(doc.Field, `.`, "_"))
-			} else {
-				if strings.Contains(doc.Field, "namespaces") || strings.Contains(doc.Field, "proxies") || strings.Contains(doc.Field, "consumers") {
-					envVar = brand.EnvVar("") + strings.ToUpper(strings.ReplaceAll(doc.Field, `.`, "_"))
-				} else if doc.Default == "[]" {
-					envVar = brand.EnvVar("") + strings.ToUpper(strings.ReplaceAll(doc.Field, `.`, "_"))
-				}
-			}
-		} else {
-			if !strings.HasSuffix(doc.Field, ".name") &&
-				(strings.HasPrefix(doc.Field, "namespaces") ||
-					strings.HasPrefix(doc.Field, "proxies") ||
-					strings.HasPrefix(doc.Field, "consumers")) &&
-				(!doc.IsComplexType || doc.Default == "[]") {
-				field := strings.Replace(doc.Field, `[]`, "_<NAME>", 1)
-				envVar = brand.EnvVar("") + strings.ToUpper(strings.ReplaceAll(field, `.`, "_"))
-			}
-			if strings.Contains(envVar, "[]") {
-				envVar = ""
-			}
-		}
-
-		if envVar != "" {
-			typeDesc += fmt.Sprintf("\n\nEnv: `%s`", envVar)
+		if doc.Env != "" {
+			typeDesc += fmt.Sprintf("\n\nEnv: `%s`", doc.Env)
 		}
 
 		comment := doc.Comment
@@ -269,6 +246,24 @@ func getDisplayType(t reflect.Type) (string, bool) {
 	return configtypes.TypeLabel(t), configtypes.IsComplexType(t)
 }
 
+func configDocEnvName(path string) string {
+	return brand.EnvVar(strings.ToUpper(strings.ReplaceAll(path, ".", "_")))
+}
+
+func configDocEnv(doc FieldDoc, envTag string) string {
+	if envTag == "-" || (doc.IsComplexType && doc.Default != "[]") {
+		return ""
+	}
+	array, leaf, named := strings.Cut(doc.Field, "[].")
+	if !named {
+		return configDocEnvName(doc.Field)
+	}
+	if leaf == "name" || strings.Contains(leaf, "[]") || !slices.Contains(namedArrayConfigPaths, array) {
+		return ""
+	}
+	return configDocEnvName(array + "_<NAME>." + leaf)
+}
+
 // documentStruct walks a config struct via reflection and builds the field
 // documentation tree at runtime — descriptions from the `doc` tag, types and
 // defaults from reflection. Fields tagged `expose:"-"` are excluded.
@@ -289,7 +284,7 @@ func documentStruct(cfg interface{}, parentKey string, level int) []FieldDoc {
 
 	for i := 0; i < t.NumField(); i++ {
 		field := t.Field(i)
-		if field.Tag.Get("json") == "-" {
+		if !field.IsExported() || field.Tag.Get("json") == "-" || field.Tag.Get("expose") == "-" {
 			continue
 		}
 		// Flatten squashed/embedded structs.
@@ -305,10 +300,6 @@ func documentStruct(cfg interface{}, parentKey string, level int) []FieldDoc {
 			}
 			continue
 		}
-		if field.Tag.Get("expose") == "-" {
-			continue
-		}
-
 		keyTag := configtypes.JSONKey(field)
 		fullKey := keyTag
 		if parentKey != "" {
@@ -326,6 +317,7 @@ func documentStruct(cfg interface{}, parentKey string, level int) []FieldDoc {
 			IsComplexType: isComplex,
 			Comment:       convertDocCodes(field.Tag.Get("doc")),
 		}
+		docEntry.Env = configDocEnv(docEntry, field.Tag.Get("envconfig"))
 
 		var children []FieldDoc
 		switch field.Type.Kind() {

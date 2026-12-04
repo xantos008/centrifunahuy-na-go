@@ -236,6 +236,11 @@ func (e *PostgresStreamBroker) processOutboxBatch(
 
 	// Dispatch entries.
 	for _, en := range entries {
+		if e.conf.Broker == nil && e.conf.LocalSubscriptionsOnly {
+			if _, ok := e.localSubscriptions.Load(en.channel); !ok {
+				continue
+			}
+		}
 		switch en.kind {
 		case kindPublication:
 			sp := centrifuge.StreamPosition{Offset: en.pub.Offset, Epoch: en.epoch}

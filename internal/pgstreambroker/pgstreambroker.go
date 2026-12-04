@@ -194,6 +194,10 @@ type OutboxConfig struct {
 
 // PostgresStreamBrokerConfig configures the PostgreSQL stream broker.
 type PostgresStreamBrokerConfig struct {
+	// LocalSubscriptionsOnly limits direct outbox delivery to channels subscribed
+	// on this broker when a node routes channels across multiple backends.
+	LocalSubscriptionsOnly bool
+
 	// Name is an observability label included in metrics and logs.
 	Name string
 
@@ -340,6 +344,8 @@ func (c *PostgresStreamBrokerConfig) setDefaults() {
 
 // PostgresStreamBroker is a centrifuge.Broker implementation backed by PostgreSQL.
 type PostgresStreamBroker struct {
+	localSubscriptions sync.Map // channel -> struct{}, used only for direct delivery with named routing.
+
 	node         *centrifuge.Node
 	conf         PostgresStreamBrokerConfig
 	names        pgNames
@@ -594,11 +600,16 @@ func (e *PostgresStreamBroker) RegisterBrokerEventHandler(h centrifuge.BrokerEve
 	return nil
 }
 
-// Subscribe is a no-op when running without an inner broker (every node polls
-// the outbox). With fanout enabled, delegates to the inner Broker.
+// Subscribe registers the local channel for routed outbox delivery, or delegates
+// to the fan-out broker. A single default broker can deliver the whole outbox.
 func (e *PostgresStreamBroker) Subscribe(channels ...string) error {
 	if e.conf.Broker != nil {
 		return e.conf.Broker.Subscribe(channels...)
+	}
+	if e.conf.LocalSubscriptionsOnly {
+		for _, ch := range channels {
+			e.localSubscriptions.Store(ch, struct{}{})
+		}
 	}
 	return nil
 }
@@ -607,6 +618,11 @@ func (e *PostgresStreamBroker) Subscribe(channels ...string) error {
 func (e *PostgresStreamBroker) Unsubscribe(channels ...string) error {
 	if e.conf.Broker != nil {
 		return e.conf.Broker.Unsubscribe(channels...)
+	}
+	if e.conf.LocalSubscriptionsOnly {
+		for _, ch := range channels {
+			e.localSubscriptions.Delete(ch)
+		}
 	}
 	return nil
 }

@@ -113,3 +113,58 @@ go test -run '^$' -bench '^BenchmarkNode(ReadSingleFlight|SharedPositionSync)$' 
 ```
 
 For the baseline, copy the same fixture into the archived `feb7ef6` module, replace its `UseReadSingleFlight` field name with the original `UseSingleFlight`, and select only the disabled cases with `-bench '^BenchmarkNodeReadSingleFlight$/./^Disabled$|^BenchmarkNodeSharedPositionSync$/^Disabled$'`. Step 7.1 passed local acceptance on 2026-12-05.
+
+## Step 7.2 results
+
+Stream, presence and map operations each resolve their backend through the same namespace lookup used by subscriptions. The configuration accepts named backends in files and environment variables and validates references and NATS capabilities before start. A live reload that could move a subscribed channel between backends requires a restart. [Operator configuration](../operations/engines.md#namespace-routing) · [Routing and reload tests](../../internal/app/named_engines_test.go)
+
+The two-node routing fixture starts Redis, NATS and PostgreSQL on disposable loopback ports. It checks mounted WebSocket delivery and HTTP API results against Redis keys, NATS subjects and PostgreSQL rows. It verifies cursor recovery for the default Redis route, named Redis and a PostgreSQL pattern, plus state and stream reads for three map routes. A second fixture disconnects each plane in turn, observes peer expiry and rediscovery, and checks targeted surveys while the data broker is unavailable. [Routing fixture](../../internal/app/named_engines_integration_test.go) · [Controller fixture](../../internal/app/controller_integration_test.go)
+
+The final `bash test/integration/run-namespace-engines.sh` run passed under the race detector in 35.871 s. The stream and map outbox cases put a foreign-channel row ahead of a subscribed PostgreSQL channel on the same shard and check which message reaches the mounted client. The inherited PostgreSQL controller suite also passed against the isolated database in 14.396 s with `go test -race -tags=integration -count=1 -v ./internal/controllers` and `CENTRIFUGE_POSTGRES_URL` set to the fixture DSN.
+
+The configuration reference walks exported configuration fields and skips the internal compiled channel-pattern tree. Walking its recursive nodes previously exhausted memory during documentation generation. The CLI smoke check `go run . configdoc --markdown --section brokers` produced the named environment template `CEDRAZEKA_BROKERS_<NAME>_POSTGRES_DSN`. [CLI regression](../../internal/cli/configdoc_test.go)
+
+### Compatibility and quality checks
+
+With the new options at their defaults, all 79 applicable profile/scenario combinations passed in each of differential and golden modes. The counts per mode were 17 on `m`, 26 on `r`, 10 on `n`, 1 on `n-raw`, 23 on `p` and 2 on `p-notify`. These include cross-node commands and recovery, the PostgreSQL map scenario and transactional publishing. Each profile used separate reference and server backends. Run the following in `test/compat` with the corresponding stack and `COMPAT_PROFILE` configured. [Compatibility harness](../testing/compatibility-suite.md)
+
+```sh
+for mode in diff golden; do
+  COMPAT_MODE="$mode" go test -count=1 -timeout=20m -run '^TestCS_(PUB|HIST|PRES|REC|MAP|ENG)_' ./scenarios/
+done
+```
+
+The root unit suite, vet, targeted race tests, license comparison and vulnerability checks passed with Go 1.27.4. The named-engine configuration decoder fuzz run completed 362,317 executions in 30 s. The targeted race run includes config loading, redaction and the affected backend packages.
+
+The pinned `make library-test` run on linux/arm64 matched the complete baseline inventory byte for byte with 1,526 passes and five expected skips. Step 7.2 passed local acceptance on 2026-12-05. [Library baseline](../testing/baseline-library-tests.md)
+
+```sh
+export GOMAXPROCS=2 GOFLAGS=-p=1
+gofmt -l .
+go test -timeout=90s ./...
+go vet ./...
+go test -race -timeout=120s ./internal/app ./internal/cli ./internal/config/... ./internal/confighelpers ./internal/configredact ./internal/configtypes ./internal/controllers ./internal/natsbroker ./internal/pgmapbroker ./internal/pgstreambroker
+go test -run='^$' -fuzz=FuzzNamedEngineDecode -fuzztime=30s -parallel=2 ./internal/configtypes
+make lint
+.bin/golangci-lint run --timeout 10m0s --new-from-rev=66d1418 --build-tags integration ./internal/app
+make licenses-check
+make vuln
+```
+
+### Redis routing benchmark
+
+The same fixture ran on an Apple M3 Pro with Go 1.27.4 (darwin/arm64) against one isolated Redis 8.10.3 instance. Each run publishes to `chat:lobby` with eight entries of history or reads those eight entries. Timings are median [min–max] in µs/op over three runs with four logical CPUs. [Benchmark source](../../internal/app/named_engines_bench_test.go)
+
+| Operation | Phase 6 default, `feb7ef6` | Step 7.2 default | Step 7.2 named | Allocs/op in all three configurations |
+|---|---:|---:|---:|---:|
+| Publish | 215.3 [212.7–222.6] | 214.6 [211.1–215.1] | 210.2 [207.6–214.6] | 13 |
+| History | 231.5 [219.4–253.0] | 232.4 [229.2–235.8] | 237.2 [229.3–249.1] | 66 |
+
+The timing ranges overlap for both operations. Across all samples, publish used 616–880 B/op and history used 3,904–4,177 B/op. These measurements include the loopback round trip to Redis.
+
+To reproduce, set `CEDRAZEKA_TEST_REDIS_ADDR` to the loopback endpoint of the Redis fixture. Copy the benchmark source into the same package in an archive of `feb7ef6` and run the first command there. Run the second in the phase checkout against the same Redis instance.
+
+```sh
+go test -run '^$' -bench '^BenchmarkNamespaceRedis$/^default$' -benchmem -cpu 4 -count 3 ./internal/app
+CEDRAZEKA_TEST_NAMED_ENGINES=1 go test -run '^$' -bench '^BenchmarkNamespaceRedis$' -benchmem -cpu 4 -count 3 ./internal/app
+```

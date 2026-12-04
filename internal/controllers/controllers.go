@@ -6,7 +6,9 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/xantos008/centrifunahuy-na-go/internal/confighelpers"
 	"github.com/xantos008/centrifunahuy-na-go/internal/configtypes"
+	"github.com/xantos008/centrifunahuy-na-go/internal/natsbroker"
 
 	"github.com/centrifugal/centrifuge"
 	"github.com/rs/zerolog/log"
@@ -19,33 +21,81 @@ func New(node *centrifuge.Node, config configtypes.Controller) (centrifuge.Contr
 		return nil, nil
 	}
 
-	if config.Type == "postgres" {
-		controller, err := NewPostgresController(node, PostgresControllerConfig{
-			DSN:                      config.Postgres.DSN,
-			TLS:                      config.Postgres.TLS,
-			PoolSize:                 config.Postgres.PoolSize,
-			NumShards:                config.Postgres.NumShards,
-			TablePrefix:              config.Postgres.TablePrefix,
-			PollInterval:             config.Postgres.PollInterval.ToDuration(),
-			UseNotify:                config.Postgres.UseNotify,
-			NotifyDSN:                config.Postgres.NotifyDSN,
-			PartitionRetentionDays:   config.Postgres.PartitionRetentionDays,
-			PartitionLookaheadDays:   config.Postgres.PartitionLookaheadDays,
-			PartitionCleanupInterval: config.Postgres.PartitionCleanupInterval.ToDuration(),
-			BatchSize:                config.Postgres.BatchSize,
-		})
-		if err != nil {
-			return nil, fmt.Errorf("error initializing Postgres controller: %w", err)
-		}
-		if !config.Postgres.SkipSchemaInit {
-			if err := controller.EnsureSchema(context.Background()); err != nil {
-				_ = controller.Close(context.Background())
-				return nil, fmt.Errorf("error initializing Postgres controller schema: %w", err)
-			}
-		}
-		log.Info().Str("controller_type", config.Type).Msg("controller is enabled")
-		return controller, nil
+	var controller centrifuge.Controller
+	var err error
+	switch config.Type {
+	case "redis":
+		controller, err = newRedisController(node, config.Redis)
+	case "nats":
+		controller, err = natsbroker.New(node, configtypes.NatsBroker{NatsPrefixed: config.Nats})
+	case "postgres":
+		controller, err = newConfiguredPostgresController(node, config.Postgres)
+	default:
+		return nil, fmt.Errorf("unknown controller type: %s", config.Type)
 	}
+	if err != nil {
+		return nil, err
+	}
+	log.Info().Str("controller_type", config.Type).Msg("controller is enabled")
+	return controller, nil
+}
 
-	return nil, fmt.Errorf("unknown controller type: %s", config.Type)
+type redisController struct {
+	*centrifuge.RedisBroker
+	shards []*centrifuge.RedisShard
+}
+
+func newRedisController(node *centrifuge.Node, cfg configtypes.RedisPrefixed) (*redisController, error) {
+	shards, _, err := confighelpers.CentrifugeRedisShards(node, cfg.Redis)
+	if err != nil {
+		return nil, fmt.Errorf("error initializing Redis controller shards: %w", err)
+	}
+	broker, err := centrifuge.NewRedisBroker(node, centrifuge.RedisBrokerConfig{
+		Name:       "controller",
+		Prefix:     cfg.Prefix,
+		Shards:     shards,
+		SkipPubSub: true,
+	})
+	if err != nil {
+		for _, shard := range shards {
+			shard.Close()
+		}
+		return nil, fmt.Errorf("error initializing Redis controller: %w", err)
+	}
+	return &redisController{RedisBroker: broker, shards: shards}, nil
+}
+
+func (c *redisController) Close(ctx context.Context) error {
+	err := c.RedisBroker.Close(ctx)
+	for _, shard := range c.shards {
+		shard.Close()
+	}
+	return err
+}
+
+func newConfiguredPostgresController(node *centrifuge.Node, cfg configtypes.PostgresController) (*PostgresController, error) {
+	controller, err := NewPostgresController(node, PostgresControllerConfig{
+		DSN:                      cfg.DSN,
+		TLS:                      cfg.TLS,
+		PoolSize:                 cfg.PoolSize,
+		NumShards:                cfg.NumShards,
+		TablePrefix:              cfg.TablePrefix,
+		PollInterval:             cfg.PollInterval.ToDuration(),
+		UseNotify:                cfg.UseNotify,
+		NotifyDSN:                cfg.NotifyDSN,
+		PartitionRetentionDays:   cfg.PartitionRetentionDays,
+		PartitionLookaheadDays:   cfg.PartitionLookaheadDays,
+		PartitionCleanupInterval: cfg.PartitionCleanupInterval.ToDuration(),
+		BatchSize:                cfg.BatchSize,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("error initializing Postgres controller: %w", err)
+	}
+	if !cfg.SkipSchemaInit {
+		if err := controller.EnsureSchema(context.Background()); err != nil {
+			_ = controller.Close(context.Background())
+			return nil, fmt.Errorf("error initializing Postgres controller schema: %w", err)
+		}
+	}
+	return controller, nil
 }

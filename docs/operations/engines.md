@@ -66,3 +66,47 @@ Sentinel failover: after a new master is elected, publishing works again within 
 Engine configuration and failure behavior are documented in [phase 2](../plan/phase-2.md) as the profiles are verified.
 
 To reduce concurrent reads arriving at the broker or presence manager, see [Singleflight and shared position sync](read-coalescing.md).
+
+## Namespace routing
+
+Select stream brokers, presence managers and map brokers independently. A channel with an empty selector uses the corresponding default component. The stream and presence defaults come from `engine`, with overrides from `broker` and `presence_manager`. The map default comes from `map_broker`.
+
+| Configuration array | Namespace selector | Supported types |
+|---|---|---|
+| `brokers` | `broker_name` | `redis`, `nats`, `postgres` |
+| `presence_managers` | `presence_manager_name` | `redis` |
+| `map_brokers` | `map.broker_name` | `memory`, `redis`, `postgres` |
+
+Each named entry has a `name`, an `enabled` flag, a `type` and that backend's configuration. Names must be unique within the array, including after normalization for environment-variable overrides. Any selector that references a missing or disabled entry fails startup validation. Set selectors in `channel.namespaces` for standard or pattern-based namespaces, or in `channel.without_namespace` for ordinary unqualified channels.
+
+```json
+{
+  "brokers": [
+    {"name": "events", "enabled": true, "type": "nats", "nats": {"url": "nats://events:4222", "prefix": "events"}}
+  ],
+  "presence_managers": [
+    {"name": "online", "enabled": true, "type": "redis", "redis": {"address": "redis-presence:6379", "prefix": "online"}}
+  ],
+  "map_brokers": [
+    {"name": "cursors", "enabled": true, "type": "redis", "redis": {"address": "redis-maps:6379", "prefix": "cursors"}}
+  ],
+  "channel": {
+    "namespaces": [
+      {"name": "feed", "broker_name": "events", "presence_manager_name": "online", "presence": true},
+      {"name": "cursor", "subscription_type": "map", "map": {"mode": "ephemeral", "key_ttl": "60s", "broker_name": "cursors"}}
+    ]
+  }
+}
+```
+
+Named NATS routes only support live delivery. Leave history, recovery, positioning and cache-empty proxy settings off on those routes. Raw NATS routes also require join and leave events off. Use Redis or PostgreSQL where clients need a recoverable stream. The named Redis presence manager can also back the preview channel-state hooks. Set channel-state queue options on the effective Redis presence manager.
+
+Use the same routing and physical backend settings across nodes serving a cluster. Use distinct Redis prefixes, NATS subject prefixes and PostgreSQL table prefixes when independent instances share a server. Separate databases or servers can also isolate storage. A logical name can point to the same physical data as another name when the underlying address and prefix are identical.
+
+Named definitions, assignments and namespace routing changes that can remap an active channel require a restart. Moving a namespace does not transfer history, presence or map state. Plan the cutover around re-subscription, history recovery and map reinitialization. Control settings also require a restart.
+
+## Independent controller
+
+Set `controller.enabled` with `controller.type` `redis`, `nats` or `postgres` to use a dedicated backend for node discovery and cross-node commands. For example, `{"controller":{"enabled":true,"type":"nats","nats":{"url":"nats://control:4222","prefix":"control"}}}` sends those operations through NATS. Use the same controller settings on all cluster nodes. Redis and NATS control messages have the delivery guarantees of their Pub/Sub transport.
+
+A controller outage can interrupt discovery and remote commands while healthy data brokers still deliver publications. The node list can retain peers until their discovery information expires. A data broker outage affects operations on its routes while discovery and commands on a healthy controller continue. Test those paths separately when diagnosing a disruption.

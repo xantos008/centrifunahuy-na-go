@@ -53,11 +53,13 @@ func NameForEnv(input string) string {
 // ChannelOptions represent channel specific configuration for namespace
 // or global channel options if set on top level of configuration.
 type ChannelOptions struct {
-	PresenceCEL  string `mapstructure:"presence_cel" json:"presence_cel" envconfig:"presence_cel" yaml:"presence_cel" toml:"presence_cel" doc:"Additional CEL permission for presence requests. A true boolean result grants access after other checks."`
-	HistoryCEL   string `mapstructure:"history_cel" json:"history_cel" envconfig:"history_cel" yaml:"history_cel" toml:"history_cel" doc:"Additional CEL permission for history requests. A true boolean result grants access after other checks."`
-	PublishCEL   string `mapstructure:"publish_cel" json:"publish_cel" envconfig:"publish_cel" yaml:"publish_cel" toml:"publish_cel" doc:"Additional CEL permission for publish requests. A true boolean result grants access after other checks."`
-	SubscribeCEL string `mapstructure:"subscribe_cel" json:"subscribe_cel" envconfig:"subscribe_cel" yaml:"subscribe_cel" toml:"subscribe_cel" doc:"Additional CEL permission for subscribe requests. A true boolean result grants access after other checks."`
-	Pattern      string `mapstructure:"pattern" json:"pattern" envconfig:"pattern" yaml:"pattern" toml:"pattern" expose:"full" doc:"Slash-prefixed pattern selecting this namespace when channel.patterns is enabled."`
+	BrokerName          string `mapstructure:"broker_name" json:"broker_name" envconfig:"broker_name" yaml:"broker_name" toml:"broker_name" expose:"full" doc:"Selects an enabled entry in brokers. Empty uses the default broker."`
+	PresenceManagerName string `mapstructure:"presence_manager_name" json:"presence_manager_name" envconfig:"presence_manager_name" yaml:"presence_manager_name" toml:"presence_manager_name" expose:"full" doc:"Selects an enabled entry in presence_managers. Empty uses the default presence manager."`
+	PresenceCEL         string `mapstructure:"presence_cel" json:"presence_cel" envconfig:"presence_cel" yaml:"presence_cel" toml:"presence_cel" doc:"Additional CEL permission for presence requests. A true boolean result grants access after other checks."`
+	HistoryCEL          string `mapstructure:"history_cel" json:"history_cel" envconfig:"history_cel" yaml:"history_cel" toml:"history_cel" doc:"Additional CEL permission for history requests. A true boolean result grants access after other checks."`
+	PublishCEL          string `mapstructure:"publish_cel" json:"publish_cel" envconfig:"publish_cel" yaml:"publish_cel" toml:"publish_cel" doc:"Additional CEL permission for publish requests. A true boolean result grants access after other checks."`
+	SubscribeCEL        string `mapstructure:"subscribe_cel" json:"subscribe_cel" envconfig:"subscribe_cel" yaml:"subscribe_cel" toml:"subscribe_cel" doc:"Additional CEL permission for subscribe requests. A true boolean result grants access after other checks."`
+	Pattern             string `mapstructure:"pattern" json:"pattern" envconfig:"pattern" yaml:"pattern" toml:"pattern" expose:"full" doc:"Slash-prefixed pattern selecting this namespace when channel.patterns is enabled."`
 	// Presence turns on presence information for channel. Presence has
 	// information about all clients currently subscribed to a channel.
 	Presence          bool `mapstructure:"presence" json:"presence" envconfig:"presence" yaml:"presence" toml:"presence" doc:"Enables presence information for channels in this namespace — the set of clients currently subscribed. Adds storage and CPU overhead, so avoid on channels with very many subscribers."`
@@ -245,6 +247,7 @@ type ChannelOptions struct {
 
 // MapConfig contains configuration for map subscription types (map, map_clients, map_users).
 type MapConfig struct {
+	BrokerName                        string   `mapstructure:"broker_name" json:"broker_name" envconfig:"broker_name" yaml:"broker_name" toml:"broker_name" expose:"full" doc:"Selects an enabled entry in map_brokers. Empty uses the default map broker."`
 	Mode                              string   `mapstructure:"mode" json:"mode" envconfig:"mode" yaml:"mode" toml:"mode" expose:"full" doc:"Map mode controlling how keys are stored and delivered. See map subscription docs for supported values."`
 	KeyTTL                            Duration `mapstructure:"key_ttl" json:"key_ttl" envconfig:"key_ttl" yaml:"key_ttl" toml:"key_ttl" doc:"How long a key is retained in the map after its last update, e.g. <<300s>>. Zero means no expiration."`
 	StreamSize                        int      `mapstructure:"stream_size" json:"stream_size" envconfig:"stream_size" yaml:"stream_size" toml:"stream_size" doc:"Maximum number of updates kept in the per-channel change stream used to bring subscribers up to date."`

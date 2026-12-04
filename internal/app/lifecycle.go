@@ -306,6 +306,9 @@ func (a *App) Start() error {
 	a.mu.Lock()
 	a.nodeRunning = true
 	a.mu.Unlock()
+	if err := a.startNamedEngines(); err != nil {
+		return a.fatal(err, "start named engines")
+	}
 	if a.lifecycle.isStopping() {
 		return errShutdownDuringStart
 	}
@@ -863,6 +866,12 @@ func reloadConfig(
 	}
 	if old.Connections.Enabled != newCfg.Connections.Enabled {
 		return errors.New("connections.enabled changed and requires a restart")
+	}
+	if namedEnginesChanged(old, &newCfg) {
+		return errors.New("named engine configuration or routing changed and requires a restart")
+	}
+	if !reflect.DeepEqual(old.Controller, newCfg.Controller) && (old.Controller.Enabled || newCfg.Controller.Enabled) {
+		return errors.New("controller configuration changed and requires a restart")
 	}
 	if old.Singleflight != newCfg.Singleflight {
 		return errors.New("singleflight.enabled changed and requires a restart")

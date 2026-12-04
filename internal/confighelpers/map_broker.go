@@ -9,8 +9,9 @@ import (
 )
 
 // CentrifugeRedisMapBroker creates a centrifuge.RedisMapBroker from config types.
-func CentrifugeRedisMapBroker(n *centrifuge.Node, prefix string, shards []*centrifuge.RedisShard, cfg configtypes.RedisMapBrokerCommon) (*centrifuge.RedisMapBroker, error) {
+func CentrifugeRedisMapBroker(n *centrifuge.Node, name, prefix string, shards []*centrifuge.RedisShard, cfg configtypes.RedisMapBrokerCommon) (*centrifuge.RedisMapBroker, error) {
 	return centrifuge.NewRedisMapBroker(n, centrifuge.RedisMapBrokerConfig{
+		Name:                name,
 		Shards:              shards,
 		Prefix:              prefix,
 		CleanupInterval:     cfg.CleanupInterval.ToDuration(),

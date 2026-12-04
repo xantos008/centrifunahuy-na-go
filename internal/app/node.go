@@ -32,6 +32,7 @@ func (a *App) centrifugeNodeConfig() centrifuge.Config {
 	cfgContainer := a.container
 	appCfg := cfgContainer.Config()
 	cfg := centrifuge.Config{}
+	a.setNamedEngineSelectors(&cfg)
 	cfg.Version = version + " " + strings.ToUpper(edition)
 	cfg.Metrics = centrifuge.MetricsConfig{
 		MetricsNamespace:                     brand.Ident(),

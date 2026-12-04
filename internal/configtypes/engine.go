@@ -230,11 +230,11 @@ type PostgresStreamBroker struct {
 }
 
 // Controller is a configuration for custom Centrifugo Controller.
-// Only "postgres" type is supported.
 type Controller struct {
-	Enabled bool `mapstructure:"enabled" json:"enabled" envconfig:"enabled" yaml:"enabled" toml:"enabled" doc:"Enables the Centrifugo controller used for multi-node cluster coordination."`
-	// Type of controller to use, for example "postgres".
-	Type string `mapstructure:"type" json:"type" envconfig:"type" yaml:"type" toml:"type" expose:"full" doc:"Controller backend type, for example <<postgres>>."`
+	Enabled bool          `mapstructure:"enabled" json:"enabled" envconfig:"enabled" yaml:"enabled" toml:"enabled" doc:"Enables the Centrifugo controller used for multi-node cluster coordination."`
+	Type    string        `mapstructure:"type" json:"type" envconfig:"type" yaml:"type" toml:"type" expose:"full" doc:"Controller backend type. Can be <<redis>>, <<nats>> or <<postgres>>."`
+	Redis   RedisPrefixed `mapstructure:"redis" json:"redis" envconfig:"redis" yaml:"redis" toml:"redis" doc:"Redis controller configuration, used when type is <<redis>>."`
+	Nats    NatsPrefixed  `mapstructure:"nats" json:"nats" envconfig:"nats" yaml:"nats" toml:"nats" doc:"NATS controller configuration, used when type is <<nats>>."`
 	// Postgres is a configuration for "postgres" controller.
 	Postgres PostgresController `mapstructure:"postgres" json:"postgres" envconfig:"postgres" toml:"postgres" yaml:"postgres" doc:"PostgreSQL controller configuration, used when type is <<postgres>>."`
 }

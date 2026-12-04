@@ -113,6 +113,12 @@ func (c Config) validate() error {
 	if !slices.Contains(knownBrokers, c.Broker.Type) {
 		return fmt.Errorf("unknown broker: %s", c.Broker.Type)
 	}
+	if err := c.validateNamedEngines(); err != nil {
+		return err
+	}
+	if err := c.validateController(); err != nil {
+		return err
+	}
 
 	if err := validateTokens(c); err != nil {
 		return err
@@ -198,10 +204,6 @@ func (c Config) validate() error {
 		return fmt.Errorf("proxy name %s is reserved", DefaultProxyName)
 	}
 	proxyNames = append(proxyNames, DefaultProxyName) // channel options can use default proxy name.
-	if err := c.validateChannelState(); err != nil {
-		return err
-	}
-
 	if err := validateChannelOptions(c.Channel.WithoutNamespace, c.Channel.HistoryMetaTTL, proxyNames, c); err != nil {
 		return fmt.Errorf("in channel.without_namespace: %v", err)
 	}
@@ -236,6 +238,9 @@ func (c Config) validate() error {
 			}
 		}
 		nss = append(nss, n.Name)
+	}
+	if err := c.validateChannelState(); err != nil {
+		return err
 	}
 
 	if !validPersonalChannelNamespace {
@@ -318,8 +323,7 @@ func (c Config) validate() error {
 	}
 
 	// Map broker validation.
-	var knownMapBrokers = []string{"memory", "redis", "postgres"}
-	if !slices.Contains(knownMapBrokers, c.MapBroker.Type) {
+	if !slices.Contains(mapBrokerTypes, c.MapBroker.Type) {
 		return fmt.Errorf("unknown map broker type: %s", c.MapBroker.Type)
 	}
 
@@ -354,6 +358,9 @@ func validateRpcNamespace(ns configtypes.RpcNamespace, rpcProxyNames []string) e
 }
 
 func validateChannelOptions(c configtypes.ChannelOptions, globalHistoryMetaTTL configtypes.Duration, proxyNames []string, cfg Config) error {
+	if err := cfg.validateEngineRoutes(&c); err != nil {
+		return err
+	}
 	if c.StateProxyEnabled && !c.Presence {
 		return errors.New("state_proxy_enabled requires presence")
 	}

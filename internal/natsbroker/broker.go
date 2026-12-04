@@ -5,14 +5,15 @@ package natsbroker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/xantos008/centrifunahuy-na-go/internal/configtypes"
-	"github.com/xantos008/centrifunahuy-na-go/internal/tools"
 
 	"github.com/centrifugal/centrifuge"
 	"github.com/centrifugal/protocol"
@@ -38,6 +39,7 @@ type NatsBroker struct {
 	config Config
 
 	initConnOnce        sync.Once
+	initConnErr         error
 	nc                  *nats.Conn
 	subsMu              sync.RWMutex
 	subs                map[channelID]subWrapper
@@ -100,34 +102,41 @@ func (b *NatsBroker) clientChannel(ch string) channelID {
 }
 
 func (b *NatsBroker) initConnection() error {
-	var initErr error
 	b.initConnOnce.Do(func() {
-		url := b.config.URL
-		if url == "" {
-			url = nats.DefaultURL
-		}
-		options := []nats.Option{
-			nats.ReconnectBufSize(-1),
-			nats.MaxReconnects(-1),
-			nats.Timeout(b.config.DialTimeout.ToDuration()),
-			nats.FlusherTimeout(b.config.WriteTimeout.ToDuration()),
-		}
-		if b.config.TLS.Enabled {
-			tlsConfig, err := b.config.TLS.ToGoTLSConfig("nats")
-			if err != nil {
-				initErr = fmt.Errorf("error creating TLS config: %w", err)
-				return
-			}
-			options = append(options, nats.Secure(tlsConfig))
-		}
-		nc, err := nats.Connect(url, options...)
-		if err != nil {
-			initErr = fmt.Errorf("error connecting to %s: %w", url, err)
-			return
-		}
-		b.nc = nc
+		b.initConnErr = b.connect()
 	})
-	return initErr
+	return b.initConnErr
+}
+
+func (b *NatsBroker) connect() error {
+	serverURL := b.config.URL
+	if serverURL == "" {
+		serverURL = nats.DefaultURL
+	}
+	options := []nats.Option{
+		nats.ReconnectBufSize(-1),
+		nats.MaxReconnects(-1),
+		nats.Timeout(b.config.DialTimeout.ToDuration()),
+		nats.FlusherTimeout(b.config.WriteTimeout.ToDuration()),
+	}
+	if b.config.TLS.Enabled {
+		tlsConfig, err := b.config.TLS.ToGoTLSConfig("nats")
+		if err != nil {
+			return fmt.Errorf("error creating TLS config: %w", err)
+		}
+		options = append(options, nats.Secure(tlsConfig))
+	}
+	nc, err := nats.Connect(serverURL, options...)
+	if err != nil {
+		// Parse errors can contain the complete configured URL, including credentials.
+		var parseErr *url.Error
+		if errors.As(err, &parseErr) {
+			return errors.New("invalid NATS server URL")
+		}
+		return fmt.Errorf("error connecting to NATS: %w", err)
+	}
+	b.nc = nc
+	return nil
 }
 
 func (b *NatsBroker) RegisterControlEventHandler(h centrifuge.ControlEventHandler) error {
@@ -153,14 +162,14 @@ func (b *NatsBroker) RegisterBrokerEventHandler(h centrifuge.BrokerEventHandler)
 	if err != nil {
 		return fmt.Errorf("error initializing nats connection: %w", err)
 	}
-	log.Info().Str("broker", "nats").Str("url", tools.StripPassword(b.config.URL)).Msg("broker running")
+	log.Info().Str("broker", "nats").Str("address", b.nc.ConnectedAddr()).Msg("broker running")
 	return nil
 }
 
 // Close closes the connection. A broker closed before it connected never
 // connects. It may be called more than once.
 func (b *NatsBroker) Close(_ context.Context) error {
-	b.initConnOnce.Do(func() {})
+	b.initConnOnce.Do(func() { b.initConnErr = nats.ErrConnectionClosed })
 	b.nc.Close()
 	return nil
 }
@@ -325,6 +334,9 @@ func (b *NatsBroker) handleClientMessage(subject string, data []byte, sub *nats.
 	err := push.UnmarshalCF(data)
 	if err != nil {
 		log.Error().Err(err).Msg("error unmarshal push from Nats")
+		return
+	}
+	if string(b.clientChannel(push.Channel)) != subject {
 		return
 	}
 

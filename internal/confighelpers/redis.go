@@ -14,8 +14,9 @@ import (
 	"github.com/centrifugal/centrifuge"
 )
 
-func CentrifugeRedisBroker(n *centrifuge.Node, prefix string, shards []*centrifuge.RedisShard, cfg configtypes.RedisBrokerCommon, skipPubSub bool) (*centrifuge.RedisBroker, error) {
+func CentrifugeRedisBroker(n *centrifuge.Node, name, prefix string, shards []*centrifuge.RedisShard, cfg configtypes.RedisBrokerCommon, skipPubSub bool) (*centrifuge.RedisBroker, error) {
 	return centrifuge.NewRedisBroker(n, centrifuge.RedisBrokerConfig{
+		Name:       name,
 		Shards:     shards,
 		Prefix:     prefix,
 		UseLists:   cfg.UseLists,

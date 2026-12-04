@@ -22,12 +22,12 @@ import (
 	"github.com/xantos008/centrifunahuy-na-go/internal/proxyproto"
 )
 
-func (a *App) configureChannelState(fallback centrifuge.PresenceManager) (centrifuge.PresenceManager, error) {
+func (a *App) configureChannelState(name string, fallback centrifuge.PresenceManager) (centrifuge.PresenceManager, error) {
 	cfg := a.container.ConfigRef()
-	if !cfg.HasChannelState() {
+	if !cfg.HasChannelStateFor(name) {
 		return fallback, nil
 	}
-	presence, ok := cfg.ChannelStatePresence()
+	presence, ok := cfg.ChannelStatePresenceFor(name)
 	if !ok {
 		return nil, errors.New("channel state events require Redis presence")
 	}
@@ -40,10 +40,14 @@ func (a *App) configureChannelState(fallback centrifuge.PresenceManager) (centri
 	summary := metrics.ProxyCallDurationSummary.WithLabelValues(labels...)
 	histogram := metrics.ProxyCallDurationHistogram.WithLabelValues(labels...)
 	failures := metrics.ProxyCallErrorCount.WithLabelValues(labels...)
+	queueName := config.DefaultProxyName
+	if name != "" {
+		queueName = "presence:" + name
+	}
 	lag := prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Namespace: brand.Ident(), Name: "channel_state_events_queue_consuming_lag_milliseconds",
 		Help:        "Age in milliseconds of the oldest queued channel state event at the last Redis poll.",
-		ConstLabels: prometheus.Labels{"name": config.DefaultProxyName},
+		ConstLabels: prometheus.Labels{"name": queueName},
 	}, []string{"partition"})
 	if err := a.metricsRegistry.Register(lag); err != nil {
 		return nil, fmt.Errorf("register channel state queue metric: %w", err)
@@ -64,7 +68,7 @@ func (a *App) configureChannelState(fallback centrifuge.PresenceManager) (centri
 		Partitions:   presence.ChannelState.NumPartitions,
 		Enabled: func(channel string) bool {
 			opts, found, err := a.container.ChannelOptionsRef(channel)
-			return err == nil && found && opts.StateProxyEnabled
+			return err == nil && found && opts.StateProxyEnabled && opts.PresenceManagerName == name
 		},
 		Fallback: fallback,
 		Notify: func(ctx context.Context, events []*proxyproto.ChannelEvent) error {

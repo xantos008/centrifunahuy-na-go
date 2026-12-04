@@ -140,6 +140,9 @@ jobs:
           CEDRAZEKA_TEST_STATE_REDIS_PORT: "6379"
         run: make test-integration TEST_PACKAGES="${{ steps.packages.outputs.integration }}"
 
+      - name: Namespace engines and independent controllers
+        run: bash test/integration/run-namespace-engines.sh
+
   analytics:
     name: ClickHouse analytics and snapshot storage
     runs-on: ubuntu-latest

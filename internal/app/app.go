@@ -76,6 +76,7 @@ type App struct {
 	container            *config.Container
 	proxyMap             *client.ProxyMap
 	keepHeadersInContext bool
+	named                namedEngines
 	nodeCfg              centrifuge.Config
 	node                 *centrifuge.Node
 	tokenVerifier        *jwtverify.VerifierJWT
@@ -469,6 +470,7 @@ func (a *App) setupProxies() error {
 // setupNode creates the node and sets up telemetry (phase 5).
 func (a *App) setupNode() error {
 	cfg := a.cfg
+	a.named = newNamedEngines(a.container.ConfigRef())
 	a.nodeCfg = a.centrifugeNodeConfig()
 	var err error
 	a.node, err = centrifuge.New(a.nodeCfg)
@@ -496,6 +498,9 @@ func (a *App) setupEngines() error {
 	err = a.configureMapBroker()
 	if err != nil {
 		return a.fatal(err, "configure map broker error")
+	}
+	if err = a.configureNamedEngines(); err != nil {
+		return a.fatal(err, "configure named engines")
 	}
 	return nil
 }
