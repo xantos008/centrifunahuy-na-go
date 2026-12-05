@@ -828,7 +828,7 @@ func (b *RedisBroker) useShardedPubSub(s *RedisShard) bool {
 // Publish - see Broker.Publish.
 func (b *RedisBroker) Publish(ch string, data []byte, opts PublishOptions) (PublishResult, error) {
 	shard := b.getShard(ch).shard
-	pub, err := b.prepareRedisPublication(shard, ch, data, opts, nil, nil)
+	pub, err := b.prepareRedisPublication(shard, ch, data, opts, nil)
 	if err != nil {
 		return PublishResult{}, err
 	}

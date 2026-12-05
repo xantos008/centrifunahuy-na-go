@@ -131,3 +131,20 @@ The driver checks the position returned for every history destination. The runne
 Run the [phase-wide traffic fixture](../../internal/app/observability_traffic_integration_test.go) in each source tree with `operationsPerWorker` raised to 65,536. Four workers each publish to their own room and wait for both the acknowledgement and subscriber delivery before sending again. Build with `go test -c -tags=integration -o /path/to/variant.test ./internal/app`. The two variants use `e3a0a36` and the candidate. Start the same disposable local ClickHouse instance for both variants.
 
 For a run, change to the matching source tree's `internal/app` and set `CEDRAZEKA_ANALYTICS_TEST_CLICKHOUSE` to the loopback DSN. Execute the binary with `CEDRAZEKA_OBSERVABILITY_MEASURE_TRAFFIC=1 GOMAXPROCS=4` and `-test.v -test.count=1 -test.run '^TestObservabilityExitTraffic$/^disabled$'`. Require 262,144 timed publications in the throughput line and total accounting of 264,192 publications with zero drops. Discard two complete warm-up blocks, then run 12 measured blocks, alternating which variant runs first in each block. Runtime allocation counts include the driver and server in the test process. [Individual measurements](results/publishing-follow-up-ws.csv)
+
+## Redis broadcast encoding comparison
+
+Use the native arm64 Redis build and the `run_redis_broadcast` helper above. Build the baseline at `81f873b`, the candidate at the revision containing these results, the pinned OSS v6.10.3 and Phase 6 at `feb7ef6`, all with `CGO_ENABLED=0 go build -buildvcs=false`. The two larger-payload controls compare the baseline and candidate at 50,000 publications/s (4 KiB) and 30,000/s (16 KiB).
+
+```sh
+for workload in 256-history 256-no-history; do
+  run_redis_broadcast "$workload" 8 \
+    "81f873b=$bins/81f873b" "candidate=$bins/current" \
+    "oss-v6.10.3=$bins/oss-v6.10.3" "feb7ef6=$bins/feb7ef6"
+done
+for workload in 4096-no-history 16384-no-history; do
+  run_redis_broadcast "$workload" 4 "81f873b=$bins/81f873b" "candidate=$bins/current"
+done
+```
+
+[Measured CPU, allocations and latency](../../docs/plan/phase-7.md#redis-broadcast-encoding-and-api-replies)
