@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/centrifugal/centrifuge/internal/epoch"
 	"github.com/redis/rueidis"
 )
 
@@ -54,7 +55,7 @@ func (b *RedisBroker) publishHistoryBroadcast(items []BrokerPublication, results
 	shard := b.shards[0].shard
 	keys := make([]string, 0, len(items)*historyKeysPerItem)
 	args := make([]string, 0, len(items)*historyArgsPerItem)
-	var scratch redisHistoryScratch
+	scratch := redisHistoryScratch{epochs: epoch.GenerateBatch(len(items))}
 	var start, size int
 	flush := func() {
 		n := len(keys) / historyKeysPerItem
@@ -120,12 +121,17 @@ func sendRedisHistoryBroadcast(client rueidis.Client, keys, args []string, resul
 	if len(results) > 1 {
 		cmd := client.B().Eval().Script(historyBroadcastSource).Numkeys(int64(len(keys))).Key(keys...).Arg(redisHistoryWireArgs(args)...).Build()
 		replies, err := client.Do(ctx, cmd).ToArray()
-		if err == nil && len(replies) != len(results) {
+		if err == nil && len(replies) != 2*len(results) {
 			err = errors.New("wrong Redis history broadcast reply count")
 		}
 		if err == nil {
-			for i := range replies {
-				fields, err := replies[i].ToArray()
+			for i := range results {
+				fields := replies[i*2 : i*2+2]
+				if fields[0].IsArray() {
+					fields, err = fields[0].ToArray()
+				} else {
+					err = fields[0].Error()
+				}
 				if err != nil {
 					results[i].Err = err
 					continue
