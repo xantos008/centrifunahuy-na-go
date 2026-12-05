@@ -25,6 +25,8 @@ import (
 type redisBroadcastRequest struct {
 	commands int
 	bytes    int
+	keys     int
+	command  string
 }
 
 var errRedisBroadcastReply = errors.New("injected Redis publication reply failure")
@@ -40,7 +42,13 @@ type redisBroadcastRecorder struct {
 
 func (c *redisBroadcastRecorder) Do(ctx context.Context, command rueidis.Completed) rueidis.RedisResult {
 	c.record([]rueidis.Completed{command})
-	return c.Client.Do(ctx, command)
+	// Execute the write before dropping its reply, as a lost connection can.
+	dropReply := slices.Contains(command.Commands(), c.messagePrefix+"lost-reply")
+	reply := c.Client.Do(ctx, command)
+	if dropReply && reply.Error() == nil {
+		return rueidis.NewErrorResult(errRedisBroadcastReply)
+	}
+	return reply
 }
 
 func (c *redisBroadcastRecorder) DoMulti(ctx context.Context, commands ...rueidis.Completed) []rueidis.RedisResult {
@@ -59,16 +67,17 @@ func (c *redisBroadcastRecorder) DoMulti(ctx context.Context, commands ...rueidi
 
 func (c *redisBroadcastRecorder) record(commands []rueidis.Completed) {
 	first := commands[0].Commands()
+	request := redisBroadcastRequest{commands: len(commands), command: first[0]}
 	switch first[0] {
 	case "PUBLISH", "SPUBLISH":
 		if !strings.HasPrefix(first[1], c.messagePrefix) {
 			return // Exclude the node's control messages.
 		}
 	case "EVAL", "EVALSHA":
+		request.keys, _ = strconv.Atoi(first[2]) // Redis receives a builder-generated integer.
 	default:
 		return
 	}
-	request := redisBroadcastRequest{commands: len(commands)}
 	for _, command := range commands {
 		args := command.Commands()
 		request.bytes += len(fmt.Sprintf("*%d\r\n", len(args)))
@@ -110,6 +119,11 @@ func requireRedisBroadcastResults(t *testing.T, results []BrokerPublicationResul
 
 func newRedisBroadcastRecorder(t *testing.T, config RedisShardConfig) (*Node, *redisBroadcastRecorder) {
 	t.Helper()
+	return newRedisBroadcastRecorderWithConfig(t, config, RedisBrokerConfig{Prefix: getUniquePrefix()})
+}
+
+func newRedisBroadcastRecorderWithConfig(t *testing.T, config RedisShardConfig, brokerConfig RedisBrokerConfig) (*Node, *redisBroadcastRecorder) {
+	t.Helper()
 	node, err := New(Config{
 		GetPublicationGrouping: func(string) (bool, time.Duration) { return false, time.Hour },
 	})
@@ -117,10 +131,10 @@ func newRedisBroadcastRecorder(t *testing.T, config RedisShardConfig) (*Node, *r
 	shard, err := NewRedisShard(node, config)
 	require.NoError(t, err)
 	t.Cleanup(shard.Close)
-	prefix := getUniquePrefix()
-	recorder := &redisBroadcastRecorder{Client: shard.client, messagePrefix: prefix + redisClientChannelPrefix}
+	recorder := &redisBroadcastRecorder{Client: shard.client, messagePrefix: brokerConfig.Prefix + redisClientChannelPrefix}
 	shard.client = recorder
-	broker, err := NewRedisBroker(node, RedisBrokerConfig{Prefix: prefix, Shards: []*RedisShard{shard}})
+	brokerConfig.Shards = []*RedisShard{shard}
+	broker, err := NewRedisBroker(node, brokerConfig)
 	require.NoError(t, err)
 	node.SetBroker(broker)
 	t.Cleanup(func() { _ = node.Shutdown(context.WithoutCancel(t.Context())) })
@@ -222,20 +236,86 @@ func testRedisBroadcastRequests(t *testing.T, tt historyRedisTest) {
 		requireRedisBroadcastRequests(t, recorder, []int{64})
 	})
 
-	t.Run("history", func(t *testing.T) {
-		items := make([]BrokerPublication, 130)
+	t.Run("history_group_limit", func(t *testing.T) {
+		history := PublishOptions{HistorySize: 2, HistoryTTL: time.Minute}
+		// Warm the legacy script so the last destination can use EVALSHA.
+		_, err := node.getBroker("warm-history-script").Publish("warm-history-script", []byte("warm"), history)
+		require.NoError(t, err)
+		recorder.take()
+		items := make([]BrokerPublication, 257)
 		for i := range items {
 			items[i] = BrokerPublication{
-				Channel: "history", Data: []byte("history"),
-				Options: PublishOptions{HistorySize: 130, HistoryTTL: time.Minute},
+				Channel: "history-group-limit", Data: []byte("history"), Options: history,
 			}
 		}
 		results := node.PublishBroadcast(items)
+		requireRedisBroadcastResults(t, results, len(items))
+		requests := requireRedisBroadcastRequests(t, recorder, []int{1, 1, 1})
+		for i, keys := range []int{3 * 128, 3 * 128, 3} {
+			require.Equal(t, keys, requests[i].keys, "keys in history request %d", i)
+			require.LessOrEqual(t, requests[i].bytes, budget, "bytes in history request %d", i)
+		}
+		require.Equal(t, "EVALSHA", requests[2].command)
+		for i, result := range results {
+			require.EqualValues(t, i+1, result.Result.Offset, "history publication %d", i)
+		}
+		stored, err := node.History(items[0].Channel, WithLimit(-1))
+		require.NoError(t, err)
+		require.Equal(t, results[len(results)-1].Result.StreamPosition, stored.StreamPosition)
+		require.Len(t, stored.Publications, 2)
+		require.EqualValues(t, 256, stored.Publications[0].Offset)
+		require.EqualValues(t, 257, stored.Publications[1].Offset)
+		recorder.take() // Exclude the history read from the next test's publish requests.
+	})
+
+	t.Run("history_publish_many", func(t *testing.T) {
+		items := make([]BrokerPublication, 130)
+		for i := range items {
+			items[i] = BrokerPublication{
+				Channel: "history-publish-many", Data: []byte("history"),
+				Options: PublishOptions{HistorySize: 2, HistoryTTL: time.Minute},
+			}
+		}
+		results := node.PublishMany(items)
 		requireRedisBroadcastResults(t, results, len(items))
 		requireRedisBroadcastRequests(t, recorder, []int{64, 64, 2})
 		for i, result := range results {
 			require.EqualValues(t, i+1, result.Result.Offset, "history publication %d", i)
 		}
+	})
+
+	t.Run("history_byte_limit", func(t *testing.T) {
+		history := PublishOptions{HistorySize: 4, HistoryTTL: time.Minute}
+		large := BrokerPublication{Channel: "large-stream", Data: bytes.Repeat([]byte("l"), budget/2-36), Options: history}
+		oversized := BrokerPublication{Channel: "oversized-stream", Data: bytes.Repeat([]byte("x"), budget+1), Options: history}
+		small := BrokerPublication{Channel: "small-stream", Data: []byte("small"), Options: history}
+		items := []BrokerPublication{large, large, oversized, small, small}
+		results := node.PublishBroadcast(items)
+		requireRedisBroadcastResults(t, results, len(items))
+		requests := requireRedisBroadcastRequests(t, recorder, []int{1, 1, 1, 1})
+		require.Equal(t, 3, requests[0].keys)
+		require.Equal(t, 3, requests[1].keys)
+		require.Equal(t, 3, requests[2].keys)
+		require.Equal(t, 6, requests[3].keys)
+		require.Greater(t, requests[0].bytes+requests[1].bytes, budget)
+		require.Greater(t, requests[2].bytes, budget)
+		require.LessOrEqual(t, requests[3].bytes, budget)
+		for i, offset := range []uint64{1, 2, 1, 1, 2} {
+			require.Equal(t, offset, results[i].Result.Offset, "history publication %d", i)
+		}
+	})
+
+	t.Run("history_results", func(t *testing.T) {
+		testRedisStreamBroadcastResults(t, node, recorder)
+		recorder.take() // Exclude the history reads from the next test's publish requests.
+	})
+	t.Run("history_suppression", func(t *testing.T) {
+		testRedisStreamBroadcastSuppression(t, node, recorder)
+		recorder.take()
+	})
+	t.Run("history_lost_reply", func(t *testing.T) {
+		testRedisStreamBroadcastLostReply(t, node, recorder)
+		recorder.take()
 	})
 }
 
@@ -248,12 +328,200 @@ func testRedisBroadcastFallback(t *testing.T, config RedisShardConfig) {
 	}
 	requireRedisBroadcastResults(t, node.PublishBroadcast(items), len(items))
 	requireRedisBroadcastRequests(t, recorder, []int{64, 64, 2})
+
+	for i := range items {
+		items[i].Options = PublishOptions{HistorySize: 4, HistoryTTL: time.Minute}
+	}
+	results := node.PublishBroadcast(items)
+	requireRedisBroadcastResults(t, results, len(items))
+	requireRedisBroadcastRequests(t, recorder, []int{64, 64, 2})
+	for i, result := range results {
+		require.EqualValues(t, i+1, result.Result.Offset, "history publication %d", i)
+	}
 }
 
-func testRedisBroadcastDelivery(t *testing.T, node *Node, includeLargePayload bool) {
+func testRedisListBroadcastFallback(t *testing.T, config RedisShardConfig) {
 	t.Helper()
-	const stream = "broadcast-stream"
-	const plain = "broadcast-plain"
+	node, recorder := newRedisBroadcastRecorderWithConfig(t, config, RedisBrokerConfig{
+		Prefix:   getUniquePrefix(),
+		UseLists: true,
+	})
+	item := BrokerPublication{Channel: "legacy-list", Data: []byte("list"), Options: PublishOptions{
+		HistorySize: 4, HistoryTTL: time.Minute,
+	}}
+	// Warm the legacy list script so each subsequent execution is recorded once.
+	seed, err := node.getBroker(item.Channel).Publish(item.Channel, item.Data, item.Options)
+	require.NoError(t, err)
+	recorder.take()
+
+	results := node.PublishBroadcast([]BrokerPublication{item, item})
+	requireRedisBroadcastResults(t, results, 2)
+	requests := requireRedisBroadcastRequests(t, recorder, []int{1, 1})
+	for i, request := range requests {
+		require.Equal(t, 3, request.keys)
+		require.Equal(t, StreamPosition{Offset: uint64(i + 2), Epoch: seed.Epoch}, results[i].Result.StreamPosition)
+	}
+}
+
+func testRedisStreamBroadcastResults(t *testing.T, node *Node, recorder *redisBroadcastRecorder) {
+	t.Helper()
+	const first = "first-stream"
+	const broken = "broken-stream"
+	const last = "last-stream"
+	history := PublishOptions{HistorySize: 8, HistoryTTL: time.Minute}
+	broker := node.getBroker(first).(*RedisBroker)
+	seed, err := broker.Publish(first, []byte("before broadcast"), history)
+	require.NoError(t, err)
+	brokenSeed, err := broker.Publish(broken, []byte("before corruption"), history)
+	require.NoError(t, err)
+	shard := broker.getShard(broken).shard
+	streamKey := string(broker.historyStreamKey(shard, broken))
+	require.NoError(t, recorder.Do(t.Context(), recorder.B().Set().Key(streamKey).Value("wrong type").Build()).Error())
+	recorder.take()
+
+	sink := redisBroadcastSubscriber(t, node, first, broken, last)
+	items := []BrokerPublication{
+		{Channel: first, Data: []byte("first after seed"), Options: history},
+		{Channel: broken, Data: []byte("fails after incrementing history position"), Options: history},
+		{Channel: last, Data: []byte("other channel"), Options: history},
+		{Channel: first, Data: []byte("second after seed"), Options: history},
+	}
+	results := node.PublishBroadcast(items)
+	require.Len(t, results, len(items))
+	require.NoError(t, results[0].Err)
+	require.ErrorContains(t, results[1].Err, "WRONGTYPE")
+	require.NoError(t, results[2].Err)
+	require.NoError(t, results[3].Err)
+	require.Equal(t, StreamPosition{Offset: 2, Epoch: seed.Epoch}, results[0].Result.StreamPosition)
+	require.EqualValues(t, 1, results[2].Result.Offset)
+	require.NotEmpty(t, results[2].Result.Epoch)
+	require.Equal(t, StreamPosition{Offset: 3, Epoch: seed.Epoch}, results[3].Result.StreamPosition)
+	requireRedisBroadcastRequests(t, recorder, []int{1})
+	requireRedisBroadcastDelivery(t, sink, items, results, []int{0, 2, 3})
+
+	// The malformed stream fails XADD after advancing its position. A replay
+	// of either the failed item or the whole group would advance it again.
+	stored, err := node.History(broken, WithLimit(0))
+	require.NoError(t, err)
+	require.Equal(t, StreamPosition{Offset: 2, Epoch: brokenSeed.Epoch}, stored.StreamPosition)
+	stored, err = node.History(first, WithLimit(-1), WithSince(&seed.StreamPosition))
+	require.NoError(t, err)
+	require.Equal(t, results[3].Result.StreamPosition, stored.StreamPosition)
+	require.Len(t, stored.Publications, 2)
+	require.Equal(t, items[0].Data, stored.Publications[0].Data)
+	require.Equal(t, items[3].Data, stored.Publications[1].Data)
+	stored, err = node.History(last, WithLimit(-1))
+	require.NoError(t, err)
+	require.Equal(t, results[2].Result.StreamPosition, stored.StreamPosition)
+	require.Len(t, stored.Publications, 1)
+	require.Equal(t, items[2].Data, stored.Publications[0].Data)
+}
+
+func testRedisStreamBroadcastLostReply(t *testing.T, node *Node, recorder *redisBroadcastRecorder) {
+	t.Helper()
+	history := PublishOptions{HistorySize: 8, HistoryTTL: time.Minute}
+	items := []BrokerPublication{
+		{Channel: "lost-reply", Data: []byte("already written"), Options: history},
+		{Channel: "other-lost-reply", Data: []byte("also written"), Options: history},
+	}
+	results := node.PublishBroadcast(items)
+	require.Len(t, results, len(items))
+	for i, result := range results {
+		require.ErrorIs(t, result.Err, errRedisBroadcastReply, "publication %d", i)
+	}
+	requireRedisBroadcastRequests(t, recorder, []int{1})
+	for _, item := range items {
+		stored, err := node.History(item.Channel, WithLimit(-1))
+		require.NoError(t, err)
+		require.EqualValues(t, 1, stored.Offset, "history position on %s", item.Channel)
+		require.Len(t, stored.Publications, 1, "history length on %s", item.Channel)
+		require.Equal(t, item.Data, stored.Publications[0].Data, "history on %s", item.Channel)
+	}
+}
+
+func testRedisStreamBroadcastRestrictedKeys(t *testing.T, config RedisShardConfig) {
+	t.Helper()
+	const first = "acl-allowed-first"
+	const forbidden = "acl-denied"
+	const last = "acl-allowed-last"
+	const password = "local-test-password"
+	prefix := getUniquePrefix()
+	admin, err := rueidis.NewClient(rueidis.ClientOption{InitAddress: []string{config.Address}, DisableCache: true})
+	require.NoError(t, err)
+	t.Cleanup(admin.Close)
+	require.NoError(t, admin.Do(t.Context(), admin.B().AclSetuser().Username(prefix).
+		Rule("on", ">"+password, "+@all", "~"+prefix+".*.acl-allowed-*", "~"+prefix+".__.check.stream", "&"+prefix+".*").Build()).Error())
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 5*time.Second)
+		defer cancel()
+		if err := admin.Do(ctx, admin.B().AclDeluser().Username(prefix).Build()).Error(); err != nil {
+			t.Errorf("remove Redis test user %q: %v", prefix, err)
+		}
+	})
+	config.User, config.Password, config.AuthCredentialsFn = prefix, password, nil
+	node, recorder := newRedisBroadcastRecorderWithConfig(t, config, RedisBrokerConfig{Prefix: prefix})
+	history := PublishOptions{HistorySize: 8, HistoryTTL: time.Minute}
+	items := []BrokerPublication{
+		{Channel: first, Data: []byte("first allowed"), Options: history},
+		{Channel: forbidden, Data: []byte("denied"), Options: history},
+		{Channel: last, Data: []byte("second allowed"), Options: history},
+	}
+	results := node.PublishBroadcast(items)
+	require.Len(t, results, len(items))
+	require.NoError(t, results[0].Err)
+	require.ErrorContains(t, results[1].Err, "permissions")
+	require.NoError(t, results[2].Err)
+	requests := requireRedisBroadcastRequests(t, recorder, []int{1, 1, 1, 1})
+	for i, keys := range []int{9, 3, 3, 3} {
+		require.Equal(t, keys, requests[i].keys, "keys in ACL request %d", i)
+	}
+	for _, index := range []int{0, 2} {
+		item := items[index]
+		stored, err := node.History(item.Channel, WithLimit(-1))
+		require.NoError(t, err)
+		require.EqualValues(t, 1, stored.Offset, "history position on %s", item.Channel)
+		require.Len(t, stored.Publications, 1, "history length on %s", item.Channel)
+		require.Equal(t, item.Data, stored.Publications[0].Data, "history on %s", item.Channel)
+	}
+}
+
+func testRedisStreamBroadcastSuppression(t *testing.T, node *Node, recorder *redisBroadcastRecorder) {
+	t.Helper()
+	const channel = "stream-suppression"
+	sink := redisBroadcastSubscriber(t, node, channel)
+	versioned := PublishOptions{HistorySize: 8, HistoryTTL: time.Minute, UseDelta: true, Version: 2, VersionEpoch: "old"}
+	idempotent := versioned
+	idempotent.IdempotencyKey = "request"
+	nextEpoch := versioned
+	nextEpoch.VersionEpoch = "new"
+	items := []BrokerPublication{
+		{Channel: channel, Data: []byte("versioned"), Options: idempotent},
+		{Channel: channel, Data: []byte("idempotent duplicate"), Options: idempotent},
+		{Channel: channel, Data: []byte("versioned duplicate"), Options: versioned},
+		{Channel: channel, Data: []byte("new version epoch"), Options: nextEpoch},
+	}
+	results := node.PublishBroadcast(items)
+	requireRedisBroadcastResults(t, results, len(items))
+	require.EqualValues(t, 1, results[0].Result.Offset)
+	require.EqualValues(t, 2, results[3].Result.Offset)
+	for i, reason := range []SuppressReason{SuppressReasonIdempotency, SuppressReasonVersion} {
+		result := results[i+1].Result
+		require.True(t, result.Suppressed)
+		require.Equal(t, reason, result.SuppressReason)
+		require.Equal(t, results[0].Result.StreamPosition, result.StreamPosition)
+	}
+	requireRedisBroadcastRequests(t, recorder, []int{1})
+	requireRedisBroadcastDelivery(t, sink, items, results, []int{0, 3})
+	stored, err := node.History(channel, WithLimit(-1))
+	require.NoError(t, err)
+	require.Equal(t, results[3].Result.StreamPosition, stored.StreamPosition)
+	require.Len(t, stored.Publications, 2)
+	require.Equal(t, items[0].Data, stored.Publications[0].Data)
+	require.Equal(t, items[3].Data, stored.Publications[1].Data)
+}
+
+func redisBroadcastSubscriber(t *testing.T, node *Node, channels ...string) <-chan []byte {
+	t.Helper()
 	sink := make(chan []byte, 32)
 	transport := newTestTransport(func() {})
 	transport.setProtocolVersion(ProtocolVersion2)
@@ -261,8 +529,47 @@ func testRedisBroadcastDelivery(t *testing.T, node *Node, includeLargePayload bo
 	transport.sink = sink
 	client := newTestClientCustomTransport(t, t.Context(), node, transport, "broadcast")
 	connectClientV2(t, client)
-	require.NoError(t, client.Subscribe(stream))
-	require.NoError(t, client.Subscribe(plain))
+	for _, channel := range channels {
+		require.NoError(t, client.Subscribe(channel))
+	}
+	return sink
+}
+
+func requireRedisBroadcastDelivery(t *testing.T, sink <-chan []byte, items []BrokerPublication, results []BrokerPublicationResult, indexes []int) {
+	t.Helper()
+	pending := make(map[string][]int)
+	for _, index := range indexes {
+		channel := items[index].Channel
+		pending[channel] = append(pending[channel], index)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	for remaining := len(indexes); remaining > 0; {
+		select {
+		case frame := <-sink:
+			var reply protocol.Reply
+			require.NoError(t, reply.UnmarshalCF(frame))
+			if reply.Push == nil || reply.Push.Pub == nil {
+				continue
+			}
+			channel := reply.Push.Channel
+			require.NotEmpty(t, pending[channel], "unexpected publication on %q", channel)
+			index := pending[channel][0]
+			pending[channel] = pending[channel][1:]
+			require.True(t, bytes.Equal(items[index].Data, reply.Push.Pub.Data), "publication %d on %q differs", index, channel)
+			require.Equal(t, results[index].Result.Offset, reply.Push.Pub.Offset)
+			remaining--
+		case <-ctx.Done():
+			t.Fatalf("missing broadcast publications %v", pending)
+		}
+	}
+}
+
+func testRedisBroadcastDelivery(t *testing.T, node *Node, includeLargePayload bool) {
+	t.Helper()
+	const stream = "broadcast-stream"
+	const plain = "broadcast-plain"
+	sink := redisBroadcastSubscriber(t, node, stream, plain)
 
 	history := PublishOptions{HistorySize: 8, HistoryTTL: time.Minute}
 	second := []byte("other channel")
@@ -285,29 +592,7 @@ func testRedisBroadcastDelivery(t *testing.T, node *Node, includeLargePayload bo
 	for _, i := range []int{1, 2, 3} {
 		require.Equal(t, StreamPosition{}, results[i].Result.StreamPosition)
 	}
-
-	pending := map[string][]int{stream: {0, 2, 4}, plain: {1, 3}}
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	for remaining := len(items); remaining > 0; {
-		select {
-		case frame := <-sink:
-			var reply protocol.Reply
-			require.NoError(t, reply.UnmarshalCF(frame))
-			if reply.Push == nil || reply.Push.Pub == nil {
-				continue
-			}
-			channel := reply.Push.Channel
-			require.NotEmpty(t, pending[channel], "unexpected publication on %q", channel)
-			index := pending[channel][0]
-			pending[channel] = pending[channel][1:]
-			require.True(t, bytes.Equal(items[index].Data, reply.Push.Pub.Data), "publication %d on %q differs", index, channel)
-			require.Equal(t, results[index].Result.Offset, reply.Push.Pub.Offset)
-			remaining--
-		case <-ctx.Done():
-			t.Fatalf("missing broadcast publications %v", pending)
-		}
-	}
+	requireRedisBroadcastDelivery(t, sink, items, results, []int{0, 1, 2, 3, 4})
 
 	stored, err := node.History(stream, WithLimit(-1))
 	require.NoError(t, err)

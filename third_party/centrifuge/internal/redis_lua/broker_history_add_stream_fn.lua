@@ -4,13 +4,9 @@
 -- The logic is a function with one definition, and the caller supplies the
 -- keys and arguments explicitly - nothing here reads KEYS or ARGV.
 --
--- Writing, publishing and remembering happen here in that order, and none of
--- them is left to the caller. What the stream holds is what went out, and what
--- went out is what the result key remembers - so a call which fails partway
--- leaves nothing half-done behind it. Remember a publication before publishing
--- it and a failure in between leaves a result claiming something nobody
--- received; remember it later and a retry carrying the same idempotency key
--- cannot tell it already happened, and writes it a second time.
+-- Redis does not roll back earlier writes if a later command fails. Metadata
+-- can advance before XADD or PUBLISH fails. Record an idempotency result only
+-- after a successful publication, and never replay an ambiguous write.
 local function add_history(
     stream_key, meta_key, result_key,
     message_payload, stream_size, stream_ttl, channel, meta_expire,

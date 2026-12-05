@@ -117,7 +117,7 @@ func (b *RedisBroker) publishMany(items []BrokerPublication, results []BrokerPub
 	routes := make(map[redisPublicationRoute]int)
 	for i, item := range items {
 		shard := b.getShard(item.Channel).shard
-		pub, err := b.prepareRedisPublication(shard, item.Channel, item.Data, item.Options)
+		pub, err := b.prepareRedisPublication(shard, item.Channel, item.Data, item.Options, nil, nil)
 		if err != nil || pub.kind == redisPublishNoop {
 			results[i] = BrokerPublicationResult{Err: err}
 			continue
@@ -227,7 +227,8 @@ func marshalRedisPublication(data []byte, opts PublishOptions) (string, error) {
 	return convert.BytesToString(byteMessage), nil
 }
 
-func (b *RedisBroker) prepareRedisPublication(shard *RedisShard, ch string, data []byte, opts PublishOptions) (redisPublication, error) {
+// historyKeys and historyArgs optionally provide scratch space for a history command.
+func (b *RedisBroker) prepareRedisPublication(shard *RedisShard, ch string, data []byte, opts PublishOptions, historyKeys, historyArgs []string) (redisPublication, error) {
 	if shard.isCluster && !b.useShardedPubSub(shard) {
 		if err := checkRedisChannelTag(ch); err != nil {
 			return redisPublication{}, err
@@ -317,8 +318,8 @@ func (b *RedisBroker) prepareRedisPublication(shard *RedisShard, ch string, data
 
 	return redisPublication{
 		kind: kind,
-		keys: []string{string(streamKey), string(historyMetaKey), string(resultKey)},
-		args: []string{
+		keys: append(historyKeys, string(streamKey), string(historyMetaKey), string(resultKey)),
+		args: append(historyArgs,
 			message,
 			strconv.Itoa(size),
 			strconv.Itoa(int(opts.HistoryTTL.Seconds())),
@@ -330,7 +331,7 @@ func (b *RedisBroker) prepareRedisPublication(shard *RedisShard, ch string, data
 			useDelta,
 			version,
 			versionEpoch,
-		},
+		),
 	}, nil
 }
 
@@ -372,6 +373,10 @@ func parseRedisPublicationReply(kind redisPublicationKind, reply rueidis.RedisRe
 	if err != nil {
 		return PublishResult{}, err
 	}
+	return parseRedisHistoryReply(replies)
+}
+
+func parseRedisHistoryReply(replies []rueidis.RedisMessage) (PublishResult, error) {
 	if len(replies) != 2 && len(replies) != 3 && len(replies) != 4 {
 		return PublishResult{}, errors.New("wrong Redis reply")
 	}

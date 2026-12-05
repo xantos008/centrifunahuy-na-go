@@ -226,9 +226,12 @@ func (n *Node) publishRun(items []BrokerPublication, results []BrokerPublication
 		redis, _ := first.(*RedisBroker)
 		standalone := broadcast && redis != nil && !redis.sharding && redis.shards[0].shard.Mode() == RedisShardModeStandalone && !redis.config.SkipPubSub
 		plain := standalone && plainBroadcastOptions(items[0].Options)
+		stream := standalone && !plain && !redis.config.UseLists
 		limit := maxPublicationGroup
 		if plain {
 			limit = redisBroadcastCommandLimit
+		} else if stream {
+			limit = redisHistoryBroadcastLimit
 		}
 		end := 1
 		for end < min(limit, len(items)) {
@@ -238,8 +241,18 @@ func (n *Node) publishRun(items []BrokerPublication, results []BrokerPublication
 			}
 			end++
 		}
+		if stream {
+			if count := redisHistoryBroadcastLen(items[:end]); count > 0 {
+				end = count
+			} else {
+				stream = false
+				end = min(end, maxPublicationGroup)
+			}
+		}
 		if plain {
 			redis.publishPlainBroadcast(items[:end], results[:end])
+		} else if stream {
+			redis.publishHistoryBroadcast(items[:end], results[:end])
 		} else if supported {
 			first.publishMany(items[:end], results[:end])
 		} else {

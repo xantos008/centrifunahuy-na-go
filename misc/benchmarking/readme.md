@@ -114,6 +114,18 @@ done
 
 [Native Redis control results](results/publishing-follow-up-redis-arm64.csv)
 
+The stream-history follow-up uses the same native Redis, driver and workload definitions. Build `feb7ef6` (Phase 6), `f93ea9a` (immediately before grouped history), the candidate, and Centrifugo OSS v6.10.3. With the native Redis directory first on `PATH`, run each workload in four balanced blocks:
+
+```sh
+for workload in 256-history 256-no-history; do
+  run_redis_broadcast "$workload" 4 \
+    "f93ea9a=$bins/f93ea9a" "$current_revision=$bins/current" \
+    "oss-v6.10.3=$bins/oss-v6.10.3" "feb7ef6=$bins/feb7ef6"
+done
+```
+
+The driver checks the position returned for every history destination. The runner checks Redis `XADD` counts including warm-up. Compare builds within each block before taking median ratios. The published PRO ratios use the vendor's own OSS control. [Per-run measurements](results/publishing-history-follow-up-redis-arm64.csv) · [Workload and interpretation](../../docs/plan/phase-7.md#standalone-redis-stream-history-broadcast)
+
 ## Single-publish WebSocket control
 
 Run the [phase-wide traffic fixture](../../internal/app/observability_traffic_integration_test.go) in each source tree with `operationsPerWorker` raised to 65,536. Four workers each publish to their own room and wait for both the acknowledgement and subscriber delivery before sending again. Build with `go test -c -tags=integration -o /path/to/variant.test ./internal/app`. The two variants use `e3a0a36` and the candidate. Start the same disposable local ClickHouse instance for both variants.
