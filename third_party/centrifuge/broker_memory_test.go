@@ -1,3 +1,5 @@
+// Modified by the Cedrazeka authors, 2026. See NOTICE.
+
 package centrifuge
 
 import (
@@ -54,6 +56,7 @@ func testPublicationData() []byte {
 }
 
 func TestMemoryBrokerPublishHistory(t *testing.T) {
+	t.Run("publication grouping", testPublicationGrouping)
 	t.Parallel()
 	e := testMemoryBroker()
 	defer func() { _ = e.node.Shutdown(context.Background()) }()

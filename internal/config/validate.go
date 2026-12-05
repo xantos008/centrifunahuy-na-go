@@ -126,6 +126,10 @@ func (c Config) validate() error {
 		return err
 	}
 
+	if err := c.validateClientBatching(); err != nil {
+		return err
+	}
+
 	if err := validateTokens(c); err != nil {
 		return err
 	}
@@ -367,6 +371,24 @@ func validateChannelOptions(c configtypes.ChannelOptions, globalHistoryMetaTTL c
 	if err := cfg.validateEngineRoutes(&c); err != nil {
 		return err
 	}
+	if c.PublicationGroupingMaxDelay < 0 {
+		return errors.New("publication_grouping_max_delay must be non-negative")
+	}
+	if c.PublicationGroupingMaxDelay > 0 {
+		brokerType := cfg.Engine.Type
+		if cfg.Broker.Enabled {
+			brokerType = cfg.Broker.Type
+		}
+		for _, broker := range cfg.Brokers {
+			if c.BrokerName != "" && broker.Enabled && broker.Name == c.BrokerName {
+				brokerType = broker.Type
+				break
+			}
+		}
+		if c.PublicationGroupingDisabled || (brokerType != "memory" && brokerType != "redis") {
+			return errors.New("publication_grouping_max_delay requires grouping on a memory or Redis broker")
+		}
+	}
 	if c.StateProxyEnabled && !c.Presence {
 		return errors.New("state_proxy_enabled requires presence")
 	}
@@ -406,7 +428,16 @@ func validateChannelOptions(c configtypes.ChannelOptions, globalHistoryMetaTTL c
 	if (c.SubscribeStreamProxyEnabled) && (c.SubscribeProxyEnabled || c.PublishProxyEnabled || c.SubRefreshProxyEnabled) {
 		return fmt.Errorf("can't use subscribe stream proxy together with subscribe, publish or sub refresh proxies")
 	}
+	if c.BatchMaxSize < 0 {
+		return errors.New("batch_max_size can not be negative")
+	}
+	if c.BatchMaxDelay < 0 {
+		return errors.New("batch_max_delay can not be negative")
+	}
 	if len(c.AllowedDeltaTypes) > 0 {
+		if c.BatchFlushLatest {
+			return errors.New("batch_flush_latest can not be used with allowed_delta_types")
+		}
 		for _, dt := range c.AllowedDeltaTypes {
 			if !slices.Contains([]centrifuge.DeltaType{centrifuge.DeltaTypeFossil}, dt) {
 				return fmt.Errorf("unknown allowed delta type: \"%s\"", dt)

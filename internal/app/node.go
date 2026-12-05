@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/xantos008/centrifunahuy-na-go/internal/brand"
 	"github.com/xantos008/centrifunahuy-na-go/internal/build"
@@ -33,6 +34,13 @@ func (a *App) centrifugeNodeConfig() centrifuge.Config {
 	appCfg := cfgContainer.Config()
 	cfg := centrifuge.Config{}
 	a.setNamedEngineSelectors(&cfg)
+	cfg.GetPublicationGrouping = func(channel string) (bool, time.Duration) {
+		opts, ok, err := cfgContainer.ChannelOptionsRef(channel)
+		if !ok || err != nil {
+			return true, 0
+		}
+		return opts.PublicationGroupingDisabled, opts.PublicationGroupingMaxDelay.ToDuration()
+	}
 	cfg.Version = version + " " + strings.ToUpper(edition)
 	cfg.Metrics = centrifuge.MetricsConfig{
 		MetricsNamespace:                     brand.Ident(),
@@ -78,6 +86,15 @@ func (a *App) centrifugeNodeConfig() centrifuge.Config {
 		cfg.GetChannelMediumOptions = func(channel string) centrifuge.ChannelMediumOptions {
 			chOpts, ok, err := cfgContainer.ChannelOptionsRef(channel)
 			return centrifuge.ChannelMediumOptions{SharedPositionSync: err == nil && ok && chOpts.SharedPositionSync}
+		}
+	}
+	if hasChannelBatching(appCfg.Channel) {
+		cfg.GetChannelBatchConfig = func(channel string) centrifuge.ChannelBatchConfig {
+			opts, ok, err := cfgContainer.ChannelOptionsRef(channel)
+			if err != nil || !ok {
+				return centrifuge.ChannelBatchConfig{}
+			}
+			return channelBatchConfig(opts)
 		}
 	}
 	cfg.Map.GetMapChannelOptions = func(channel string) centrifuge.MapChannelOptions {

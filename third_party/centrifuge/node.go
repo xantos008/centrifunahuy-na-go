@@ -34,6 +34,7 @@ import (
 // To scale use other implementations of Broker and PresenceManager like builtin
 // RedisBroker and RedisPresenceManager.
 type Node struct {
+	grouping           publicationGrouper
 	presenceGroup      singleflight.Group
 	presenceStatsGroup singleflight.Group
 	historyGroup       singleflight.Group
@@ -423,6 +424,7 @@ func (n *Node) Shutdown(ctx context.Context) error {
 	}
 	n.shutdown = true
 	close(n.shutdownCh)
+	n.grouping.stop()
 	n.mu.Unlock()
 	cmd := &controlpb.Command{
 		Uid:      n.uid,
@@ -930,21 +932,23 @@ func (n *Node) publish(ch string, data []byte, opts ...PublishOption) (PublishRe
 	for _, opt := range opts {
 		opt(pubOpts)
 	}
-	n.metrics.incMessagesSent("publication", ch)
-	result, err := n.getBroker(ch).Publish(ch, data, *pubOpts)
+	return n.PublishPrepared(BrokerPublication{Channel: ch, Data: data, Options: *pubOpts})
+}
+
+func (n *Node) observePublication(item BrokerPublication, result PublishResult, err error) {
 	if err != nil {
-		return PublishResult{}, err
+		return
 	}
+	ch := item.Channel
 	if result.Suppressed {
 		n.metrics.incBrokerPublishSuppressed(result.SuppressReason, ch)
 	} else if n.onLocalPublication != nil {
-		event := LocalPublicationEvent{Channel: ch, Size: len(data)}
-		if info := pubOpts.ClientInfo; info != nil {
+		event := LocalPublicationEvent{Channel: ch, Size: len(item.Data)}
+		if info := item.Options.ClientInfo; info != nil {
 			event.ClientID, event.UserID = info.ClientID, info.UserID
 		}
 		n.onLocalPublication(event)
 	}
-	return result, nil
 }
 
 // LocalPublicationEvent describes a successful local broker publication.

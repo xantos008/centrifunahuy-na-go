@@ -269,3 +269,85 @@ The Cedrazeka extension `controller.postgres.replica_dsn` configures one optiona
 The mounted Docker fixture exercises a targeted survey between two nodes and observes primary writes, primary LISTEN/NOTIFY and standby polling. Pausing standby WAL replay delays delivery until replay resumes. The test also checks that stopping the receiving node closes the replica pool. [Mounted standby test](../../internal/app/controller_postgres_integration_test.go)
 
 The controller configuration and pool unit tests passed. The mounted primary/standby test passed under the race detector. The named-engine configuration fuzzer completed 414,775 executions in 30 seconds.
+
+## Step 7.5 results
+
+The five client settings apply when a connection opens. A positive write delay lets the writer collect messages. Timer mode schedules writes without a dedicated writer goroutine per connection. The default frame limit is 16. A value of `-1` allows all queued messages in one frame. A positive queue shrink delay requires a write delay, and a negative value reclaims spare capacity after every batch. `reply_without_queue` lets a command reply precede buffered pushes. [Operator configuration](../operations/message-batching.md) · [Connection settings](../../internal/configtypes/types.go) · [Mounted WebSocket tests](../../internal/app/client_batching_test.go)
+
+Channel batches flush when the configured arrival count or time window is reached. The latest-only mode retains the newest stream publication, the newest map publication or removal per key, and every join and leave in delivery order. It conflicts with `allowed_delta_types`. Pending channel batches share a per-connection byte budget. Changing the batching options or moving an active batching route requires a restart. [Channel writer](../../third_party/centrifuge/client_experimental.go) · [Stream and map delivery tests](../../internal/app/channel_batching_test.go)
+
+Grouped publications use Memory and Redis by default. Idle single sends run immediately. When two sends are active, new singles wait for a send to complete or a 250 µs timer. A namespace may request a longer collection window with `publication_grouping_max_delay`, or opt out with `publication_grouping_disabled`. Explicit batches and multi-channel broadcasts bypass the waiting window. An intervening command observes all preceding publications. Replies stay aligned with the request even if one channel fails. [Node grouping](../../third_party/centrifuge/publication_grouping.go) · [Batch/history barrier](../../internal/api/publication_grouping_test.go)
+
+The server bounds groups to 64 publications. Redis partitions a pipeline by shard and, in Cluster, by sharded Pub/Sub partition or by channel for regular Pub/Sub. A list-backed history write uses its own call. NATS and PostgreSQL use concurrent single calls across channels and ordered calls within each channel. [Redis implementation](../../third_party/centrifuge/broker_redis_grouping.go) · [Real Redis test and benchmark](../../third_party/centrifuge/broker_redis_grouping_test.go)
+
+### Verification and measurements
+
+The mounted HTTP and WebSocket fixture enables a namespace delay, observes the single publication through its subscription, then sends a parallel HTTP batch with adjacent publishes and an intervening history read. A separate executor test keeps an RPC waiting until a later publication succeeds in the same parallel batch. The sequential variant checks the exact history at the barrier. A custom broker test verifies that wrapping Memory and overriding Publish preserves the override. [Mounted HTTP/WS fixture](../../internal/app/publication_grouping_test.go) · [API regressions](../../internal/api/publication_grouping_test.go)
+
+The library race suite with virtual time exercises the idle path, release of a busy send, 250 µs timeout, full delayed group, namespace opt-out and shutdown of an outstanding waiter. Real Redis and Valkey tests cover standalone, list history, Cluster, stale versions, idempotency, disabled Pub/Sub and ordered delta delivery to a live sharded subscriber. [Scheduler tests](../../third_party/centrifuge/publication_grouping_test.go) · [Redis fixtures](../../third_party/centrifuge/broker_redis_grouping_test.go)
+
+The connection benchmark sent 12 publications per loopback WebSocket burst on an Apple M3 Pro with four logical CPUs. Across three runs, median default frame counts were 1.035 at the Phase 6 baseline `feb7ef6` and 1.030 with the revised writer. Median burst times were 34.8 and 38.9 µs, with overlapping ranges (34.2–46.7 and 36.6–52.3 µs). With a 2 ms collection window both writers delivered one frame. Median burst times for dedicated-writer and timer modes went from 2.94 and 3.05 ms to 2.36 and 2.39 ms respectively. The three configurations used 57, 53 and 53 allocations per burst in both revisions. [Connection benchmark](../../third_party/centrifuge/connection_batching_bench_test.go)
+
+For 128 updates to one key in a channel window, latest-only delivery emitted one 99-byte payload. Ordinary delivery emitted all 128 payloads, totaling 12,672 bytes. Both modes allocated zero times per batch in the warmed microbenchmark. These figures count encoded payload bytes before transport framing. [Channel benchmark](../../third_party/centrifuge/client_experimental_test.go)
+
+The direct Redis 8.10.3 broker comparison used groups of 64 two-byte payloads on one channel under Linux arm64 with one logical CPU. Across three runs, median throughput without history was 18,871 publications/s through individual calls and 265,086 publications/s grouped. With stream history the respective medians were 14,146 and 24,495 publications/s. [Redis benchmark](../../third_party/centrifuge/broker_redis_grouping_test.go)
+
+```sh
+go test ./...
+go test -race -count=1 ./internal/api ./internal/app ./internal/client ./internal/config ./internal/configtypes
+go test ./internal/config -run '^$' -fuzz '^FuzzChannelPatternRouting$' -fuzztime=30s
+go vet ./...
+go -C third_party/centrifuge vet -tags=integration ./...
+make lint
+make vuln
+make licenses-check
+make library-test
+go -C third_party/centrifuge test -run '^$' -bench '^BenchmarkConnectionBatching$' -cpu=4 -count=3 .
+go -C third_party/centrifuge test -run '^$' -bench '^BenchmarkChannelBatchLatest$' -benchtime=300ms -count=3 .
+# Run inside the isolated Redis library test environment.
+go test -tags=integration -run '^$' -bench '^BenchmarkRedisPublicationGrouping$' -benchtime=500ms -count=3 -cpu=1 .
+```
+
+The executor comparison alternated `c4e9adc` and 7.5 over three 400 ms samples per revision on the same Apple M3 Pro, Go 1.27.4, four logical CPUs. Redis 8.4.0 used a local Unix socket. Values are median time per request in µs. [Executor benchmarks](../../internal/api/api_bench_test.go)
+
+| Workload | Memory before | Memory 7.5 | Redis before | Redis 7.5 |
+|---|---:|---:|---:|---:|
+| Single publish, serial | 0.502 | 0.541 | 22.18 | 19.36 |
+| Single publish, parallel | 0.731 | 0.794 | 32.23 | 35.67 |
+| Broadcast, 10 channels | 14.16 | 2.72 | 157.72 | 25.64 |
+| Broadcast, 100 channels | 64.55 | 26.72 | 243.85 | 139.14 |
+| Sequential batch, 10 publishes | 5.90 | 9.27 | 169.21 | 35.70 |
+| Parallel batch, 10 publishes | 14.49 | 6.64 | 161.17 | 32.08 |
+
+The Redis parallel single-publish p99 rose from 183 to 316 µs and allocations in bytes rose from 473 to 839 per operation. The default busy-send window contributes to this latency. The Memory sequential batch used 47 allocations against the previous 64 while taking longer on this workload. With a 5 ms RPC running in the same parallel batch, the Redis publish acknowledgement median was 87.0 µs before and 87.7 µs after. The full response still waited for the RPC.
+
+Redis client instrumentation counted the same number of PUBLISH commands before and after the change. For 100 broadcasts to 10 channels, 1,000 individual calls became 100 pipelines of 10. For 100 broadcasts to 100 channels, 10,000 calls became 200 pipelines, at most 64 commands each. The single-publish workload with four workers combined 100 calls into 39 individual sends and 18 pipelines. A serial single-publish workload continued to make 100 individual calls.
+
+```sh
+# Set the optional socket to an isolated local Redis instance to include the Redis cases.
+CEDRAZEKA_BENCH_REDIS_SOCKET=/path/to/redis.sock go test ./internal/api \
+  -run '^$' -bench '^BenchmarkAPI(Publish|Broadcast|Batch|BatchSlowRPC)$' -benchtime=400ms -cpu=4 -count=3
+```
+
+The final Linux SUT used SHA-256 `5640a35af283796299f37d79816da8482be2e4e602bceb6cfa6b7d9c744a4ec3`. The reference used the pinned Centrifugo OSS v6.10.3 image. The harness compared the mounted binary and the reference digest and ran backend isolation probes. Each of the 85 applicable scenarios passed in both differential and golden modes. The 14 isolated stacks were removed with their volumes.
+
+| Profile | Scenarios per mode | Differential (s) | Golden (s) |
+|---|---:|---:|---:|
+| Memory | 25 | 48.846 | 24.647 |
+| Redis | 18 | 44.807 | 23.001 |
+| Redis list history | 4 | 2.477 | 2.281 |
+| Redis Cluster | 7 | 24.679 | 15.030 |
+| Redis sharded Pub/Sub | 6 | 6.581 | 6.848 |
+| NATS | 7 | 7.943 | 6.203 |
+| PostgreSQL | 18 | 99.073 | 51.004 |
+
+For each profile and mode the runner used the following selection in `test/compat`. The small profile totals reflect the harness capability checks. [Compatibility harness](../testing/compatibility-suite.md)
+
+```sh
+pattern='^TestCS_(API|PUB|HIST|REC|PROTO)_|^TestCS_(TRANS_(02|07|09)|MAP_(01|02)|ENG_(01|03|04))$'
+go test -json -count=1 -timeout=15m -run "$pattern" ./scenarios/
+```
+
+The root package tests, affected-package race tests, vet, integration-tagged changed-line lint, license verification and vulnerability scans passed. The channel-pattern fuzzer completed 975,419 executions over 30 seconds. The selected mounted writer and channel cases also passed repeated race runs.
+
+Step 7.5 passed local acceptance on 2026-12-05. The final library inventory matched all 1,531 baseline entries byte for byte, including 1,526 passes and five expected skips. The last-writer timer cancellation and byte-budget reclamation regressions run as subtests. The 302-file library snapshot retained SHA-256 manifest digest `849731fa8c4e3652df928bc1c43140e1e27983706354ed8006f30c5f95dec942` across the run. [Library baseline](../testing/baseline-library-tests.md)

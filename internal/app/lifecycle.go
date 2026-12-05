@@ -880,6 +880,9 @@ func reloadConfig(
 		channelFlagRoutesChanged(old.Channel, newCfg.Channel, func(opts *configtypes.ChannelOptions) bool { return opts.SharedPositionSync }) {
 		return errors.New("shared_position_sync routing changed and requires a restart")
 	}
+	if channelBatchingChanged(old.Channel, newCfg.Channel) {
+		return errors.New("channel batching configuration changed and requires a restart")
+	}
 	if err := checkChannelStateReload(old, &newCfg); err != nil {
 		return err
 	}

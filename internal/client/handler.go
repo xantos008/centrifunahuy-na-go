@@ -764,12 +764,17 @@ func (h *Handler) OnClientConnecting(
 		storage[connectionAppKey] = clientApp{e.Name, e.Version}
 	}
 	finalReply := centrifuge.ConnectReply{
-		Storage:           storage,
-		Credentials:       credentials,
-		Labels:            labels,
-		Subscriptions:     subscriptions,
-		Data:              data,
-		ClientSideRefresh: !refreshProxyEnabled,
+		Storage:            storage,
+		Credentials:        credentials,
+		Labels:             labels,
+		Subscriptions:      subscriptions,
+		Data:               data,
+		ClientSideRefresh:  !refreshProxyEnabled,
+		WriteDelay:         cfg.Client.WriteDelay.ToDuration(),
+		WriteWithTimer:     cfg.Client.WriteWithTimer,
+		QueueShrinkDelay:   cfg.Client.QueueShrinkDelay.ToDuration(),
+		MaxMessagesInFrame: cfg.Client.MaxMessagesInFrame,
+		ReplyWithoutQueue:  cfg.Client.ReplyWithoutQueue,
 	}
 	// Only keep emulated headers in the connection context when some proxy may
 	// actually forward them - otherwise they would be retained for the whole

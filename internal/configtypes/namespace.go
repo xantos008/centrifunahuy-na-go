@@ -124,6 +124,10 @@ type ChannelOptions struct {
 	// SharedPositionSync coalesces periodic stream position checks for a channel.
 	SharedPositionSync bool `mapstructure:"shared_position_sync" json:"shared_position_sync" envconfig:"shared_position_sync" yaml:"shared_position_sync" toml:"shared_position_sync" doc:"Shares periodic stream position checks across local subscribers of a channel that use positioning. Default false. Requires a restart."`
 
+	BatchMaxSize     int64    `mapstructure:"batch_max_size" json:"batch_max_size" envconfig:"batch_max_size" yaml:"batch_max_size" toml:"batch_max_size" doc:"Flushes a channel batch once it collects this many pushes. Zero disables the size trigger. Requires a restart."`
+	BatchMaxDelay    Duration `mapstructure:"batch_max_delay" json:"batch_max_delay" envconfig:"batch_max_delay" yaml:"batch_max_delay" toml:"batch_max_delay" doc:"Maximum time before flushing a channel batch. Zero disables the time trigger. Requires a restart."`
+	BatchFlushLatest bool     `mapstructure:"batch_flush_latest" json:"batch_flush_latest" envconfig:"batch_flush_latest" yaml:"batch_flush_latest" toml:"batch_flush_latest" doc:"Keeps only the latest publication in a channel batch, or the latest per key for map subscriptions. Requires a size or time trigger to take effect. Incompatible with allowed_delta_types. Requires a restart."`
+
 	// ForceRecovery enables recovery mechanism for channels. This means that
 	// server will try to recover missed messages for resubscribing client.
 	// This option uses publications from history and must be used with reasonable
@@ -150,6 +154,10 @@ type ChannelOptions struct {
 	// AllowTagsFilter enables tags filtering for channels in namespace. Clients can pass tags filter in subscribe request.
 	// When tags filter is set only messages with matching tags will be delivered to the client.
 	AllowTagsFilter bool `mapstructure:"allow_tags_filter" json:"allow_tags_filter" envconfig:"allow_tags_filter" yaml:"allow_tags_filter" toml:"allow_tags_filter" doc:"Allows clients to pass a tags filter on subscribe so only publications with matching tags are delivered to them."`
+
+	PublicationGroupingDisabled bool `mapstructure:"publication_grouping_disabled" json:"publication_grouping_disabled" envconfig:"publication_grouping_disabled" yaml:"publication_grouping_disabled" toml:"publication_grouping_disabled" doc:"Send each publication to the broker separately."`
+
+	PublicationGroupingMaxDelay Duration `mapstructure:"publication_grouping_max_delay" json:"publication_grouping_max_delay" envconfig:"publication_grouping_max_delay" yaml:"publication_grouping_max_delay" toml:"publication_grouping_max_delay" doc:"Maximum wait to group single publications on memory and Redis brokers."`
 
 	// DeltaPublish enables delta publish mechanism for all messages published in namespace channels
 	// without explicit flag usage in publish API request. Setting this option does not guarantee that

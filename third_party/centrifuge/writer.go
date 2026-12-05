@@ -1,3 +1,5 @@
+// Modified by the Cedrazeka authors, 2026. See NOTICE.
+
 package centrifuge
 
 import (
@@ -10,9 +12,10 @@ import (
 )
 
 type writerConfig struct {
-	WriteManyFn  func(...queue.Item) error
-	WriteFn      func(item queue.Item) error
-	MaxQueueSize int
+	WriteManyFn        func(...queue.Item) error
+	WriteFn            func(item queue.Item) error
+	MaxQueueSize       int
+	MaxMessagesInFrame int
 }
 
 // writer helps to manage per-connection message byte queue.
@@ -24,17 +27,23 @@ type writer struct {
 	closeCh  chan struct{}
 
 	// Timer-driven mode fields (when writeDelay > 0 and useWriteTimer is true).
-	timerMode          bool
-	writeDelay         time.Duration
-	maxMessagesInFrame int
-	shrinkDelay        time.Duration
-	flushTimer         *time.Timer
-	timerScheduled     bool
+	timerMode   bool
+	writeDelay  time.Duration
+	shrinkDelay time.Duration
+
+	// Producers use timerMu to schedule a flush without waiting for a transport
+	// write. A pending or running flush is responsible for scheduling its successor.
+	timerMu        sync.Mutex
+	flushTimer     *time.Timer
+	timerScheduled bool
 }
 
 func newWriter(config writerConfig, queueInitialCap int) *writer {
 	if queueInitialCap == 0 {
 		queueInitialCap = 2
+	}
+	if config.MaxMessagesInFrame == 0 {
+		config.MaxMessagesInFrame = defaultMaxMessagesInFrame
 	}
 	w := &writer{
 		config:   config,
@@ -93,10 +102,12 @@ func (w *writer) waitSendMessage(maxMessagesInFrame int, writeDelay time.Duratio
 
 		w.mu.Lock()
 		bufSize := maxMessagesInFrame
-		if bufSize < 0 { // Unlimited, just use current length.
-			bufSize = w.messages.Len()
+		if bufSize < 0 || bufSize > maxItemBufLength {
+			// Avoid allocating a large slice when the queue has only a few items.
+			bufSize = frameSize(bufSize, w.messages.Len())
 			if bufSize == 0 {
 				w.mu.Unlock()
+				w.messages.FinishCollect(shrinkDelay)
 				return true
 			}
 		}
@@ -143,8 +154,8 @@ func (w *writer) waitSendMessage(maxMessagesInFrame int, writeDelay time.Duratio
 	w.mu.Lock()
 
 	bufSize := maxMessagesInFrame
-	if bufSize < 0 { // Unlimited, just use current length.
-		bufSize = w.messages.Len()
+	if bufSize < 0 || bufSize > maxItemBufLength {
+		bufSize = frameSize(bufSize, w.messages.Len())
 		if bufSize == 0 {
 			w.mu.Unlock()
 			return !w.messages.Closed()
@@ -182,10 +193,7 @@ func (w *writer) waitSendMessage(maxMessagesInFrame int, writeDelay time.Duratio
 // run supposed to be run in goroutine, this goroutine will be closed as
 // soon as queue is closed. When writeDelay > 0, this method is non-blocking
 // and uses a timer-driven approach instead of a dedicated goroutine.
-func (w *writer) run(writeDelay time.Duration, maxMessagesInFrame int, shrinkDelay time.Duration, useWriteTimer bool) {
-	if maxMessagesInFrame == 0 {
-		maxMessagesInFrame = defaultMaxMessagesInFrame
-	}
+func (w *writer) run(writeDelay time.Duration, shrinkDelay time.Duration, useWriteTimer bool) {
 	shrinkDelay = effectiveShrinkDelay(shrinkDelay)
 
 	// Timer-driven mode for writeDelay > 0 and useWriteTimer: non-blocking, triggered by enqueue.
@@ -193,7 +201,6 @@ func (w *writer) run(writeDelay time.Duration, maxMessagesInFrame int, shrinkDel
 		w.mu.Lock()
 		w.timerMode = true
 		w.writeDelay = writeDelay
-		w.maxMessagesInFrame = maxMessagesInFrame
 		w.shrinkDelay = shrinkDelay
 		w.mu.Unlock()
 		return
@@ -201,7 +208,7 @@ func (w *writer) run(writeDelay time.Duration, maxMessagesInFrame int, shrinkDel
 
 	// Traditional dedicated goroutine mode.
 	for {
-		if ok := w.waitSendMessage(maxMessagesInFrame, writeDelay, shrinkDelay); !ok {
+		if ok := w.waitSendMessage(w.config.MaxMessagesInFrame, writeDelay, shrinkDelay); !ok {
 			return
 		}
 	}
@@ -211,84 +218,62 @@ func (w *writer) run(writeDelay time.Duration, maxMessagesInFrame int, shrinkDel
 func (w *writer) flush() {
 	w.mu.Lock()
 
-	w.timerScheduled = false
-
-	// Check if there are messages to flush
-	messagesLen := w.messages.Len()
-	if messagesLen == 0 {
-		w.mu.Unlock()
-		return
-	}
-
-	// Determine buffer size
-	bufSize := w.maxMessagesInFrame
-	if bufSize < 0 { // Unlimited, just use current length.
-		bufSize = messagesLen
-	}
-
-	// Get buffer from tiered pool
-	itemBuf := getItemBuf(bufSize)
-	buf := itemBuf.B
-
-	n, ok := w.messages.RemoveManyInto(buf, bufSize)
-	if !ok {
-		putItemBuf(itemBuf)
-		w.mu.Unlock()
-		w.messages.FinishCollect(w.shrinkDelay)
-		return
-	}
-
-	items := buf[:n]
 	var writeErr error
-	if n == 1 {
-		writeErr = w.config.WriteFn(items[0])
-	} else {
-		writeErr = w.config.WriteManyFn(items...)
-	}
-
-	putItemBuf(itemBuf)
-
-	// If there are still messages and no error, schedule another flush
-	if writeErr == nil && w.messages.Len() > 0 && !w.closed {
-		remainingMessages := w.messages.Len()
-		// If we have more messages than max batch size (and max is not unlimited),
-		// flush immediately to keep up, otherwise we'll fall behind.
-		if w.maxMessagesInFrame > 0 && remainingMessages >= w.maxMessagesInFrame {
-			w.scheduleFlushImmediateLocked()
+	if bufSize := frameSize(w.config.MaxMessagesInFrame, w.messages.Len()); bufSize > 0 {
+		itemBuf := getItemBuf(bufSize)
+		n, _ := w.messages.RemoveManyInto(itemBuf.B, bufSize)
+		items := itemBuf.B[:n]
+		if n == 1 {
+			writeErr = w.config.WriteFn(items[0])
 		} else {
-			// Messages below threshold or unlimited batch size, use normal delay
-			w.scheduleFlushLocked()
+			writeErr = w.config.WriteManyFn(items...)
 		}
+		putItemBuf(itemBuf)
+		w.messages.FinishCollect(w.shrinkDelay)
 	}
 
+	w.timerMu.Lock()
+	w.timerScheduled = false
+	if remaining := w.messages.Len(); writeErr == nil && remaining > 0 {
+		delay := w.writeDelay
+		if w.config.MaxMessagesInFrame > 0 && remaining >= w.config.MaxMessagesInFrame {
+			delay = 0
+		}
+		w.scheduleFlushLocked(delay)
+	}
+	w.timerMu.Unlock()
 	w.mu.Unlock()
-	w.messages.FinishCollect(w.shrinkDelay)
 }
 
-// scheduleFlushLocked schedules a flush timer with normal delay. Must be called with w.mu held.
-func (w *writer) scheduleFlushLocked() {
+// scheduleFlushLocked must be called with timerMu held.
+func (w *writer) scheduleFlushLocked(delay time.Duration) {
 	if w.timerScheduled {
 		return
 	}
 	w.timerScheduled = true
 	if w.flushTimer == nil {
-		w.flushTimer = time.AfterFunc(w.writeDelay, w.flush)
+		w.flushTimer = time.AfterFunc(delay, w.flush)
 	} else {
-		w.flushTimer.Reset(w.writeDelay)
+		w.flushTimer.Reset(delay)
 	}
 }
 
-// scheduleFlushImmediateLocked schedules an immediate flush (0 delay). Must be called with w.mu held.
-func (w *writer) scheduleFlushImmediateLocked() {
-	if w.timerScheduled {
+func frameSize(limit, available int) int {
+	if limit < 0 {
+		return available
+	}
+	return min(limit, available)
+}
+
+func (w *writer) scheduleFlush() {
+	if !w.timerMode {
 		return
 	}
-	w.timerScheduled = true
-	if w.flushTimer == nil {
-		w.flushTimer = time.AfterFunc(0, w.flush)
-	} else {
-		w.flushTimer.Reset(0)
+	w.timerMu.Lock()
+	if !w.closed {
+		w.scheduleFlushLocked(w.writeDelay)
 	}
+	w.timerMu.Unlock()
 }
 
 func (w *writer) enqueue(item queue.Item) *Disconnect {
@@ -300,15 +285,7 @@ func (w *writer) enqueue(item queue.Item) *Disconnect {
 		return &DisconnectSlow
 	}
 
-	// In timer mode, schedule flush if not already scheduled
-	if w.timerMode {
-		w.mu.Lock()
-		if !w.closed && !w.timerScheduled {
-			w.scheduleFlushLocked()
-		}
-		w.mu.Unlock()
-	}
-
+	w.scheduleFlush()
 	return nil
 }
 
@@ -321,15 +298,7 @@ func (w *writer) enqueueMany(item ...queue.Item) *Disconnect {
 		return &DisconnectSlow
 	}
 
-	// In timer mode, schedule flush if not already scheduled
-	if w.timerMode {
-		w.mu.Lock()
-		if !w.closed && !w.timerScheduled {
-			w.scheduleFlushLocked()
-		}
-		w.mu.Unlock()
-	}
-
+	w.scheduleFlush()
 	return nil
 }
 
@@ -346,20 +315,24 @@ func (w *writer) closeWithLast(last *queue.Item, flushRemaining bool) error {
 	if w.closed {
 		return nil
 	}
+	w.timerMu.Lock()
 	w.closed = true
-
-	// Stop flush timer if running
 	if w.flushTimer != nil {
 		w.flushTimer.Stop()
 	}
+	w.timerMu.Unlock()
 
 	if flushRemaining {
 		remaining := w.messages.CloseRemaining()
 		if last != nil {
 			remaining = append(remaining, *last)
 		}
-		if len(remaining) > 0 {
-			_ = w.config.WriteManyFn(remaining...)
+		for len(remaining) > 0 {
+			n := frameSize(w.config.MaxMessagesInFrame, len(remaining))
+			if err := w.config.WriteManyFn(remaining[:n]...); err != nil {
+				break
+			}
+			remaining = remaining[n:]
 		}
 	} else {
 		w.messages.Close()

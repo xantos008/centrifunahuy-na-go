@@ -208,6 +208,9 @@ type Config struct {
 	// This function is called each time new channel appears on the Node.
 	// See the doc comment for ChannelMediumOptions for more details about channel medium concept.
 	GetChannelMediumOptions func(channel string) ChannelMediumOptions
+	// GetPublicationGrouping enables grouped writes for supported brokers and returns the namespace policy.
+	GetPublicationGrouping func(channel string) (disabled bool, maxDelay time.Duration)
+
 	// GetBroker when set allows returning a custom Broker to use for a specific channel. If not set
 	// then the default Node's Broker is always used for all channels. Also, Node's default Broker is
 	// always used for control channels. It's the responsibility of an application to call Broker.Run
