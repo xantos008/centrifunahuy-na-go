@@ -3,6 +3,7 @@
 import argparse
 from contextlib import contextmanager, ExitStack
 import csv
+from dataclasses import dataclass
 from datetime import datetime
 import hashlib
 import http.client
@@ -20,11 +21,24 @@ import time
 # Balanced across both position and immediate predecessor in every four blocks.
 ORDERS = {2: ((0, 1), (1, 0)), 4: ((0, 1, 3, 2), (1, 2, 0, 3),
                                   (2, 3, 1, 0), (3, 0, 2, 1))}
+
+
+@dataclass(frozen=True)
+class Workload:
+    payload_bytes: int
+    rate: int
+    history_size: int
+    channels: int = 1000
+    fresh_channels: bool = False
+
+
 WORKLOADS = {
-    "256-no-history": (256, 100, 0),
-    "256-history": (256, 30, 20),
-    "4096-no-history": (4096, 50, 0),
-    "16384-no-history": (16384, 30, 0),
+    "256-no-history": Workload(256, 100, 0),
+    "256-history": Workload(256, 30, 20),
+    "4096-no-history": Workload(4096, 50, 0),
+    "16384-no-history": Workload(16384, 30, 0),
+    "256-history-singleton": Workload(256, 800, 20, channels=1),
+    "256-history-fresh": Workload(256, 5, 20, fresh_channels=True),
 }
 ADDR = "127.0.0.1"
 
@@ -131,7 +145,8 @@ def now():
 
 
 def benchmark(args, variants):
-    payload_bytes, rate, history_size = WORKLOADS[args.workload]
+    workload = WORKLOADS[args.workload]
+    payload_bytes, rate, history_size = workload.payload_bytes, workload.rate, workload.history_size
     env = {key: value for key, value in os.environ.items()
            if not key.startswith(("CEDRAZEKA_", "CENTRIFUGO_", "OTEL_", "GODEBUG",
                                   "GOGC", "GOMEMLIMIT", "GOMAXPROCS", "REDISCLI_AUTH"))}
@@ -183,6 +198,10 @@ def benchmark(args, variants):
                                        "-redis-pid", str(redis.pid)]
                             if history_size:
                                 command.append("-history")
+                            if workload.channels != 1000:
+                                command.extend(("-channels", str(workload.channels)))
+                            if workload.fresh_channels:
+                                command.append("-fresh-channels")
                             stats = json.loads(subprocess.check_output(
                                 command, env=driver_env, text=True, timeout=args.warm + args.seconds + 20,
                             ))
@@ -198,9 +217,12 @@ def benchmark(args, variants):
                     "redis_version": redis_version, "server_gomaxprocs": 4,
                     "driver_gomaxprocs": 2, "history_size": history_size, "payload_bytes": payload_bytes,
                     "warm_seconds": args.warm, "scheduled_seconds": args.seconds, "requests_per_second": rate,
-                    "channels": 1000, "redis_publish_calls_with_warmup": counters.get("publish", 0),
+                    "channels": workload.channels, "redis_publish_calls_with_warmup": counters.get("publish", 0),
                     "redis_xadd_calls_with_warmup": counters.get("xadd", 0),
                     **stats,
+                    "redis_eval_calls_with_warmup": counters.get("eval", 0),
+                    "redis_evalsha_calls_with_warmup": counters.get("evalsha", 0),
+                    "redis_hset_calls_with_warmup": counters.get("hset", 0),
                 }
                 if writer is None:
                     writer = csv.DictWriter(output, row.keys(), lineterminator="\n")
@@ -211,8 +233,8 @@ def benchmark(args, variants):
                       f"{stats['server_cores']:.3f} cores, {stats['http_p50_ms']:.3f} ms p50, "
                       f"{stats['http_p99_ms']:.3f} ms p99", flush=True)
                 bad = any(stats[name] for name in ("errors", "dropped", "warm_errors", "warm_dropped"))
-                offered = rate * args.seconds * 1000
-                total = rate * (args.warm + args.seconds) * 1000
+                offered = rate * args.seconds * workload.channels
+                total = rate * (args.warm + args.seconds) * workload.channels
                 expected_xadds = total if history_size else 0
                 if (bad or stats["successful_publications"] != offered
                         or counters.get("publish", 0) < total or counters.get("xadd", 0) != expected_xadds):

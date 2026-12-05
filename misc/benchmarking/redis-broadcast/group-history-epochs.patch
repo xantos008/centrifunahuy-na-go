@@ -1,0 +1,116 @@
+diff --git a/third_party/centrifuge/broker_redis_broadcast_test.go b/third_party/centrifuge/broker_redis_broadcast_test.go
+index 889c701..1969299 100644
+--- a/third_party/centrifuge/broker_redis_broadcast_test.go
++++ b/third_party/centrifuge/broker_redis_broadcast_test.go
+@@ -308,0 +309,2 @@ func testRedisBroadcastRequests(t *testing.T, tt historyRedisTest) {
++		require.Equal(t, results[0].Result.Epoch, results[1].Result.Epoch)
++		require.Equal(t, results[3].Result.Epoch, results[4].Result.Epoch)
+@@ -342 +344 @@ func testRedisHistoryBroadcastWireLayout(t *testing.T, node *Node, recorder *red
+-		{name: "packed", historySize: 2, wireArgs: 15},
++		{name: "packed", historySize: 2, wireArgs: 13},
+@@ -360,0 +363 @@ func testRedisHistoryBroadcastWireLayout(t *testing.T, node *Node, recorder *red
++			var epochs strings.Builder
+@@ -363 +366,3 @@ func testRedisHistoryBroadcastWireLayout(t *testing.T, node *Node, recorder *red
+-			for _, item := range items {
++			// These eight-byte candidates differ at both ends and contain binary bytes.
++			candidates := []string{"a\x00bcde\tf", "g\r\nhijkl", "mnopqrst"}
++			for i, item := range items {
+@@ -368,0 +374 @@ func testRedisHistoryBroadcastWireLayout(t *testing.T, node *Node, recorder *red
++				prepared.args[5] = candidates[i]
+@@ -370,0 +377 @@ func testRedisHistoryBroadcastWireLayout(t *testing.T, node *Node, recorder *red
++				epochs.WriteString(candidates[i])
+@@ -374 +381 @@ func testRedisHistoryBroadcastWireLayout(t *testing.T, node *Node, recorder *red
+-			sendRedisHistoryBroadcast(recorder, keys, args, results)
++			sendRedisHistoryBroadcast(recorder, keys, args, epochs.String(), results)
+@@ -383,4 +390,3 @@ func testRedisHistoryBroadcastWireLayout(t *testing.T, node *Node, recorder *red
+-			require.NotEmpty(t, results[0].Result.Epoch)
+-			require.NotEmpty(t, results[1].Result.Epoch)
+-			require.Equal(t, results[0].Result.Epoch, results[2].Result.Epoch)
+-			require.NotEqual(t, results[0].Result.Epoch, results[1].Result.Epoch)
++			require.Equal(t, candidates[0], results[0].Result.Epoch)
++			require.Equal(t, candidates[1], results[1].Result.Epoch)
++			require.Equal(t, candidates[0], results[2].Result.Epoch)
+diff --git a/third_party/centrifuge/broker_redis_history_broadcast.go b/third_party/centrifuge/broker_redis_history_broadcast.go
+index 4582825..5e6025a 100644
+--- a/third_party/centrifuge/broker_redis_history_broadcast.go
++++ b/third_party/centrifuge/broker_redis_history_broadcast.go
+@@ -58 +58,2 @@ func (b *RedisBroker) publishHistoryBroadcast(items []BrokerPublication, results
+-	scratch := redisHistoryScratch{epochs: epoch.GenerateBatch(len(items))}
++	epochs := epoch.GenerateBatch(len(items))
++	var scratch redisHistoryScratch
+@@ -63 +64 @@ func (b *RedisBroker) publishHistoryBroadcast(items []BrokerPublication, results
+-			sendRedisHistoryBroadcast(shard.client, keys, args, results[start:start+n])
++			sendRedisHistoryBroadcast(shard.client, keys, args, epochs[start*epoch.Size:(start+n)*epoch.Size], results[start:start+n])
+@@ -71,0 +73 @@ func (b *RedisBroker) publishHistoryBroadcast(items []BrokerPublication, results
++		scratch.epochs = epochs[i*epoch.Size : (i+1)*epoch.Size]
+@@ -101 +103 @@ func (b *RedisBroker) publishHistoryBroadcast(items []BrokerPublication, results
+-func redisHistoryWireArgs(args []string) []string {
++func redisHistoryWireArgs(args []string, epochs string) []string {
+@@ -109 +111 @@ func redisHistoryWireArgs(args []string) []string {
+-	shared := make([]string, 0, 9+2*(len(args)/historyArgsPerItem))
++	shared := make([]string, 0, 10+len(args)/historyArgsPerItem)
+@@ -112,0 +115,2 @@ func redisHistoryWireArgs(args []string) []string {
++	// The block uses the same destination order as the expanded fallback arguments.
++	shared = append(shared, epochs)
+@@ -114 +118 @@ func redisHistoryWireArgs(args []string) []string {
+-		shared = append(shared, args[i+3], args[i+5])
++		shared = append(shared, args[i+3])
+@@ -119 +123 @@ func redisHistoryWireArgs(args []string) []string {
+-func sendRedisHistoryBroadcast(client rueidis.Client, keys, args []string, results []BrokerPublicationResult) {
++func sendRedisHistoryBroadcast(client rueidis.Client, keys, args []string, epochs string, results []BrokerPublicationResult) {
+@@ -122 +126 @@ func sendRedisHistoryBroadcast(client rueidis.Client, keys, args []string, resul
+-		cmd := client.B().Eval().Script(historyBroadcastSource).Numkeys(int64(len(keys))).Key(keys...).Arg(redisHistoryWireArgs(args)...).Build()
++		cmd := client.B().Eval().Script(historyBroadcastSource).Numkeys(int64(len(keys))).Key(keys...).Arg(redisHistoryWireArgs(args, epochs)...).Build()
+diff --git a/third_party/centrifuge/internal/redis_lua/broker_history_broadcast.lua b/third_party/centrifuge/internal/redis_lua/broker_history_broadcast.lua
+index dd6887a..fcb84b3 100644
+--- a/third_party/centrifuge/internal/redis_lua/broker_history_broadcast.lua
++++ b/third_party/centrifuge/internal/redis_lua/broker_history_broadcast.lua
+@@ -1,3 +1,9 @@
+--- Each destination uses the same keys and arguments as the single caller.
+--- Return command errors inside the result array, including failures after
+--- a metadata write. The caller must never retry those destinations.
++-- Every destination occupies two reply slots. Command errors stay local to the
++-- destination because Redis can fail after advancing its history metadata.
++local keys, args = KEYS, ARGV
++local count = #keys / 3
++local shared = #args == 10 + count
++local message, size, ttl, meta_ttl, command, cache_ttl, delta, version, version_epoch, epochs
++if shared then
++    message, size, ttl, meta_ttl, command, cache_ttl, delta, version, version_epoch, epochs = unpack(args, 1, 10)
++end
+@@ -5,2 +11,2 @@ local replies = {}
+-local shared = #ARGV == 9 + 2 * (#KEYS / 3)
+-for k = 1, #KEYS, 3 do
++for i = 0, count - 1 do
++    local k = 3*i + 1
+@@ -9,4 +15,4 @@ for k = 1, #KEYS, 3 do
+-        local i = 10 + #replies
+-        ok, reply = pcall(add_history, KEYS[k], KEYS[k+1], KEYS[k+2],
+-            ARGV[1], ARGV[2], ARGV[3], ARGV[i], ARGV[4], ARGV[i+1],
+-            ARGV[5], ARGV[6], ARGV[7], ARGV[8], ARGV[9])
++        local epoch = string.sub(epochs, 8*i + 1, 8*i + 8)
++        ok, reply = pcall(add_history, keys[k], keys[k+1], keys[k+2],
++            message, size, ttl, args[11+i], meta_ttl, epoch,
++            command, cache_ttl, delta, version, version_epoch)
+@@ -14,5 +20,2 @@ for k = 1, #KEYS, 3 do
+-        local i = #replies / 2 * 11 + 1
+-        ok, reply = pcall(add_history, KEYS[k], KEYS[k+1], KEYS[k+2], unpack(ARGV, i, i+10))
+-    end
+-    if not ok and type(reply) ~= "table" then
+-        reply = redis.error_reply(tostring(reply))
++        local arg = 11*i + 1
++        ok, reply = pcall(add_history, keys[k], keys[k+1], keys[k+2], unpack(args, arg, arg+10))
+@@ -20 +23 @@ for k = 1, #KEYS, 3 do
+-    -- Each destination occupies two slots. Exceptional results keep their full reply.
++    local result = 2*i + 1
+@@ -22,2 +25 @@ for k = 1, #KEYS, 3 do
+-        replies[#replies+1] = reply[1]
+-        replies[#replies+1] = reply[2]
++        replies[result], replies[result+1] = reply[1], reply[2]
+@@ -25,2 +27,4 @@ for k = 1, #KEYS, 3 do
+-        replies[#replies+1] = reply
+-        replies[#replies+1] = false
++        if not ok and type(reply) ~= "table" then
++            reply = redis.error_reply(tostring(reply))
++        end
++        replies[result], replies[result+1] = reply, false

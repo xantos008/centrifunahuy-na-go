@@ -101,9 +101,12 @@
 @@ -118 +119 @@
 -func sendRedisHistoryBroadcast(client rueidis.Client, keys, args []string, results []BrokerPublicationResult) {
 +func sendRedisHistoryBroadcast(client rueidis.Client, keys, args []string, results []BrokerPublicationResult, sample *DiagnosticBroadcastSample) {
-@@ -121,0 +123 @@
+@@ -121,2 +122,10 @@
+-		cmd := client.B().Eval().Script(historyBroadcastSource).Numkeys(int64(len(keys))).Key(keys...).Arg(redisHistoryWireArgs(args)...).Build()
+-		replies, err := client.Do(ctx, cmd).ToArray()
++		cmd := client.B().Eval().Script(historyBroadcastSource).Numkeys(int64(len(keys))).Key(keys...).Arg(redisHistoryWireArgs(args)...).Build()
 +		started := time.Now()
-@@ -122,0 +125,7 @@
++		replies, err := client.Do(ctx, cmd).ToArray()
 +		finished := time.Now()
 +		if sample != nil {
 +			if sample.Count < len(sample.Groups) {

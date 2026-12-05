@@ -23,7 +23,7 @@ import (
 )
 
 const (
-	channels      = 1000
+	maxChannels   = 1000
 	inFlightLimit = 32
 )
 
@@ -47,11 +47,14 @@ type requestSample struct {
 }
 
 type traffic struct {
-	client  *http.Client
-	baseURL string
-	key     string
-	body    []byte
-	history bool
+	client        *http.Client
+	baseURL       string
+	key           string
+	body          []byte
+	payload       string
+	channelCount  int
+	history       bool
+	freshChannels bool
 }
 
 type trial struct {
@@ -87,8 +90,31 @@ type memorySample struct {
 	bytes, allocations, heap float64
 }
 
-func (work traffic) send(ctx context.Context, due time.Time) requestSample {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, work.baseURL+"/api/broadcast", bytes.NewReader(work.body))
+func broadcastBody(channelCount int, payload string, requestNumber int) ([]byte, error) {
+	prefix := "bench-"
+	if requestNumber != 0 {
+		prefix = fmt.Sprintf("bench-%06d-", requestNumber)
+	}
+	names := make([]string, channelCount)
+	for i := range names {
+		names[i] = fmt.Sprintf("%s%04d", prefix, i)
+	}
+	return json.Marshal(struct {
+		Channels []string `json:"channels"`
+		Data     string   `json:"data"`
+	}{names, payload})
+}
+
+func (work traffic) send(ctx context.Context, due time.Time, requestNumber int) requestSample {
+	body := work.body
+	if work.freshChannels {
+		var err error
+		body, err = broadcastBody(work.channelCount, work.payload, requestNumber)
+		if err != nil {
+			return requestSample{err: err}
+		}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, work.baseURL+"/api/broadcast", bytes.NewReader(body))
 	if err != nil {
 		return requestSample{err: err}
 	}
@@ -115,8 +141,8 @@ func (work traffic) send(ctx context.Context, due time.Time) requestSample {
 		sample.err = err
 		return sample
 	}
-	if hasError(reply.Error) || len(reply.Result.Responses) != channels {
-		sample.err = fmt.Errorf("broadcast error %s, expected %d responses and received %d", reply.Error, channels, len(reply.Result.Responses))
+	if hasError(reply.Error) || len(reply.Result.Responses) != work.channelCount {
+		sample.err = fmt.Errorf("broadcast error %s, expected %d responses and received %d", reply.Error, work.channelCount, len(reply.Result.Responses))
 		return sample
 	}
 	for i, entry := range reply.Result.Responses {
@@ -128,6 +154,10 @@ func (work traffic) send(ctx context.Context, due time.Time) requestSample {
 			sample.err = fmt.Errorf("channel %d has no history position", i)
 			return sample
 		}
+		if work.freshChannels && entry.Result.Offset != 1 {
+			sample.err = fmt.Errorf("fresh channel %d returned history offset %d, want 1", i, entry.Result.Offset)
+			return sample
+		}
 	}
 	return sample
 }
@@ -136,7 +166,7 @@ func hasError(data []byte) bool {
 	return len(data) != 0 && !bytes.Equal(data, []byte("null"))
 }
 
-func (work traffic) run(ctx context.Context, rate, seconds int) ([]requestSample, time.Time, time.Duration, int) {
+func (work traffic) run(ctx context.Context, rate, seconds, firstRequest int) ([]requestSample, time.Time, time.Duration, int) {
 	total := seconds * rate
 	samples := make(chan requestSample, total)
 	inFlight := make(chan struct{}, inFlightLimit)
@@ -148,7 +178,7 @@ func (work traffic) run(ctx context.Context, rate, seconds int) ([]requestSample
 		select {
 		case inFlight <- struct{}{}:
 			go func() {
-				sample := work.send(ctx, due)
+				sample := work.send(ctx, due, firstRequest+i)
 				<-inFlight
 				samples <- sample
 			}()
@@ -249,7 +279,7 @@ func percentiles(samples []time.Duration) (float64, float64) {
 
 func (work traffic) measure(ctx context.Context, rate, warm, seconds, pid, redisPID int) (trial, error) {
 	var stats trial
-	warmSamples, _, _, warmDropped := work.run(ctx, rate, warm)
+	warmSamples, _, _, warmDropped := work.run(ctx, rate, warm, 1)
 	stats.WarmDropped = warmDropped
 	for _, sample := range warmSamples {
 		if sample.err != nil {
@@ -272,7 +302,7 @@ func (work traffic) measure(ctx context.Context, rate, warm, seconds, pid, redis
 		return stats, err
 	}
 	cpuStart := time.Now()
-	samples, deadline, elapsed, dropped := work.run(ctx, rate, seconds)
+	samples, deadline, elapsed, dropped := work.run(ctx, rate, seconds, rate*warm+1)
 	serverAfter, err := processStats(ctx, pid)
 	if err != nil {
 		return stats, err
@@ -301,13 +331,13 @@ func (work traffic) measure(ctx context.Context, rate, warm, seconds, pid, redis
 			continue
 		}
 		if !sample.finished.After(deadline) {
-			stats.PublicationsWithinWindow += channels
+			stats.PublicationsWithinWindow += work.channelCount
 		}
 		rtt = append(rtt, sample.rtt)
 		scheduled = append(scheduled, sample.scheduled)
 	}
 	stats.SuccessfulRequests = len(rtt)
-	stats.SuccessfulPublications = len(rtt) * channels
+	stats.SuccessfulPublications = len(rtt) * work.channelCount
 	if stats.SuccessfulPublications > 0 {
 		count := float64(stats.SuccessfulPublications)
 		stats.BytesPerPublication = (after.bytes - before.bytes) / count
@@ -329,25 +359,26 @@ func run() error {
 	warm := flag.Int("warm", 2, "warm-up in seconds")
 	seconds := flag.Int("seconds", 6, "trial in seconds of scheduled requests")
 	payloadBytes := flag.Int("bytes", 256, "length of the encoded JSON string in bytes")
+	channelCount := flag.Int("channels", maxChannels, "channels per broadcast")
 	history := flag.Bool("history", false, "require nonempty history position acknowledgements")
+	freshChannels := flag.Bool("fresh-channels", false, "use new channels per request and require history offsets of 1")
 	pid := flag.Int("pid", 0, "server PID")
 	redisPID := flag.Int("redis-pid", 0, "Redis PID")
 	flag.Parse()
 	key := os.Getenv("BENCHMARK_HTTP_KEY")
 	if *rate < 1 || *rate > 1000 || *warm < 0 || *warm > 60 || *seconds < 1 || *seconds > 60 ||
+		*channelCount < 1 || *channelCount > maxChannels || (*freshChannels && !*history) ||
 		*payloadBytes < 2 || *payloadBytes > 1<<20 || *pid < 1 || *redisPID < 1 || *port < 1 || *port > 65535 || key == "" {
 		return errors.New("invalid fixture parameters; launch through run.py")
 	}
-	names := make([]string, channels)
-	for i := range names {
-		names[i] = fmt.Sprintf("bench-%04d", i)
-	}
-	payload, err := json.Marshal(struct {
-		Channels []string `json:"channels"`
-		Data     string   `json:"data"`
-	}{names, strings.Repeat("x", *payloadBytes-2)})
-	if err != nil {
-		return err
+	payload := strings.Repeat("x", *payloadBytes-2)
+	var body []byte
+	if !*freshChannels {
+		var err error
+		body, err = broadcastBody(*channelCount, payload, 0)
+		if err != nil {
+			return err
+		}
 	}
 	client := &http.Client{Timeout: 4 * time.Second, Transport: &http.Transport{
 		MaxIdleConnsPerHost: inFlightLimit,
@@ -355,11 +386,14 @@ func run() error {
 	}}
 	defer client.CloseIdleConnections()
 	work := traffic{
-		client:  client,
-		baseURL: fmt.Sprintf("http://127.0.0.1:%d", *port),
-		key:     key,
-		body:    payload,
-		history: *history,
+		client:        client,
+		baseURL:       fmt.Sprintf("http://127.0.0.1:%d", *port),
+		key:           key,
+		body:          body,
+		payload:       payload,
+		channelCount:  *channelCount,
+		history:       *history,
+		freshChannels: *freshChannels,
 	}
 	stats, err := work.measure(context.Background(), *rate, *warm, *seconds, *pid, *redisPID)
 	if err != nil {
