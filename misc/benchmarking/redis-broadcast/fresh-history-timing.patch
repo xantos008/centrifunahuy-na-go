@@ -1,0 +1,62 @@
+--- a/misc/benchmarking/redis-broadcast/main.go
++++ b/misc/benchmarking/redis-broadcast/main.go
+@@ -43,0 +44 @@
++	requestID      int
+@@ -81,0 +83,2 @@
++
++	FreshRTT map[int]int64 `json:"fresh_http_rtt_ns,omitempty"`
+@@ -181,0 +185 @@
++				sample.requestID = firstRequest + i
+@@ -319,0 +324 @@
++	stats.FreshRTT = make(map[int]int64, len(samples))
+@@ -335,0 +341 @@
++		stats.FreshRTT[sample.requestID] = sample.rtt.Nanoseconds()
+--- a/misc/benchmarking/redis-broadcast/run.py
++++ b/misc/benchmarking/redis-broadcast/run.py
+@@ -146,0 +147,36 @@
++def write_fresh_timings(prefix, port, http_samples, warm_count, timed_count):
++    raw = subprocess.check_output(
++        ["redis-cli", "-h", ADDR, "-p", str(port), "--json", "SLOWLOG", "GET", "16384"],
++        timeout=30,
++    )
++    by_request = {}
++    for entry in json.loads(raw.decode("utf-8", errors="replace")):
++        duration, command = entry[2:4]
++        if command[0].upper() != "EVAL":
++            continue
++        match = re.search(r"\.stream\.bench-(\d+)-(\d+)$", command[3])
++        if match is None:
++            continue
++        request, first_channel = map(int, match.groups())
++        groups = by_request.setdefault(request, {})
++        if first_channel in groups:
++            raise ValueError(f"{prefix}: duplicate EVAL for {request}/{first_channel}")
++        groups[first_channel] = (int(command[2]), duration)
++    timed = range(warm_count + 1, warm_count + timed_count + 1)
++    if {int(key) for key in http_samples} != set(timed):
++        raise ValueError(f"{prefix}: missing HTTP samples")
++    expected_groups = {i: 3 * min(128, 1000 - i) for i in range(0, 1000, 128)}
++    with Path(f"{prefix}.requests.csv").open("x", newline="") as out:
++        writer = csv.writer(out, lineterminator="\n")
++        writer.writerow(["request", "http_ns", "redis_eval_us", "max_eval_us"])
++        for request in timed:
++            groups = by_request.get(request, {})
++            if {i: key_count for i, (key_count, _) in groups.items()} != expected_groups:
++                raise ValueError(f"{prefix}: incomplete Redis groups for request {request}")
++            spans = [duration for _, duration in groups.values()]
++            http_ns = http_samples[str(request)]
++            if 1000 * sum(spans) > http_ns:
++                raise ValueError(f"{prefix}: Redis time exceeds HTTP RTT for request {request}")
++            writer.writerow([request, http_ns, sum(spans), max(spans)])
++
++
+@@ -147,0 +184,2 @@
++    if args.workload != "256-history-fresh":
++        raise ValueError("the slowlog diagnostic requires fresh-channel history")
+@@ -187 +225,2 @@
+-                             "--protected-mode", "yes", "--save", "", "--appendonly", "no", "--dir", str(args.out)]
++                             "--protected-mode", "yes", "--save", "", "--appendonly", "no", "--dir", str(args.out),
++                             "--slowlog-log-slower-than", "100", "--slowlog-max-len", "16384"]
+@@ -209,0 +249,2 @@
++                            write_fresh_timings(prefix, redis_port, stats.pop("fresh_http_rtt_ns"),
++                                               args.warm * rate, args.seconds * rate)
