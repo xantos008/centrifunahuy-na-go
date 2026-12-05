@@ -98,6 +98,9 @@ type ChannelOptions struct {
 	// grows it's important to remove history for inactive channels.
 	HistoryTTL Duration `mapstructure:"history_ttl" json:"history_ttl" envconfig:"history_ttl" yaml:"history_ttl" toml:"history_ttl" doc:"How long messages are retained in channel history, e.g. <<300s>>. Keep it bounded so history for inactive channels is freed."`
 
+	// ClientPublishDebounceInterval is advertised to supporting clients when they subscribe.
+	ClientPublishDebounceInterval Duration `mapstructure:"client_publish_debounce_interval" json:"client_publish_debounce_interval" envconfig:"client_publish_debounce_interval" yaml:"client_publish_debounce_interval" toml:"client_publish_debounce_interval" doc:"Advertises a client-side publish debounce interval for stream and map subscriptions, e.g. <<50ms>>. Use whole milliseconds, up to 2147483647ms. Zero disables it."`
+
 	// HistoryMetaTTL is a time to live for history stream meta information. Must be
 	// much larger than HistoryTTL in common scenario. If zero, then we use global value
 	// set over default_history_meta_ttl on configuration top level.
@@ -151,9 +154,15 @@ type ChannelOptions struct {
 	// AllowedDeltaTypes is non-empty contains slice of allowed delta types for subscribers to use.
 	AllowedDeltaTypes []centrifuge.DeltaType `mapstructure:"allowed_delta_types" json:"allowed_delta_types" envconfig:"allowed_delta_types" yaml:"allowed_delta_types" toml:"allowed_delta_types" doc:"Delta types subscribers may request in this namespace, e.g. <<[\"fossil\"]>>. Empty disables delta compression."`
 
+	// KeepLatestPublication gives at-most-once stream subscriptions a local delta base.
+	KeepLatestPublication bool `mapstructure:"keep_latest_publication" json:"keep_latest_publication" envconfig:"keep_latest_publication" yaml:"keep_latest_publication" toml:"keep_latest_publication" doc:"Keeps the latest stream publication in node memory while local subscribers are active, so subscribers that negotiate Fossil delta compression can receive deltas without positioning or recovery. Default false. Requires a restart."`
+
 	// AllowTagsFilter enables tags filtering for channels in namespace. Clients can pass tags filter in subscribe request.
 	// When tags filter is set only messages with matching tags will be delivered to the client.
 	AllowTagsFilter bool `mapstructure:"allow_tags_filter" json:"allow_tags_filter" envconfig:"allow_tags_filter" yaml:"allow_tags_filter" toml:"allow_tags_filter" doc:"Allows clients to pass a tags filter on subscribe so only publications with matching tags are delivered to them."`
+
+	// AllowChannelCompaction allows clients to negotiate numeric channel IDs in subscription pushes.
+	AllowChannelCompaction bool `mapstructure:"allow_channel_compaction" json:"allow_channel_compaction" envconfig:"allow_channel_compaction" yaml:"allow_channel_compaction" toml:"allow_channel_compaction" doc:"Beta. Allows supporting SDKs to negotiate numeric channel IDs in subscription pushes. Defaults to false."`
 
 	PublicationGroupingDisabled bool `mapstructure:"publication_grouping_disabled" json:"publication_grouping_disabled" envconfig:"publication_grouping_disabled" yaml:"publication_grouping_disabled" toml:"publication_grouping_disabled" doc:"Send each publication to the broker separately."`
 

@@ -33,6 +33,7 @@ origins are listed in docs/legal/provenance.md. Among them:
   based on commit ae446d43faf0e6f34619e42c11935340257669a7 and includes
   Cedrazeka changes to metric label projection, namespace accounting,
   request coalescing, Redis replica reads, Redis Cluster subscriptions,
-  connection and channel batching, and grouped broker publications.
+  connection and channel batching, grouped broker publications, and the
+  ownership and invalidation of historyless stream delta bases.
   The original MIT license is in third_party/centrifuge/LICENSE.
 - protocol (Go module), Copyright (c) 2023 Centrifugal Labs LTD, MIT.

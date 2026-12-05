@@ -82,10 +82,16 @@ func (a *App) centrifugeNodeConfig() centrifuge.Config {
 	cfg.HistoryMaxPublicationLimit = appCfg.Client.HistoryMaxPublicationLimit
 	cfg.RecoveryMaxPublicationLimit = appCfg.Client.RecoveryMaxPublicationLimit
 	cfg.UseReadSingleFlight = appCfg.Singleflight.Enabled
-	if hasSharedPositionSync(appCfg.Channel) {
+	if hasSharedPositionSync(appCfg.Channel) || hasKeepLatestPublication(appCfg.Channel) {
 		cfg.GetChannelMediumOptions = func(channel string) centrifuge.ChannelMediumOptions {
-			chOpts, ok, err := cfgContainer.ChannelOptionsRef(channel)
-			return centrifuge.ChannelMediumOptions{SharedPositionSync: err == nil && ok && chOpts.SharedPositionSync}
+			opts, ok, err := cfgContainer.ChannelOptionsRef(channel)
+			if err != nil || !ok {
+				return centrifuge.ChannelMediumOptions{}
+			}
+			return centrifuge.ChannelMediumOptions{
+				SharedPositionSync:    opts.SharedPositionSync,
+				KeepLatestPublication: opts.KeepLatestPublication,
+			}
 		}
 	}
 	if hasChannelBatching(appCfg.Channel) {
@@ -171,6 +177,12 @@ func (a *App) centrifugeNodeConfig() centrifuge.Config {
 func hasSharedPositionSync(cfg configtypes.Channel) bool {
 	return cfg.WithoutNamespace.SharedPositionSync || slices.ContainsFunc(cfg.Namespaces, func(ns configtypes.ChannelNamespace) bool {
 		return ns.SharedPositionSync
+	})
+}
+
+func hasKeepLatestPublication(cfg configtypes.Channel) bool {
+	return cfg.WithoutNamespace.KeepLatestPublication || slices.ContainsFunc(cfg.Namespaces, func(ns configtypes.ChannelNamespace) bool {
+		return ns.KeepLatestPublication
 	})
 }
 

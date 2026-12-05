@@ -5,6 +5,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"slices"
 	"strconv"
@@ -391,6 +392,10 @@ func validateChannelOptions(c configtypes.ChannelOptions, globalHistoryMetaTTL c
 	}
 	if c.StateProxyEnabled && !c.Presence {
 		return errors.New("state_proxy_enabled requires presence")
+	}
+	if d := c.ClientPublishDebounceInterval.ToDuration(); d < 0 ||
+		d > math.MaxInt32*time.Millisecond || d%time.Millisecond != 0 {
+		return errors.New("client_publish_debounce_interval must be a whole number of milliseconds from 0 to 2147483647ms")
 	}
 	if err := validateSecondPrecisionDuration(c.HistoryTTL); err != nil {
 		return fmt.Errorf("in history_ttl: %v", err)

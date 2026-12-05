@@ -287,3 +287,35 @@ On the Redis profile, two dedicated Cedrazeka nodes share a prefix and enable co
 ### Phase 4.6 blocking and revocation
 
 CS-ACCESS-REVOKE-01 through -04 run on two dedicated Cedrazeka nodes per store. The Redis controller profile exercises process memory and Redis rules. The PostgreSQL profile exercises database rules. The scenarios check block/unblock and unrelated delivery, connection and subscription JWTs on admission and refresh, established clients, exact channel cutoffs, missing subjects, and the result of restarting both nodes. The dedicated targets keep these changes out of the default OSS comparisons. The expectations come from the pinned contract and client codes. [Scenarios](../../test/compat/scenarios/revocation_test.go) · [Sources](../research/source-register.md)
+
+### Phase 7.6 bandwidth controls
+
+`make compat-up PROFILE=m` starts the dedicated `sut-bandwidth` service alongside the usual memory fixtures. It uses `configs/m-bandwidth/config.json` and listens on `127.0.0.1:28012` by default. When running an isolated stack, include `sut-bandwidth` in the Compose startup and set `COMPAT_SUT_BANDWIDTH_URL` to its published HTTP endpoint.
+
+- CS-CHANNEL-COMPACTION-01 checks stream subscribe negotiation, positive numeric IDs, JSON identifier field presence, and publication delivery in JSON and Protobuf. Compatible and legacy clients share a channel. It also checks a disabled namespace, unsubscribe, a new subscription without an offer and negotiation after reconnect. The diff run compares a legacy publication push against the pinned OSS reference. The golden run asserts the same Cedrazeka behavior directly.
+- CS-CHANNEL-COMPACTION-02 uses the official Go SDK v0.13.0 in both encodings and checks delivery before and after resubscribe and a server-initiated reconnect. Both harness modes run the SDK assertions against `sut-bandwidth`. [Mounted compaction scenarios](../../test/compat/scenarios/channel_compaction_test.go)
+- `TestAppAtMostOnceFossil` and `TestAppAtMostOnceFossilReload` run with the app package on memory. The JSON and Protobuf fixtures exercise the negotiated full payload, Fossil patch reconstruction, unmarked and small-payload fallbacks, and a fresh base after reconnect. To repeat the two-node variant, start a disposable Redis server bound to loopback, set `CEDRAZEKA_TEST_REDIS_ADDR` to its address and run `go test -race -tags=integration ./internal/app -run '^TestAppAtMostOnceFossilRedis$' -count=1`. The two nodes share a per-run broker prefix. [Memory fixture](../../internal/app/bandwidth_delta_test.go) · [Redis fixture](../../internal/app/bandwidth_delta_integration_test.go)
+
+Run the compaction scenarios on the mounted memory profile with either harness mode.
+
+```sh
+make compat-up PROFILE=m
+COMPAT_PROFILE=m COMPAT_MODE=diff go -C test/compat test ./scenarios -count=1 -run '^TestCS_CHANNEL_COMPACTION_'
+COMPAT_PROFILE=m COMPAT_MODE=golden go -C test/compat test ./scenarios -count=1 -run '^TestCS_CHANNEL_COMPACTION_'
+make compat-down PROFILE=m
+```
+
+`TestAppPublishDebounceSubscribeResult` checks the interval for stream and map subscriptions and the default zero value when disabled. The optional JavaScript fixture mounts an app on loopback and runs both encodings against the published JavaScript SDK bundles. Use Node.js 22 or later. Run the following from the repository root to reproduce the acceptance checks against 5.6.0 and 5.8.0. These releases exercise the behavior before and after the SDK's disconnect cleanup fix in 5.7.3.
+
+```sh
+sdk_root=$(mktemp -d)
+for version in 5.6.0 5.8.0; do
+  mkdir "$sdk_root/$version"
+  npm pack --ignore-scripts --pack-destination "$sdk_root/$version" "centrifuge@$version"
+  tar -xzf "$sdk_root/$version/centrifuge-$version.tgz" -C "$sdk_root/$version"
+  TEST_CENTRIFUGE_JS_PACKAGE="$sdk_root/$version/package" \
+    go test ./internal/app -count=1 -run '^TestAppPublishDebounce'
+done
+```
+
+[Operator settings and verification matrix](../operations/bandwidth-controls.md) · [Go fixture launcher](../../internal/app/publish_debounce_test.go) · [JavaScript assertions](../../test/compat/javascript/publish-debounce.cjs)

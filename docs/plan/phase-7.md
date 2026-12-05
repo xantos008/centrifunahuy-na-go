@@ -47,7 +47,7 @@ Record which connection and channel counts the test host sustains. SPEC stages l
 ## Open questions
 
 - **PRO-OQ-03 / PRO-40.02.** Cedrazeka uses `controller.postgres.replica_dsn` for standby polling. PRO v6.8.0 documents the behavior. Its configuration spelling is unverified at the pinned baseline. See the [7.4 addendum](#controller-read-replica-configuration-addendum).
-- **PRO-OQ-06 and PRO-OQ-07 / PRO-23.01–03.** Confirm the debounce field, compaction negotiation and JSON/protobuf representation, and the delta representation and full-payload fallback against the pinned public protocol and SDK. Record which transports and SDK versions have evidence.
+- **PRO-OQ-06 and PRO-OQ-07 / PRO-23.01–03.** Resolved for WebSocket JSON and Protobuf, with the tested SDK versions and full-payload fallback in [step 7.6](#step-76-results).
 - **PRO-OQ-08 and PRO-OQ-20 / PRO-34.** The inventory records ambiguous runtime settings. Verify existing OSS WebSocket buffer settings before attributing them to Phase 7, and retain the documented scope for the queue options.
 - Confirm each eligible PostgreSQL replica read, lag or outage fallback, and metric dimension with pinned public sources. Record the dependencies of PRO-41 that require Phase 8 storage consumers. Resolve any documented configuration tension between unbounded sentinels and mandatory resource limits before accepting the affected path.
 
@@ -351,3 +351,56 @@ go test -json -count=1 -timeout=15m -run "$pattern" ./scenarios/
 The root package tests, affected-package race tests, vet, integration-tagged changed-line lint, license verification and vulnerability scans passed. The channel-pattern fuzzer completed 975,419 executions over 30 seconds. The selected mounted writer and channel cases also passed repeated race runs.
 
 Step 7.5 passed local acceptance on 2026-12-05. The final library inventory matched all 1,531 baseline entries byte for byte, including 1,526 passes and five expected skips. The last-writer timer cancellation and byte-budget reclamation regressions run as subtests. The 302-file library snapshot retained SHA-256 manifest digest `849731fa8c4e3652df928bc1c43140e1e27983706354ed8006f30c5f95dec942` across the run. [Library baseline](../testing/baseline-library-tests.md)
+
+## Step 7.6 results
+
+The three namespace settings default to off. Operators can enable them independently. The [operator guide](../operations/bandwidth-controls.md) documents negotiation, rollout, SDK limitations and full-message fallback.
+
+The at-most-once Fossil tests reconstruct the exact bytes on memory and across two Redis-backed nodes. They cover first delivery, a legacy subscriber alongside a delta subscriber, interleaved channels and keys, unmarked publications, reconnect and fallback. The channel medium owns its stream base, including when a publisher reuses a byte slice. The map path keeps independent key state. [Mounted wire tests](../../internal/app/bandwidth_delta_test.go) · [Cross-node Redis test](../../internal/app/bandwidth_delta_integration_test.go) · [Channel medium regression](../../third_party/centrifuge/channel_medium_test.go)
+
+The compaction scenarios exercise WebSocket JSON and Protobuf with the public schema and the Go v0.13.0 SDK. Both wire and SDK tests passed three times in each mode on the opt-in memory fixture. The legacy wire comparison used the pinned OSS v6.10.3 server. The JavaScript 5.5.0 SDK also received the correct channel on initial subscribe, resubscribe and reconnect in both encodings. [Compaction scenarios](../../test/compat/scenarios/channel_compaction_test.go)
+
+The debounce scenarios check the advertised interval with WebSocket JSON and Protobuf and exercise the real JavaScript SDKs 5.6.0 and 5.8.0. They verify the leading publish, trailing update, per-key map behavior and direct publish bypass. [Mounted debounce tests](../../internal/app/publish_debounce_test.go) · [JavaScript SDK fixture](../../test/compat/javascript/publish-debounce.cjs)
+
+### Wire bytes and CPU per delivered publication
+
+The benchmark publishes to one live subscriber on a loopback WebSocket without TLS, per-message compression, or history. Measurements start after the handshake, subscription and initial full publication. The 39-byte channel name stays constant. Two valid JSON strings of equal size alternate. They differ in one byte in the ordinary runs. The fallback run replaces every character between the quotes, offers Fossil, and checks that a full message is sent. The receiver reads complete frames and counts bytes below WebSocket framing. CPU includes the server and receiver in one process, excluding timed client protocol decoding and patch reconstruction. [Benchmark source](../../internal/app/bandwidth_bench_test.go)
+
+Apple M3 Pro, Go 1.27.4 darwin/arm64, four logical CPUs. Three paired trials alternate baseline and candidate order, with 1,200 publications per cell in each trial. The baseline uses `7b8037c` with the same benchmark harness. The wire table gives mean bytes per delivered update, with identical values in all three trials. The CPU table gives the median of the three per-operation process CPU measurements and their minimum–maximum in µs.
+
+**Wire bytes per update**
+
+| Encoding | Payload (B) | 7.5 default | 7.6 default | Compact | Fossil | Both | Fossil fallback |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| JSON | 64 | 146 | 146 | 100 | 128 | 83 | 150 |
+| JSON | 1024 | 1106 | 1106 | 1062 | 129.5 | 84.5 | 1110 |
+| JSON | 16384 | 16466 | 16466 | 16422 | 141.5 | 95.5 | 16470 |
+| Protobuf | 64 | 114 | 114 | 75 | 82 | 43 | 114 |
+| Protobuf | 1024 | 1080 | 1080 | 1041 | 83.5 | 44.5 | 1080 |
+| Protobuf | 16384 | 16444 | 16444 | 16405 | 94.5 | 55.5 | 16444 |
+
+**Process CPU, µs per update**
+
+| Encoding | Payload (B) | 7.5 default | 7.6 default | Compact | Fossil | Both | Fossil fallback |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| JSON | 64 | 30.8 [30.0–36.9] | 33.6 [30.7–34.8] | 30.2 [29.8–31.6] | 31.5 [30.1–34.9] | 32.0 [31.4–32.1] | 30.3 [30.3–30.8] |
+| JSON | 1024 | 35.0 [30.8–38.4] | 29.9 [28.8–30.1] | 30.5 [30.3–34.6] | 33.4 [31.7–35.6] | 32.5 [31.1–36.7] | 34.8 [32.7–36.1] |
+| JSON | 16384 | 50.0 [46.9–52.4] | 49.4 [48.8–50.5] | 52.1 [49.1–55.3] | 182.3 [179.2–183.7] | 185.7 [181.7–186.1] | 151.5 [145.6–160.1] |
+| Protobuf | 64 | 29.8 [26.1–30.2] | 30.6 [29.8–32.4] | 32.5 [30.3–40.6] | 29.9 [28.9–35.4] | 30.7 [30.2–31.5] | 31.8 [31.7–34.9] |
+| Protobuf | 1024 | 31.8 [30.3–33.2] | 30.9 [30.5–33.2] | 30.9 [29.6–31.0] | 31.8 [31.8–34.5] | 32.7 [30.3–32.8] | 34.0 [33.9–34.0] |
+| Protobuf | 16384 | 52.7 [50.7–55.6] | 53.7 [51.2–59.8] | 52.0 [52.0–67.7] | 159.5 [158.0–167.0] | 157.7 [154.8–163.9] | 114.8 [114.7–128.9] |
+
+
+For a 16 KiB JSON update with a one-byte edit, combining the two options reduced the mean wire size from 16,466 B to 95.5 B. A disjoint replacement cost 16,470 B with Fossil, and the sender still paid the CPU cost of trying the patch. Compaction alone saved 44 B on the 1 and 16 KiB JSON payloads for this particular channel name.
+
+```sh
+go test ./internal/app -run '^$' -bench '^BenchmarkBandwidth$' -benchtime=1200x -cpu=4 -count=3
+```
+
+### Verification
+
+The Linux arm64 binary had SHA-256 `b51a9cf4d29666baac49f85ea19f0a31c62d5df1f5a534f222126357771eb5c1`. The compatibility runner checked the pinned OSS reference and backend isolation. All 107 applicable scenarios passed in differential mode and again in golden mode. Per-mode totals were memory 33, Redis 22, Redis list history 4, Redis Cluster 9, sharded Pub/Sub 8, NATS 9 and PostgreSQL 22. The opt-in bandwidth contracts were checked separately against the public protocol and SDKs.
+
+The server passed `go test ./... -count=1`, vet, race tests for the four affected server packages, `make lint`, `make licenses-check` and `make vuln`. The channel-pattern and named-engine config fuzzers completed 115,571 and 87,141 executions in 30 seconds each. The compatibility module passed lint, vet and govulncheck. The new Go review helpers identified optional integration test skips, replacement of individual assertions by a table of expected bases, and three pre-existing log-and-return sites in the reload entry point. The isolated Redis and SDK tests ran with their dependencies present. The map/stream table also checks buffer reuse and base invalidation.
+
+Step 7.6 passed local acceptance on 2026-12-05. The isolated Linux library suite matched all 1,531 baseline entries byte for byte, including 1,526 passes and five expected skips. The final stream/map base table, including an injected broadcast failure, passed three additional race-enabled runs. [Library baseline](../testing/baseline-library-tests.md)

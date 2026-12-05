@@ -20,7 +20,11 @@ func applyNamespaceSubscribeOptions(options *centrifuge.SubscribeOptions, chOpts
 	}
 	options.HistoryMetaTTL = chOpts.HistoryMetaTTL.ToDuration()
 	options.RecoveryMaxPublicationLimit = chOpts.RecoveryMaxPublicationLimit
+	if subType == centrifuge.SubscriptionTypeStream || subType == centrifuge.SubscriptionTypeMap {
+		options.ClientPublishDebounceInterval = chOpts.ClientPublishDebounceInterval.ToDuration()
+	}
 	options.MapRemoveClientOnUnsubscribe = chOpts.Map.RemoveClientOnUnsubscribe
+	options.AllowChannelCompaction = chOpts.AllowChannelCompaction
 	if chOpts.MapClientsPresenceChannelPrefix != "" {
 		options.MapClientPresenceChannel = chOpts.MapClientsPresenceChannelPrefix + channel
 	}

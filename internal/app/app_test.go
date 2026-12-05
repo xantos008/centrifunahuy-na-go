@@ -33,7 +33,7 @@ const testConfig = `{
 	"usage_stats": {"disabled": true}
 }`
 
-func writeConfig(t *testing.T, content string) string {
+func writeConfig(t testing.TB, content string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "config.json")
 	require.NoError(t, os.WriteFile(path, []byte(content), 0600))
@@ -41,7 +41,7 @@ func writeConfig(t *testing.T, content string) string {
 }
 
 // newTestApp builds an App from configJSON.
-func newTestApp(t *testing.T, configJSON string, extensions ...Extension) (*App, error) {
+func newTestApp(t testing.TB, configJSON string, extensions ...Extension) (*App, error) {
 	t.Helper()
 	t.Setenv("CENTRIFUGO_HTTP_SERVER_PORT", "0")
 	opts := Options{Extensions: extensions}
@@ -360,7 +360,7 @@ func TestAppServe(t *testing.T) {
 	a.Close()
 }
 
-func httpAddr(t *testing.T, a *App) string {
+func httpAddr(t testing.TB, a *App) string {
 	t.Helper()
 	addrs := a.Addrs()
 	require.NotEmpty(t, addrs)

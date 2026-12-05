@@ -1,3 +1,5 @@
+// Modified by the Cedrazeka authors, 2026. See NOTICE.
+
 package centrifuge
 
 import (
@@ -266,60 +268,45 @@ func TestChannelMediumPositionSyncMapMismatch(t *testing.T) {
 
 func TestChannelMediumNoLocalPrevPubForMapSubs(t *testing.T) {
 	t.Parallel()
-	// Test that channel medium does NOT provide localPrevPub for map publications
-	// (pub.Key != ""). Map keys are independent streams — a single latestPublication
-	// can't serve as a correct delta base across different keys. Only non-map
-	// publications get medium-level localPrevPub tracking.
-	type broadcastEvent struct {
-		pub          *Publication
-		localPrevPub *Publication
+	for _, tc := range []struct {
+		name  string
+		isMap bool
+		want  [][]byte
+	}{
+		{"map", true, [][]byte{nil, nil, nil, nil, nil, nil}},
+		{"stream", false, [][]byte{nil, []byte("first"), []byte("second"), []byte("third"), nil, nil}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var bases [][]byte
+			medium := setupChannelMedium(t, ChannelMediumOptions{KeepLatestPublication: true}, &mockNode{
+				handlePublicationFunc: func(_ string, _ StreamPosition, pub, _, localPrev *Publication) error {
+					if pub.Offset == math.MaxUint64 {
+						return nil
+					}
+					var base []byte
+					if localPrev != nil {
+						require.NotEmpty(t, localPrev.Data)
+						base = localPrev.Data
+					}
+					bases = append(bases, base)
+					if string(pub.Data) == "fifth" {
+						return errors.New("broadcast failed")
+					}
+					return nil
+				},
+			})
+			medium.isMap = tc.isMap
+			for i, data := range []string{"first", "second", "third", "fourth", "fifth", "sixth"} {
+				if i == 4 {
+					medium.broadcastInsufficientState()
+				}
+				pub := &Publication{Key: []string{"a", "a", "b", "", "", ""}[i], Data: []byte(data)}
+				medium.broadcastPublication(pub, StreamPosition{}, true, nil)
+				clear(pub.Data)
+			}
+			require.Equal(t, tc.want, bases)
+		})
 	}
-
-	var mu sync.Mutex
-	var events []broadcastEvent
-
-	options := ChannelMediumOptions{
-		KeepLatestPublication: true,
-	}
-	medium := setupChannelMedium(t, options, &mockNode{
-		handlePublicationFunc: func(channel string, sp StreamPosition, pub, prevPub, localPrevPub *Publication) error {
-			mu.Lock()
-			events = append(events, broadcastEvent{pub: pub, localPrevPub: localPrevPub})
-			mu.Unlock()
-			return nil
-		},
-	})
-
-	// Map publications always get nil localPrevPub.
-	pubA1 := &Publication{Data: []byte("a1"), Key: "a"}
-	medium.broadcastPublication(pubA1, StreamPosition{Offset: 1}, true, nil)
-	pubA2 := &Publication{Data: []byte("a2"), Key: "a"}
-	medium.broadcastPublication(pubA2, StreamPosition{Offset: 2}, true, nil)
-	pubB1 := &Publication{Data: []byte("b1"), Key: "b"}
-	medium.broadcastPublication(pubB1, StreamPosition{Offset: 3}, true, nil)
-
-	mu.Lock()
-	require.Len(t, events, 3)
-	require.Nil(t, events[0].localPrevPub, "map pub must not get localPrevPub")
-	require.Nil(t, events[1].localPrevPub, "map pub same key must not get localPrevPub")
-	require.Nil(t, events[2].localPrevPub, "map pub different key must not get localPrevPub")
-	mu.Unlock()
-
-	// Map publications must not pollute latestPublication used by non-map pubs.
-	pubNoKey1 := &Publication{Data: []byte("nokey1")}
-	medium.broadcastPublication(pubNoKey1, StreamPosition{Offset: 4}, true, nil)
-	mu.Lock()
-	require.Len(t, events, 4)
-	require.Nil(t, events[3].localPrevPub, "first non-map pub should have nil localPrevPub")
-	mu.Unlock()
-
-	pubNoKey2 := &Publication{Data: []byte("nokey2")}
-	medium.broadcastPublication(pubNoKey2, StreamPosition{Offset: 5}, true, nil)
-	mu.Lock()
-	require.Len(t, events, 5)
-	require.NotNil(t, events[4].localPrevPub)
-	require.Equal(t, []byte("nokey1"), events[4].localPrevPub.Data)
-	mu.Unlock()
 }
 
 // TestPublicationQueueCloseAndClosed covers the queue lifecycle helpers used by
