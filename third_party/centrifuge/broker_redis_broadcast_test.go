@@ -312,6 +312,12 @@ func testRedisBroadcastRequests(t *testing.T, tt historyRedisTest) {
 		testRedisStreamBroadcastResults(t, node, recorder)
 		recorder.take() // Exclude the history reads from the next test's publish requests.
 	})
+	t.Run("history_results_resp2", func(t *testing.T) {
+		resp2 := config
+		resp2.ForceRESP2 = true
+		node, recorder := newRedisBroadcastRecorder(t, resp2)
+		testRedisStreamBroadcastResults(t, node, recorder)
+	})
 	t.Run("history_wire_layout", func(t *testing.T) {
 		testRedisHistoryBroadcastWireLayout(t, node, recorder)
 	})
@@ -491,7 +497,10 @@ func testRedisStreamBroadcastResults(t *testing.T, node *Node, recorder *redisBr
 	const last = "last-stream"
 	history := PublishOptions{HistorySize: 8, HistoryTTL: time.Minute}
 	broker := node.getBroker(first).(*RedisBroker)
-	seed, err := broker.Publish(first, []byte("before broadcast"), history)
+	seedOptions := history
+	seedOptions.IdempotencyKey = "before-broadcast"
+	seedOptions.Version = 2
+	seed, err := broker.Publish(first, []byte("before broadcast"), seedOptions)
 	require.NoError(t, err)
 	brokenSeed, err := broker.Publish(broken, []byte("before corruption"), history)
 	require.NoError(t, err)
@@ -500,25 +509,51 @@ func testRedisStreamBroadcastResults(t *testing.T, node *Node, recorder *redisBr
 	require.NoError(t, recorder.Do(t.Context(), recorder.B().Set().Key(streamKey).Value("wrong type").Build()).Error())
 	recorder.take()
 
+	stale := history
+	stale.Version = 1
 	sink := redisBroadcastSubscriber(t, node, first, broken, last)
 	items := []BrokerPublication{
 		{Channel: first, Data: []byte("first after seed"), Options: history},
+		{Channel: first, Data: []byte("cached"), Options: seedOptions},
 		{Channel: broken, Data: []byte("fails after incrementing history position"), Options: history},
+		{Channel: first, Data: []byte("stale version"), Options: stale},
 		{Channel: last, Data: []byte("other channel"), Options: history},
 		{Channel: first, Data: []byte("second after seed"), Options: history},
 	}
 	results := node.PublishBroadcast(items)
 	require.Len(t, results, len(items))
-	require.NoError(t, results[0].Err)
-	require.ErrorContains(t, results[1].Err, "WRONGTYPE")
-	require.NoError(t, results[2].Err)
-	require.NoError(t, results[3].Err)
-	require.Equal(t, StreamPosition{Offset: 2, Epoch: seed.Epoch}, results[0].Result.StreamPosition)
-	require.EqualValues(t, 1, results[2].Result.Offset)
-	require.NotEmpty(t, results[2].Result.Epoch)
-	require.Equal(t, StreamPosition{Offset: 3, Epoch: seed.Epoch}, results[3].Result.StreamPosition)
+	want := []struct {
+		offset     uint64
+		epoch      string
+		reason     SuppressReason
+		redisError string
+	}{
+		{offset: 2, epoch: seed.Epoch},
+		{offset: 1, epoch: seed.Epoch, reason: SuppressReasonIdempotency},
+		{redisError: "WRONGTYPE"},
+		{offset: 2, epoch: seed.Epoch, reason: SuppressReasonVersion},
+		{offset: 1},
+		{offset: 3, epoch: seed.Epoch},
+	}
+	for i, expected := range want {
+		outcome := results[i]
+		if expected.redisError != "" {
+			require.ErrorContains(t, outcome.Err, expected.redisError, "publication %d", i)
+			require.Equal(t, PublishResult{}, outcome.Result, "publication %d", i)
+			continue
+		}
+		require.NoError(t, outcome.Err, "publication %d", i)
+		require.Equal(t, expected.offset, outcome.Result.Offset, "publication %d", i)
+		if expected.epoch != "" {
+			require.Equal(t, expected.epoch, outcome.Result.Epoch, "publication %d", i)
+		} else {
+			require.NotEmpty(t, outcome.Result.Epoch, "publication %d", i)
+		}
+		require.Equal(t, expected.reason != "", outcome.Result.Suppressed, "publication %d", i)
+		require.Equal(t, expected.reason, outcome.Result.SuppressReason, "publication %d", i)
+	}
 	requireRedisBroadcastRequests(t, recorder, []int{1})
-	requireRedisBroadcastDelivery(t, sink, items, results, []int{0, 2, 3})
+	requireRedisBroadcastDelivery(t, sink, items, results, []int{0, 4, 5})
 
 	// The malformed stream fails XADD after advancing its position. A replay
 	// of either the failed item or the whole group would advance it again.
@@ -527,15 +562,15 @@ func testRedisStreamBroadcastResults(t *testing.T, node *Node, recorder *redisBr
 	require.Equal(t, StreamPosition{Offset: 2, Epoch: brokenSeed.Epoch}, stored.StreamPosition)
 	stored, err = node.History(first, WithLimit(-1), WithSince(&seed.StreamPosition))
 	require.NoError(t, err)
-	require.Equal(t, results[3].Result.StreamPosition, stored.StreamPosition)
+	require.Equal(t, results[5].Result.StreamPosition, stored.StreamPosition)
 	require.Len(t, stored.Publications, 2)
 	require.Equal(t, items[0].Data, stored.Publications[0].Data)
-	require.Equal(t, items[3].Data, stored.Publications[1].Data)
+	require.Equal(t, items[5].Data, stored.Publications[1].Data)
 	stored, err = node.History(last, WithLimit(-1))
 	require.NoError(t, err)
-	require.Equal(t, results[2].Result.StreamPosition, stored.StreamPosition)
+	require.Equal(t, results[4].Result.StreamPosition, stored.StreamPosition)
 	require.Len(t, stored.Publications, 1)
-	require.Equal(t, items[2].Data, stored.Publications[0].Data)
+	require.Equal(t, items[4].Data, stored.Publications[0].Data)
 }
 
 func testRedisStreamBroadcastLostReply(t *testing.T, node *Node, recorder *redisBroadcastRecorder) {

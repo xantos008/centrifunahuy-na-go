@@ -148,3 +148,61 @@ done
 ```
 
 [Measured CPU, allocations and latency](../../docs/plan/phase-7.md#redis-broadcast-encoding-and-api-replies)
+
+## Redis history broadcast timing
+
+The [optional timing patch](redis-broadcast/history-timing.patch) measures each Rueidis `Do().ToArray()` separately and returns the spans with the HTTP reply. The patch also extends the existing runner and driver to collect per-request timings and pre/post Redis command counters for both arms. The normal arm uses the original server and the same extended driver. Apply the patch only in a disposable source tree at `c41bb7d` or its merge `243b76e`.
+
+With native Redis 8.4.0 first on `PATH` and Go 1.27.4, run these commands from the repository root.
+
+```sh
+timing_tools="$PWD/misc/benchmarking/redis-broadcast"
+timing_dir=$(mktemp -d)
+mkdir "$timing_dir/source"
+git archive 243b76e | tar -xf - -C "$timing_dir/source"
+(
+  cd "$timing_dir/source"
+  export CGO_ENABLED=0
+  go build -buildvcs=false -o "$timing_dir/normal" .
+  git apply --unidiff-zero "$timing_tools/history-timing.patch"
+  go build -buildvcs=false -o "$timing_dir/spans" .
+  go build -buildvcs=false -o "$timing_dir/driver" misc/benchmarking/redis-broadcast/main.go
+  python3 misc/benchmarking/redis-broadcast/run.py \
+    --out "$timing_dir/trials" --driver "$timing_dir/driver" \
+    --workload 256-history --blocks 4 --warm 2 --seconds 6 \
+    "normal=$timing_dir/normal" "spans=$timing_dir/spans"
+)
+python3 "$timing_tools/history-timing.py" "$timing_dir/trials" > "$timing_dir/history-timing.csv"
+```
+
+The driver measures HTTP from immediately before sending through reading and closing the response body. The eight Redis spans begin after building each EVAL command and end when Rueidis returns the decoded outer array. The seven gaps include processing the previous reply and preparing the next command. The first and last handler spans cover entry to the first call and the last call through response encoding. The remaining HTTP time includes transport, middleware, writing the encoded body, and sending the timing header. The instrumented round-trip sum and gaps are calculated for each broadcast before computing their trial statistics.
+
+The 256-byte history workload offers 30,000 destinations per second with zero subscribers. Each of the eight timed trials verified 180 successful broadcasts and 180,000 destinations with no drops or errors, including the validation of each stream position. The command counter deltas exclude the 60 warm-up broadcasts. Each trial recorded exactly 1,440 EVAL calls, 180,000 XADD calls, and zero failed or rejected EVAL calls or EVALSHA calls. Each instrumented broadcast made seven calls covering 128 destinations and one covering 104.
+
+The CSV keeps per-trial wall-time sums in nanoseconds and Redis's aggregate EVAL execution time in microseconds. The EVAL total already includes nested commands. Comparing the EVAL mean with the mean summed Rueidis spans leaves time for queueing, RESP serialization and decoding, loopback transport, and Redis work outside the command timer. The `normal` rows have empty group timing fields.
+
+In the four measured instrumented trials, summed round trips averaged 8.421 ms of the 9.569 ms mean HTTP latency. This includes 6.611 ms of EVAL execution and 1.810 ms outside the Redis command timer. The seven gaps averaged 0.357 ms per request. Pooled HTTP p50 was 9.309 ms with timing enabled and 9.274 ms in the normal arm. The paired p50 changes ranged from −2.05% to +1.89%. [Per-trial measurements](results/publishing-history-timing-redis-arm64.csv)
+
+## Concurrent Redis PING during history broadcasts
+
+Run the two-arm acceptance comparison from the repository root with native Redis 8.4.0 on `PATH` and Go 1.27.4. The optional [probe patch](redis-broadcast/contention-probe.patch) adds the same independent PING workload used during the four-arm experiment.
+
+```sh
+probe_tools="$PWD/misc/benchmarking/redis-broadcast"
+probe_dir=$(mktemp -d)
+mkdir "$probe_dir/base"
+git archive 243b76e | tar -xf - -C "$probe_dir/base"
+CGO_ENABLED=0 go build -buildvcs=false -o "$probe_dir/candidate" .
+(
+  cd "$probe_dir/base"
+  CGO_ENABLED=0 go build -buildvcs=false -o "$probe_dir/base-server" .
+  git apply --unidiff-zero "$probe_tools/contention-probe.patch"
+  CGO_ENABLED=0 go build -buildvcs=false -o "$probe_dir/driver" misc/benchmarking/redis-broadcast/main.go
+  python3 misc/benchmarking/redis-broadcast/run.py \
+    --out "$probe_dir/trials" --driver "$probe_dir/driver" \
+    --workload 256-history --blocks 8 --warm 2 --seconds 6 \
+    "main=$probe_dir/base-server" "candidate=$probe_dir/candidate"
+)
+```
+
+The probe uses a separate persistent Redis connection at 200 PINGs/s. It records each scheduled slot in the driver's six-second measurement window, including missed sends and errors. The RTT percentile measures send to reply. The scheduled percentile also includes delay before sending. The throughput and acknowledgement counts include draining broadcasts issued during the window. [Per-trial results and interpretation](../../docs/plan/phase-7.md#timing-standalone-redis-history-broadcasts)

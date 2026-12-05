@@ -251,9 +251,19 @@ func (e *redisBroadcastEncoder) marshal(data []byte, opts PublishOptions, millis
 }
 
 type redisHistoryScratch struct {
+	epochs  string
 	keys    [historyKeysPerItem]string
 	args    [historyArgsPerItem]string
 	encoder redisBroadcastEncoder
+}
+
+func (s *redisHistoryScratch) nextEpoch() string {
+	if s == nil || len(s.epochs) == 0 {
+		return epoch.Generate()
+	}
+	value := s.epochs[:epoch.Size]
+	s.epochs = s.epochs[epoch.Size:]
+	return value
 }
 
 func (b *RedisBroker) prepareRedisPublication(shard *RedisShard, ch string, data []byte, opts PublishOptions, scratch *redisHistoryScratch) (redisPublication, error) {
@@ -359,7 +369,7 @@ func (b *RedisBroker) prepareRedisPublication(shard *RedisShard, ch string, data
 			strconv.Itoa(int(opts.HistoryTTL.Seconds())),
 			publishChannelStr,
 			strconv.Itoa(historyMetaTTLSeconds),
-			epoch.Generate(),
+			scratch.nextEpoch(),
 			publishCommand,
 			resultExpire,
 			useDelta,

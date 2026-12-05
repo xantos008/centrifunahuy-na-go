@@ -1,0 +1,165 @@
+--- a/internal/api/api.go
++++ b/internal/api/api.go
+@@ -380 +380,6 @@
+-		outcomes := h.node.PublishBroadcast(items)
++		var outcomes []centrifuge.BrokerPublicationResult
++		if sample, ok := ctx.Value(diagnosticContextKey{}).(*centrifuge.DiagnosticBroadcastSample); ok {
++			outcomes = h.node.DiagnosticPublishBroadcast(items, sample)
++		} else {
++			outcomes = h.node.PublishBroadcast(items)
++		}
+--- a/internal/api/handler_gen.go
++++ b/internal/api/handler_gen.go
+@@ -6,0 +7,6 @@
++	"context"
++	"strconv"
++	"time"
++
++	"github.com/centrifugal/centrifuge"
++
+@@ -85,0 +92,2 @@
++type diagnosticContextKey struct{}
++
+@@ -86,0 +95 @@
++	handlerStart := time.Now()
+@@ -101 +110,3 @@
+-	resp := s.api.Broadcast(r.Context(), req)
++	var sample centrifuge.DiagnosticBroadcastSample
++	ctx := context.WithValue(r.Context(), diagnosticContextKey{}, &sample)
++	resp := s.api.Broadcast(ctx, req)
+@@ -123,0 +135,17 @@
++	encoded := time.Now()
++	if sample.Count == len(sample.Groups) {
++		// Count and then each group's cardinality, pre-call gap and call round-trip.
++		encodedSamples := make([]byte, 0, 256)
++		encodedSamples = strconv.AppendInt(encodedSamples, int64(sample.Count), 10)
++		previous := handlerStart
++		for _, group := range sample.Groups {
++			for _, value := range []int64{int64(group.Destinations), group.Started.Sub(previous).Nanoseconds(), group.Finished.Sub(group.Started).Nanoseconds()} {
++				encodedSamples = append(encodedSamples, ',')
++				encodedSamples = strconv.AppendInt(encodedSamples, value, 10)
++			}
++			previous = group.Finished
++		}
++		encodedSamples = append(encodedSamples, ',')
++		encodedSamples = strconv.AppendInt(encodedSamples, encoded.Sub(previous).Nanoseconds(), 10)
++		w.Header().Set("X-Diagnostic-Groups", string(encodedSamples))
++	}
+--- a/third_party/centrifuge/publication_grouping.go
++++ b/third_party/centrifuge/publication_grouping.go
+@@ -170 +170 @@
+-	n.publishRun(batch.items, batch.results, false)
++	n.publishRun(batch.items, batch.results, false, nil)
+@@ -178 +178 @@
+-	return n.publishMany(items, false)
++	return n.publishMany(items, false, nil)
+@@ -184,4 +184,18 @@
+-	return n.publishMany(items, true)
+-}
+-
+-func (n *Node) publishMany(items []BrokerPublication, broadcast bool) []BrokerPublicationResult {
++	return n.publishMany(items, true, nil)
++}
++
++type DiagnosticGroupSample struct {
++	Started, Finished time.Time
++	Destinations      int
++}
++
++type DiagnosticBroadcastSample struct {
++	Groups [8]DiagnosticGroupSample
++	Count  int
++}
++
++func (n *Node) DiagnosticPublishBroadcast(items []BrokerPublication, sample *DiagnosticBroadcastSample) []BrokerPublicationResult {
++	return n.publishMany(items, true, sample)
++}
++
++func (n *Node) publishMany(items []BrokerPublication, broadcast bool, sample *DiagnosticBroadcastSample) []BrokerPublicationResult {
+@@ -210 +224 @@
+-				n.publishRun(items[start:i], results[start:i], broadcast)
++				n.publishRun(items[start:i], results[start:i], broadcast, sample)
+@@ -216 +230 @@
+-	n.publishRun(items[start:], results[start:], broadcast)
++	n.publishRun(items[start:], results[start:], broadcast, sample)
+@@ -223 +237 @@
+-func (n *Node) publishRun(items []BrokerPublication, results []BrokerPublicationResult, broadcast bool) {
++func (n *Node) publishRun(items []BrokerPublication, results []BrokerPublicationResult, broadcast bool, sample *DiagnosticBroadcastSample) {
+@@ -255 +269 @@
+-			redis.publishHistoryBroadcast(items[:end], results[:end])
++			redis.publishHistoryBroadcast(items[:end], results[:end], sample)
+--- a/third_party/centrifuge/broker_redis_history_broadcast.go
++++ b/third_party/centrifuge/broker_redis_history_broadcast.go
+@@ -11,0 +12 @@
++	"time"
+@@ -53 +54 @@
+-func (b *RedisBroker) publishHistoryBroadcast(items []BrokerPublication, results []BrokerPublicationResult) {
++func (b *RedisBroker) publishHistoryBroadcast(items []BrokerPublication, results []BrokerPublicationResult, sample *DiagnosticBroadcastSample) {
+@@ -62 +63 @@
+-			sendRedisHistoryBroadcast(shard.client, keys, args, results[start:start+n])
++			sendRedisHistoryBroadcast(shard.client, keys, args, results[start:start+n], sample)
+@@ -118 +119 @@
+-func sendRedisHistoryBroadcast(client rueidis.Client, keys, args []string, results []BrokerPublicationResult) {
++func sendRedisHistoryBroadcast(client rueidis.Client, keys, args []string, results []BrokerPublicationResult, sample *DiagnosticBroadcastSample) {
+@@ -121,0 +123 @@
++		started := time.Now()
+@@ -122,0 +125,7 @@
++		finished := time.Now()
++		if sample != nil {
++			if sample.Count < len(sample.Groups) {
++				sample.Groups[sample.Count] = DiagnosticGroupSample{Started: started, Finished: finished, Destinations: len(results)}
++			}
++			sample.Count++
++		}
+--- a/misc/benchmarking/redis-broadcast/main.go
++++ b/misc/benchmarking/redis-broadcast/main.go
+@@ -46,0 +47 @@
++	diagnostic     string
+@@ -105 +106 @@
+-	sample := requestSample{finished: finish, rtt: finish.Sub(start), scheduled: finish.Sub(due), err: errors.Join(readErr, closeErr)}
++	sample := requestSample{diagnostic: resp.Header.Get("X-Diagnostic-Groups"), finished: finish, rtt: finish.Sub(start), scheduled: finish.Sub(due), err: errors.Join(readErr, closeErr)}
+@@ -273,0 +275,3 @@
++	if err := redisDiagnostic(ctx, "before"); err != nil {
++		return stats, err
++	}
+@@ -289,0 +294,6 @@
++	if err := redisDiagnostic(ctx, "after"); err != nil {
++		return stats, err
++	}
++	if err := writeDiagnosticSamples(samples); err != nil {
++		return stats, err
++	}
+@@ -323,0 +334,26 @@
++}
++
++func redisDiagnostic(ctx context.Context, phase string) error {
++	redisPort := os.Getenv("BENCHMARK_DIAGNOSTIC_REDIS")
++	prefix := os.Getenv("BENCHMARK_DIAGNOSTIC_PREFIX")
++	out, err := exec.CommandContext(ctx, "redis-cli", "-h", "127.0.0.1", "-p", redisPort, "INFO", "commandstats").Output()
++	if err != nil {
++		return fmt.Errorf("read Redis %s counters: %w", phase, err)
++	}
++	return os.WriteFile(prefix+"."+phase+".redis-info.txt", out, 0600)
++}
++
++func writeDiagnosticSamples(samples []requestSample) error {
++	output := make([]byte, 0, len(samples)*200)
++	for _, sample := range samples {
++		if sample.err != nil {
++			continue
++		}
++		output = strconv.AppendInt(output, sample.rtt.Nanoseconds(), 10)
++		if sample.diagnostic != "" {
++			output = append(output, ',')
++			output = append(output, sample.diagnostic...)
++		}
++		output = append(output, '\n')
++	}
++	return os.WriteFile(os.Getenv("BENCHMARK_DIAGNOSTIC_PREFIX")+".samples.csv", output, 0600)
+--- a/misc/benchmarking/redis-broadcast/run.py
++++ b/misc/benchmarking/redis-broadcast/run.py
+@@ -187 +187,3 @@
+-                                command, env=driver_env, text=True, timeout=args.warm + args.seconds + 20,
++                                command, env=dict(driver_env, BENCHMARK_DIAGNOSTIC_REDIS=str(redis_port),
++                                                  BENCHMARK_DIAGNOSTIC_PREFIX=str(prefix)),
++                                text=True, timeout=args.warm + args.seconds + 20,
