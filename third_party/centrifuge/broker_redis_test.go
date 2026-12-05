@@ -192,6 +192,9 @@ func TestRedisBrokerSentinel(t *testing.T) {
 		},
 	})
 	require.NoError(t, err)
+	t.Run("broadcast_requests", func(t *testing.T) {
+		testRedisBroadcastFallback(t, b.shards[0].shard.config)
+	})
 }
 
 type historyRedisTest struct {
@@ -341,6 +344,11 @@ func TestRedisBroker(t *testing.T) {
 			require.NoError(t, b.PublishLeave("channel", &ClientInfo{}))
 
 			t.Run("publication_grouping", func(t *testing.T) { testRedisPublicationGrouping(t, b) })
+			switch tt.Name {
+			case "rd_single_strm", "rd_cluster_strm", "vk_single_strm", "vk_cluster_strm":
+				t.Run("broadcast_requests", func(t *testing.T) { testRedisBroadcastRequests(t, tt) })
+				t.Run("broadcast_delivery", func(t *testing.T) { testRedisBroadcastDelivery(t, node, !tt.UseCluster) })
+			}
 
 			// TODO: test resubscribe upon broker temporary unavailability.
 			logResubscribed(b.node, 3, time.Second, map[string]any{"test": "case"})
@@ -1487,6 +1495,7 @@ func TestRedisClusterShardedPubSub(t *testing.T) {
 			}
 		}
 	})
+	t.Run("broadcast_delivery", func(t *testing.T) { testRedisBroadcastDelivery(t, node2, false) })
 }
 
 func waitAllNodes(tb testing.TB, node *Node, numNodes int) {
