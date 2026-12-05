@@ -348,6 +348,16 @@ func TestRedisBroker(t *testing.T) {
 			case "rd_single_strm", "rd_cluster_strm", "vk_single_strm", "vk_cluster_strm":
 				t.Run("broadcast_requests", func(t *testing.T) { testRedisBroadcastRequests(t, tt) })
 				t.Run("broadcast_delivery", func(t *testing.T) { testRedisBroadcastDelivery(t, node, !tt.UseCluster) })
+			case "rd_single_list", "vk_single_list":
+				t.Run("broadcast_list_fallback", func(t *testing.T) {
+					testRedisListBroadcastFallback(t, testSingleRedisConf(tt.Port))
+				})
+			}
+			switch tt.Name {
+			case "rd_single_strm", "vk_single_strm":
+				t.Run("broadcast_acl_keys", func(t *testing.T) {
+					testRedisStreamBroadcastRestrictedKeys(t, testSingleRedisConf(tt.Port))
+				})
 			}
 
 			// TODO: test resubscribe upon broker temporary unavailability.
