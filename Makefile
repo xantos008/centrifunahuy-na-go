@@ -130,9 +130,9 @@ library-test:
 	# Download the fork's test-only dependencies for the offline container.
 	go -C $(LIBRARY_FORK) mod download
 	mkdir -p "$(LIBRARY_OUT_DIR)"
-	$(LIBRARY_COMPOSE) up -d --wait || { $(LIBRARY_COMPOSE) down -v; exit 1; }
-	$(LIBRARY_COMPOSE) --profile tests run --rm -T tests || { $(LIBRARY_COMPOSE) down -v; exit 1; }
-	$(LIBRARY_COMPOSE) down -v
+	$(LIBRARY_COMPOSE) up -d --wait || { $(LIBRARY_COMPOSE) --profile tests down -v; exit 1; }
+	$(LIBRARY_COMPOSE) --profile tests run --rm -T tests || { $(LIBRARY_COMPOSE) --profile tests down -v; exit 1; }
+	$(LIBRARY_COMPOSE) --profile tests down -v
 	go run test/library/summary.go "$(LIBRARY_OUT_DIR)/library.json" > "$(LIBRARY_OUT_DIR)/library-tests.txt"
 	grep -c . "$(LIBRARY_OUT_DIR)/library-tests.txt"; grep -v 'pass$$' "$(LIBRARY_OUT_DIR)/library-tests.txt" || true
 	diff docs/testing/baseline/library-$(LIBRARY_VERSION)-tests.txt "$(LIBRARY_OUT_DIR)/library-tests.txt"
