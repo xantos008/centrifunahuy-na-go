@@ -1,0 +1,173 @@
+---
+name: go-security
+description: Use when writing or reviewing Go code that touches untrusted input, secrets, or credentials, or decides who may act on what — authentication, authorization, tenant isolation in handlers, exports, and background jobs, OAuth or gRPC identity — and for SQL, shell, or template injection, path traversal, SSRF, cookies and security headers, password hashing, TLS settings, token comparison, or what may appear in a log line. Also use when a handler accepts a file name, URL, or command argument from a client, or when asked to find "vulnerabilities", even if the user never says "security". Does not cover the os.Root and crypto/rand mechanics (see go-defensive) or the dependency CVE scan in the gate (see go-linting).
+---
+
+<!-- Adapted by Cedrazeka for project-local skill discovery and references. -->
+
+# Go Security
+
+> Compatibility: Baseline Go 1.27 (see [COMPATIBILITY.md](../go-idioms-and-style/references/COMPATIBILITY.md)). `os.Root` and
+> `crypto/pbkdf2`, `crypto/hkdf`, `crypto/sha3` are Go 1.24+;
+> `http.NewCrossOriginProtection` Go 1.25+; `crypto/subtle`, `html/template`,
+> and `net/netip` are long-standing stdlib.
+
+A vulnerability is a trust boundary nobody named. Before writing or reviewing,
+answer three questions: **where does untrusted data enter**, **which sensitive
+operation does it reach** (query, shell, file path, URL fetch, HTML, log), and
+**what is the blast radius if the defense fails**. Every rule below is one of
+those paths, with the standard-library defense that closes it.
+
+## Resource Routing
+
+- `references/INJECTION.md` - Read when untrusted data reaches SQL, `os/exec`, a template or a template's source, a file path, an outbound URL, a redirect, or a decompressor, or is served back as a download.
+- `references/SECRETS-AND-CRYPTO.md` - Read when handling passwords, a login or reset flow, tokens, API keys, webhook signatures, TLS configuration, or choosing a hash or cipher.
+- `references/ACCESS-CONTROL.md` - Read when code decides who may act: auth middleware and route registration, the tenant a query uses, batch, export, import, or background jobs, a cache, model tool calls, mTLS, gRPC, or queue identity, an OAuth login, or CORS with credentials.
+- `references/REVIEW.md` - Read for the security check on a changed trust boundary in `go-code`, when asked to audit or find vulnerabilities, or when ranking a security finding in a review.
+
+## Quick Reference
+
+| Threat | Defense | Caught by |
+|---|---|---|
+| SQL injection | `QueryContext(ctx, q, args...)` placeholders; identifiers from a `switch` over known names | `gosec` G201/G202, and G701 for a request value in the query text |
+| Foreign row by ID | `AND org_id =` the caller's tenant, a parameter beside the ID ([INJECTION.md](references/INJECTION.md#sql)); a foreign ID is `sql.ErrNoRows` | review |
+| Tenant from the client | The tenant the middleware checked is the one the query uses; no `OrgID` in the request type ([ACCESS-CONTROL.md](references/ACCESS-CONTROL.md#the-tenant-the-check-saw)) | review |
+| Route outside the auth wrapper | Wrap the whole mux once and list the public patterns in the wrapper ([ACCESS-CONTROL.md](references/ACCESS-CONTROL.md#authenticate-the-whole-mux)) | review |
+| Auth that fails open | Every branch answers and returns: a store or verifier error is `503`, never anonymous; an empty allowlist denies | review |
+| Batch, export, import, background job | Authorize each item as the requesting principal when the effect happens ([ACCESS-CONTROL.md](references/ACCESS-CONTROL.md#every-door-to-the-same-effect)) | review |
+| Cache shared across tenants | The tenant in the key: `struct{ org, id string }`, not the ID alone | review |
+| Quota, balance, or one-time code checked then spent | One conditional `UPDATE … WHERE` or a locked row ([go-database](https://github.com/h0rn3t/golang-skills/blob/337727e86a39846695fa2ae09a69ec2b0e562740/skills/go-database/SKILL.md#transactions)) | review — `-race` sees no race between two transactions |
+| Model output, tool-call arguments | Untrusted input; the tool handler authorizes as the user the agent acts for ([ACCESS-CONTROL.md](references/ACCESS-CONTROL.md#model-output-and-tool-calls)) | review |
+| Command injection | `exec.CommandContext(ctx, "gzip", "--keep", "--", name)`: argv, no shell, `--` before input where the program honors it | `gosec` G204, which fires on this safe form too: suppress it on that line with the reason, as in [Injection](#injection) |
+| XSS | `html/template` (contextual escaping) | review — `gosec` G203 sees an unsafe `template.HTML` conversion and G705 a request value written to the response, not a stored value or a hand-built `Content-Type` |
+| Template written by a client | Never `Parse` client text: it calls any exported method on the data; fixed placeholders ([INJECTION.md](references/INJECTION.md#html-and-templates)) | review — `gosec` G708 sees a request value in `text/template`'s `Parse` only, not `html/template`'s |
+| Path traversal | `root.Open(name)` on an `os.Root` opened once at startup ([go-defensive](https://github.com/h0rn3t/golang-skills/blob/337727e86a39846695fa2ae09a69ec2b0e562740/skills/go-defensive/SKILL.md#confine-filesystem-access) owns the form) | review — `gosec` G703 reports a request value in `os.Open` and passes `root.Open`; G304 fires on every variable path, so the bundled config excludes it |
+| Upload served inline | `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`, a `Content-Type` you derived; or a separate origin | review |
+| SSRF | One check on the first request and every redirect, in the client's `RoundTripper`: `https`, the default port, host by whole label (`host == d` or `strings.HasSuffix(host, "."+d)`) ([INJECTION.md](references/INJECTION.md#outbound-urls-ssrf)); else a `net.Dialer.Control` that rejects, on the dialed address, `netip.Addr.IsPrivate()`/loopback and the CGNAT and NAT64 prefixes those methods miss ([INJECTION.md](references/INJECTION.md#arbitrary-public-destinations)) | review — `gosec` G704 reports the request either way ([below](#a-taint-finding-on-a-defended-line)) |
+| Decompression bomb | `io.LimitReader` on the `gzip.Reader`, not only `MaxBytesReader` on the body; the same cap on a fetched response body | review — `gosec` G110 sees `io.Copy` from the reader, not `io.ReadAll` |
+| Duration or count from input | Parse, then clamp to a server [min, max]; 0 and huge are both attacks | review |
+| Open redirect | One leading `/`; reject `//`, `\`, and control characters; or an allowlist of hosts | review — `gosec` G710 reports the redirect either way ([below](#a-taint-finding-on-a-defended-line)) |
+| Predictable tokens | `crypto/rand.Text()` / `rand.Read` | `gosec` G404 |
+| Timing leak on compare | `subtle.ConstantTimeCompare(a, b) == 1` | review |
+| Webhook signature | HMAC over the raw body bytes and the signed timestamp, `hmac.Equal`, a tolerance window, decode only after ([SECRETS-AND-CRYPTO.md](references/SECRETS-AND-CRYPTO.md#inbound-webhook-signatures)) | review |
+| Account enumeration at login | A dummy hash for an unknown user, one error for both failures, a semaphore on concurrent hashes ([SECRETS-AND-CRYPTO.md](references/SECRETS-AND-CRYPTO.md#passwords)) | review |
+| Weak password hash | argon2id (or `crypto/pbkdf2` when stdlib-only) | review — G401 and the G501/G505 import blocklists catch MD5/SHA1 only, not `sha256.Sum256(password)` |
+| `InsecureSkipVerify: true` | Never outside a test against a local self-signed server; `RootCAs` for a private CA | `gosec` G402 |
+| `MinVersion` | Leave unset (1.2 is the default) unless the service is TLS 1.3-only | `gosec` G402 |
+| `CurvePreferences` | No list: the default has `X25519MLKEM768`, `SecP256r1MLKEM768`, and `SecP384r1MLKEM1024`. A list that omits any is a finding, fixed by deleting it, not reordering it (order is ignored); only opt-in `MLKEM1024` needs a list ([SECRETS-AND-CRYPTO.md](references/SECRETS-AND-CRYPTO.md#tls)) | review |
+| CSRF | `http.NewCrossOriginProtection().Handler(mux)`; it passes `GET`, `HEAD`, and `OPTIONS`, so those methods never change state, and a cookie-authenticated WebSocket checks `Origin` itself at the handshake | review |
+| CORS with credentials | Exact-origin allowlist, `Vary: Origin`; the same list in `AddTrustedOrigin` ([HTTP Surface](#http-surface)) | review |
+| Secret in a log, `fmt`, or JSON | The secret type in [go-logging](https://github.com/h0rn3t/golang-skills/blob/337727e86a39846695fa2ae09a69ec2b0e562740/skills/go-logging/SKILL.md#what-not-to-log), which covers an exported struct field; a struct with the secret in an unexported field prints itself without it (same section) | review |
+| Detail returned in an error | Status + generic text; detail stays server-side | review |
+| Known CVE in deps | `govulncheck ./...` (gate) | gate |
+
+Apply a row's defense **at the boundary**, once — not at every call site
+downstream, where it is forgotten.
+
+`gosec` is in the baseline `.golangci.yml`; a finding it raises is a gate
+failure, not advice. See [go-linting](https://github.com/h0rn3t/golang-skills/blob/337727e86a39846695fa2ae09a69ec2b0e562740/skills/go-linting/SKILL.md). A row marked
+`review` has no tool, or a tool that sees one shape of it; a clean `gosec`
+run clears no row, marked `review` or not.
+
+### A taint finding on a defended line
+
+`gosec`'s taint rules (G701–G710) follow a request value to a sink and cannot
+see the check in between: G704 reports a client URL fetched after the
+allowlist or through `publicClient`, G710 a redirect after `localRedirect`,
+and G120 a `ParseMultipartForm` under `MaxBytesReader`. Once the defense is
+in the code, suppress on the reported line with that defense as the reason —
+a fragment of three handlers; never suppress first and defend later:
+
+```go
+req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil) //nolint:gosec // G704: client dials through a Control that rejects private ranges
+resp, err := client.Do(req)                                              //nolint:gosec // G704: the same client
+http.Redirect(w, r, next, http.StatusSeeOther)                           //nolint:gosec // G710: next passed localRedirect
+err := r.ParseMultipartForm(1 << 20)                                     //nolint:gosec // G120: body capped by MaxBytesReader above
+```
+
+## Injection
+
+The defense is always the same shape: hand data to an API that knows it is
+data. String assembly is what turns data into code.
+
+```go
+// ✗ Bad — the shell re-parses ref; "main; rm -rf /" is one argument to sh
+out, err := exec.Command("sh", "-c", "git log "+ref).Output()
+
+// ✓ Good — argv, no shell; option parsing ends before ref, so "--output=x" stays a revision
+out, err := exec.CommandContext(ctx, "git", "log", "--end-of-options", ref, "--").Output() //nolint:gosec // G204: fixed program, argv, options end before ref
+```
+
+`--end-of-options` is git's spelling, because `--` already separates
+revisions from paths there. `--` ends option parsing only in programs that
+parse it that way (getopt-style ones such as `gzip`); others treat it as an
+operand or keep parsing past it. Check the program's own contract before
+counting `--` as protection; without one, pass the value where it cannot read
+as an option — `./` before a file name, or stdin.
+
+## Secrets
+
+- Read secrets from the environment or a mounted file at startup; never from
+  a literal, a flag default, or a committed config. Fail fast when missing.
+- Verify a signed token the client presents (JWT, a signed cookie) with a
+  fixed algorithm allowlist and keys you already hold: `kid` only chooses
+  among those keys, and `alg`, `jku`, or `x5u` inside the token never choose
+  either. Reject a token without `exp`, check `exp` against the server clock,
+  and check `iss` and `aud` against fixed values.
+- Keep secrets out of errors: never `fmt.Errorf("auth %s: %w", token, err)`.
+
+Key derivation, TLS defaults, and cookie flags in
+[SECRETS-AND-CRYPTO.md](references/SECRETS-AND-CRYPTO.md).
+
+## HTTP Surface
+
+[go-http](https://github.com/h0rn3t/golang-skills/blob/337727e86a39846695fa2ae09a69ec2b0e562740/skills/go-http/SKILL.md) owns the server construction; the security
+items it carries are `ReadHeaderTimeout`, `MaxBytesReader` on every decoded
+body, `MaxHeaderValueCount`, and `http.NewCrossOriginProtection`. Add here:
+
+```go
+http.SetCookie(w, &http.Cookie{
+    Name: "__Host-session", Value: id, // the prefix: browsers enforce Secure, Path=/, no Domain
+    HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode,
+    Path: "/", MaxAge: 3600,
+})
+```
+
+`gosec` G124 reports a cookie missing any of `Secure`, `HttpOnly`, or
+`SameSite`.
+
+CORS relaxes the same-origin policy, so the allowlist is the whole defense:
+exact origins, never a reflected `Origin` or `"null"` beside
+`Allow-Credentials`, and the same list trusted in `CrossOriginProtection`
+([ACCESS-CONTROL.md](references/ACCESS-CONTROL.md#cors-with-credentials) has
+the middleware).
+
+- `net/http/pprof` and `expvar` register on `http.DefaultServeMux` in `init`,
+  so one blank import anywhere in the binary publishes them on every server
+  whose `Handler` is nil. Serve the public listener from your own mux and
+  mount the debug handlers on a separate internal listener — they leak heap
+  contents and goroutine stacks. `gosec` G108 reports the `pprof` blank
+  import wherever it is, the internal listener included: suppress it there
+  with the listener as the reason.
+- The client address starts at `r.RemoteAddr`. `X-Forwarded-For` counts
+  only when that address is one of your own proxies; otherwise the client
+  wrote it, directly or past a proxy that does not strip it. Then join every
+  `r.Header.Values("X-Forwarded-For")` line, walk right to left past your
+  proxies, and take the first other entry; `r.Header.Get` returns only the
+  first line, which the client wrote. Which proxies append and which
+  overwrite is ingress configuration: confirm it, never assume it
+  ([REVIEW.md](references/REVIEW.md)).
+
+## Review Mode
+
+An audit traces data flow from every input to its first sink, checks every
+Quick Reference row that flow reaches, with `gosec` output as evidence beside
+the reading, and ranks each finding critical to low by
+what the evidence shows: [REVIEW.md](references/REVIEW.md).
+
+## Related Skills
+
+- [go-database](https://github.com/h0rn3t/golang-skills/blob/337727e86a39846695fa2ae09a69ec2b0e562740/skills/go-database/SKILL.md): placeholder queries, identifier allowlists.
+- [go-logging](https://github.com/h0rn3t/golang-skills/blob/337727e86a39846695fa2ae09a69ec2b0e562740/skills/go-logging/SKILL.md): `LogValuer` and what never reaches a log line.
+- [go-resilience](https://github.com/h0rn3t/golang-skills/blob/337727e86a39846695fa2ae09a69ec2b0e562740/skills/go-resilience/SKILL.md): rate limits, duplicate delivery, and idempotency keys.
+- [go-troubleshooting](https://github.com/h0rn3t/golang-skills/blob/337727e86a39846695fa2ae09a69ec2b0e562740/skills/go-troubleshooting/SKILL.md): a crash or hang rather than a known vulnerability.

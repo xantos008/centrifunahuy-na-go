@@ -4,6 +4,8 @@ Use [CLAUDE.md](CLAUDE.md) for repository workflow and [SPEC.md](SPEC.md) for pr
 
 Project skills are maintained in `.claude/skills` and exposed to Codex through `.agents/skills`. Read the relevant skill before changing a wire contract, test infrastructure, or product subsystem.
 
+For Go changes use `go-idioms-and-style` and `go-error-handling` when writing code, `go-concurrency` for shared state and lifetimes, and `go-testing` for regression coverage. Use `go-security` when inputs, permissions or data boundaries change and `go-code-review` for the final review. Follow the module's declared Go version and the existing project quality gates. The six skills and their sources are recorded in [the tooling lock](docs/ai/tooling-lock.md#go-development-skills).
+
 ## Graphify maintenance
 
 Refresh the local Graphify index after each accepted numbered step and again after the full phase is merged into `main`. Run the Graphify skill's incremental update from the repository root, including changed documentation and removed files. Verify a symbol or documented relationship from the step in the refreshed graph. Record the indexed commit in the local Graphify output and report it in the handoff. Keep generated graphs and caches local.
