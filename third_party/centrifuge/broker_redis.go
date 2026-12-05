@@ -221,6 +221,10 @@ type RedisBrokerConfig struct {
 	// Default: false (backward-compatible bare-index tags).
 	UsePrecomputedPartitionTags bool
 
+	// GroupShardedPubSubByNode shares a subscriber connection across the
+	// partitions served by each Redis Cluster node (experimental).
+	GroupShardedPubSubByNode bool
+
 	// numSubscribeShards defines how many subscribe shards will be used by Centrifuge.
 	// Each subscribe shard uses a dedicated connection to Redis for making subscriptions.
 	// Zero value means 1.
@@ -344,10 +348,15 @@ func NewRedisBroker(n *Node, config RedisBrokerConfig) (*RedisBroker, error) {
 
 	for _, sw := range b.shards {
 		shard := sw.shard
-		if !shard.isCluster && b.config.NumShardedPubSubPartitions > 0 {
+		if b.config.NumShardedPubSubPartitions > 0 && (shard.client == nil || shard.client.Mode() != rueidis.ClientModeCluster) {
 			return nil, errors.New("can use sharded PUB/SUB feature (non-zero number of pub/sub partitions) only with Redis Cluster")
 		}
-		if newBrokerPubSubRunnerHook != nil {
+		if b.config.GroupShardedPubSubByNode || (b.config.SubscribeOnReplica && shard.isCluster) {
+			if err := validateClusterSubscriptionConfig(b.config.Prefix, b.config.NumShardedPubSubPartitions, b.config.GroupShardedPubSubByNode); err != nil {
+				return nil, err
+			}
+			sw.pubSubRunner = &clusterStreamRunner{broker: b}
+		} else if newBrokerPubSubRunnerHook != nil {
 			sw.pubSubRunner = newBrokerPubSubRunnerHook(b, shard)
 		}
 		if sw.pubSubRunner == nil {

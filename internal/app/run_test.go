@@ -66,6 +66,10 @@ func TestReloadConfigAllOrNothing(t *testing.T) {
 		{"shared position sync requires restart", func(cfg *config.Config) {
 			cfg.Channel.WithoutNamespace.SharedPositionSync = true
 		}},
+		{"Redis sharded Pub/Sub requires restart", func(cfg *config.Config) {
+			cfg.MapBroker.Type = "redis"
+			cfg.MapBroker.Redis.ShardedPubSubPartitions = 32
+		}},
 		{"invalid subscription token public key", func(cfg *config.Config) {
 			cfg.Client.SubscriptionToken.RSAPublicKey = "invalid"
 		}},

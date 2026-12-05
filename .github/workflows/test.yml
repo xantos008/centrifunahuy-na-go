@@ -143,6 +143,9 @@ jobs:
       - name: Namespace engines and independent controllers
         run: bash test/integration/run-namespace-engines.sh
 
+      - name: Redis replica routing and Cluster topology changes
+        run: bash test/integration/run-redis-topology.sh
+
   analytics:
     name: ClickHouse analytics and snapshot storage
     runs-on: ubuntu-latest

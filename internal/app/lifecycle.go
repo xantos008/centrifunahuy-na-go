@@ -883,6 +883,9 @@ func reloadConfig(
 	if err := checkChannelStateReload(old, &newCfg); err != nil {
 		return err
 	}
+	if old.RedisPerformanceChanged(&newCfg) {
+		return errors.New("changes to Redis replica or sharded PUB/SUB configuration require a restart")
+	}
 	if err := checkRevocationReload(old, &newCfg); err != nil {
 		return err
 	}

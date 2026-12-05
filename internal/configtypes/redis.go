@@ -2,6 +2,14 @@
 
 package configtypes
 
+// RedisPubSub configures subscription routing for Redis stream and map brokers.
+type RedisPubSub struct {
+	SubscribeOnReplica          bool `mapstructure:"subscribe_on_replica" json:"subscribe_on_replica" envconfig:"subscribe_on_replica" yaml:"subscribe_on_replica" toml:"subscribe_on_replica" expose:"full" doc:"Subscribe on replicas in Redis Cluster or Sentinel. Requires <<replica_client.enabled>>. Restart after changing this setting."`
+	ShardedPubSubPartitions     int  `mapstructure:"sharded_pub_sub_partitions" json:"sharded_pub_sub_partitions" envconfig:"sharded_pub_sub_partitions" yaml:"sharded_pub_sub_partitions" toml:"sharded_pub_sub_partitions" expose:"full" doc:"Partition count for sharded PUB/SUB in Redis Cluster (Redis 7+). Zero disables it, and the maximum is 4096. Changing the count remaps keys and channels and requires a coordinated restart."`
+	UsePrecomputedPartitionTags bool `mapstructure:"use_precomputed_partition_tags" json:"use_precomputed_partition_tags" envconfig:"use_precomputed_partition_tags" yaml:"use_precomputed_partition_tags" toml:"use_precomputed_partition_tags" expose:"full" doc:"Spread partitions across Redis Cluster slots using precomputed tags. Requires a power-of-two partition count from 16 to 4096. Changing this setting remaps keys and channels and requires a coordinated restart."`
+	GroupShardedPubSubByNode    bool `mapstructure:"group_sharded_pub_sub_by_node" json:"group_sharded_pub_sub_by_node" envconfig:"group_sharded_pub_sub_by_node" yaml:"group_sharded_pub_sub_by_node" toml:"group_sharded_pub_sub_by_node" expose:"full" doc:"Experimentally group sharded PUB/SUB subscriptions by Redis Cluster node. Requires a positive partition count. Restart after changing this setting."`
+}
+
 type Redis struct {
 	// Address is a list of Redis shard addresses. In most cases a single shard is used. But when many
 	// addresses provided Centrifugo will distribute keys between shards using consistent hashing.

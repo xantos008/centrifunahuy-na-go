@@ -10,6 +10,7 @@ type Engine struct {
 }
 
 type RedisBrokerCommon struct {
+	RedisPubSub `mapstructure:",squash" yaml:",inline"`
 	// UseLists enables usage of Redis Lists for history storage. Lists do not support pagination,
 	// idempotent publish and reverse order history retrieval.
 	UseLists bool `mapstructure:"history_use_lists" json:"history_use_lists" envconfig:"history_use_lists" yaml:"history_use_lists" toml:"history_use_lists" doc:"Use Redis Lists for history storage. Lists do not support history pagination, idempotent publishing or reverse-order history retrieval."`
@@ -28,7 +29,8 @@ type RedisPresenceManagerCommon struct {
 	// PresenceTTL is a period of time while presence information is considered valid.
 	PresenceTTL Duration `mapstructure:"presence_ttl" json:"presence_ttl" envconfig:"presence_ttl" default:"60s" yaml:"presence_ttl" toml:"presence_ttl" doc:"How long presence information stays valid before it expires. Default <<60s>>."`
 	// PresenceHashFieldTTL enables using hash per-field expiration for presence.
-	PresenceHashFieldTTL bool `mapstructure:"presence_hash_field_ttl" json:"presence_hash_field_ttl" envconfig:"presence_hash_field_ttl" yaml:"presence_hash_field_ttl" toml:"presence_hash_field_ttl" doc:"Use Redis hash per-field expiration for presence (requires Redis 7.4+)."`
+	PresenceHashFieldTTL    bool `mapstructure:"presence_hash_field_ttl" json:"presence_hash_field_ttl" envconfig:"presence_hash_field_ttl" yaml:"presence_hash_field_ttl" toml:"presence_hash_field_ttl" doc:"Use Redis hash per-field expiration for presence (requires Redis 7.4+)."`
+	PresenceReadFromReplica bool `mapstructure:"presence_read_from_replica" json:"presence_read_from_replica" envconfig:"presence_read_from_replica" yaml:"presence_read_from_replica" toml:"presence_read_from_replica" expose:"full" doc:"Read presence from replicas in Redis Cluster or Sentinel. Requires <<replica_client.enabled>> and <<presence_hash_field_ttl>> (Redis 7.4+). Restart after changing this setting."`
 	// PresenceUserMapping enables optimization for presence stats keeping a separate hash of subscribed users in Redis.
 	PresenceUserMapping bool         `mapstructure:"presence_user_mapping" json:"presence_user_mapping" envconfig:"presence_user_mapping" yaml:"presence_user_mapping" toml:"presence_user_mapping" doc:"Optimize presence stats by keeping a separate Redis hash of subscribed users."`
 	ChannelState        ChannelState `mapstructure:"channel_state" json:"channel_state" envconfig:"channel_state" yaml:"channel_state" toml:"channel_state" doc:"Configures occupied and vacated events for the Redis presence manager. Restart after changing these settings."`
@@ -104,6 +106,7 @@ type RedisMapBroker struct {
 // RedisMapBrokerCommon contains common Redis map broker settings shared between
 // standalone and engine-level configurations.
 type RedisMapBrokerCommon struct {
+	RedisPubSub `mapstructure:",squash" yaml:",inline"`
 	// CleanupInterval defines how often to run the cleanup worker that generates
 	// remove events for expired keyed state entries. Default: "1s".
 	// Set to "-1" to disable cleanup.

@@ -116,6 +116,9 @@ func (c Config) validate() error {
 	if err := c.validateNamedEngines(); err != nil {
 		return err
 	}
+	if err := c.validateRedisPerformance(); err != nil {
+		return err
+	}
 	if err := c.validateController(); err != nil {
 		return err
 	}

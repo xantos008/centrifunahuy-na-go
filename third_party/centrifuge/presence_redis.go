@@ -114,6 +114,13 @@ func NewRedisPresenceManager(n *Node, config RedisPresenceManagerConfig) (*Redis
 		config.PresenceTTL = 60 * time.Second
 	}
 
+	newReadScript := rueidis.NewLuaScript
+	if config.ReadFromReplica {
+		// Hash-field expiration makes the cleanup writes inside these scripts
+		// unnecessary, so Redis can execute them on a read-only replica.
+		newReadScript = rueidis.NewLuaScriptReadOnly
+	}
+
 	m := &RedisPresenceManager{
 		node:     n,
 		shards:   config.Shards,
@@ -122,8 +129,8 @@ func NewRedisPresenceManager(n *Node, config RedisPresenceManagerConfig) (*Redis
 
 		addPresenceScript:   rueidis.NewLuaScript(addPresenceScriptSource, rueidis.WithLoadSHA1(config.LoadSHA1)),
 		remPresenceScript:   rueidis.NewLuaScript(remPresenceScriptSource, rueidis.WithLoadSHA1(config.LoadSHA1)),
-		presenceScript:      rueidis.NewLuaScript(presenceScriptSource, rueidis.WithLoadSHA1(config.LoadSHA1)),
-		presenceStatsScript: rueidis.NewLuaScript(presenceStatsScriptSource, rueidis.WithLoadSHA1(config.LoadSHA1)),
+		presenceScript:      newReadScript(presenceScriptSource, rueidis.WithLoadSHA1(config.LoadSHA1)),
+		presenceStatsScript: newReadScript(presenceStatsScriptSource, rueidis.WithLoadSHA1(config.LoadSHA1)),
 	}
 	return m, nil
 }

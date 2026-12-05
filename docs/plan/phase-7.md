@@ -168,3 +168,50 @@ To reproduce, set `CEDRAZEKA_TEST_REDIS_ADDR` to the loopback endpoint of the Re
 go test -run '^$' -bench '^BenchmarkNamespaceRedis$/^default$' -benchmem -cpu 4 -count 3 ./internal/app
 CEDRAZEKA_TEST_NAMED_ENGINES=1 go test -run '^$' -bench '^BenchmarkNamespaceRedis$' -benchmem -cpu 4 -count 3 ./internal/app
 ```
+
+## Step 7.3 results
+
+Redis replication and sharded Pub/Sub settings apply to the engine and to the corresponding default or named components. The stream and map brokers use the pinned library's partition/tag tables. The server checks the replica and hash-field TTL prerequisites, rejects incompatible prefixes and partition counts, and requires a restart to change active Redis routing. Enabling the tag scheme changes stored key names. [Operator settings](../operations/engines.md#redis-replicas-and-sharded-pubsub) · [Configuration tests](../../internal/config/redis_performance_test.go)
+
+The library reads replica-backed presence and presence stats using read-only Lua scripts. The Cluster subscription coordinator tracks real slot ranges and replication roles. Sharded mode keeps one connection per partition by default. Experimental node grouping shares the physical connection across partitions owned by the same Redis node. Each sharded subscription command stays within one slot. Rebuilds restore the broker's subscribed channels and export topology changes under the stream or map metric subsystem. [Coordinator](../../third_party/centrifuge/redis_pubsub_grouped.go) · [Metric families](../operations/observability-families.md)
+
+The isolated integration fixture starts real Redis processes in one network-disabled container. Two mounted servers exercise stream and map delivery, promote a replica, migrate a populated slot, and recover channel data over WebSocket. The test checks physical subscription placement separately from data placement. On Redis 8.10.3, the two servers and two broker kinds held 64 sharded subscriber connections with 16 partitions, and 12 with grouping enabled across three owners. The Sentinel fixture checks the hash-field TTL and counts the read-only script calls on each Redis process for both the default and a named presence manager. [Topology fixtures](../../internal/app/redis_topology_integration_test.go) · [Metric export checks](../../internal/app/redis_grouped_metrics_integration_test.go)
+
+The Sentinel primary recorded zero read-only presence script calls in both cases. Its replica recorded four for the default manager and two for the named manager. Ordinary Cluster Pub/Sub moved its subscription to a replica after promotion. A separate Cluster test replaced a healthy replica while its primary kept the same slots. Metric export checks covered stream and map counters in Prometheus and OTLP under both metric namespaces. The topology suite also passed under the race detector against Redis 8.4.
+
+The six applicable Redis compatibility profiles passed in both differential and golden modes with the new options at their defaults. Each mode ran 26 cases on `r`, one on `r-opt`, four on `r-lists`, eight on `rs`, ten on `rc` and seven on `rsh`. The selection was `^TestCS_(PUB|HIST|PRES|REC|MAP|ENG)_`. [Compatibility harness](../testing/compatibility-suite.md)
+
+Step 7.3 passed local acceptance on 2026-12-05. The pinned library suite matched all 1,531 baseline results byte for byte, with 1,526 passes and five expected skips. The server unit, race, vet, lint, license and vulnerability checks passed. The routing fuzzer completed 324,934 executions in 30 seconds. [Library baseline](../testing/baseline-library-tests.md)
+
+### Verification commands
+
+```sh
+go test ./...
+go vet ./...
+go -C third_party/centrifuge vet ./...
+go test -race ./internal/app ./internal/config ./internal/confighelpers ./internal/configtypes
+go test -run='^$' -fuzz=FuzzChannelPatternRouting -fuzztime=30s ./internal/config
+GOMAXPROCS=2 GOFLAGS=-p=1 bash test/integration/run-redis-topology.sh
+CEDRAZEKA_TEST_REDIS_TOPOLOGY=1 go test -race -tags=integration -run '^TestRedisTopology' -count=1 -timeout=4m ./internal/app
+make lint
+.bin/golangci-lint run --timeout=10m --new-from-rev=66d1418 --build-tags=integration ./internal/app
+(cd third_party/centrifuge && ../../.bin/golangci-lint run --timeout=10m --new-from-rev=fdb54a1 --build-tags=integration ./...)
+make licenses-check
+make vuln
+make library-test
+```
+
+### Redis Cluster delivery benchmark
+
+The benchmark ran on an Apple M3 Pro in a linux/arm64 container with Go 1.27.4, two logical CPUs, three Redis 8.10.3 primaries and 128 partitions. Each run warmed up with 512 deliveries, then timed 20,000 sequential publishes with 128-byte payloads and waited for the matching subscriber callback after each publish. The table shows medians and ranges over three trials per configuration. The baseline uses `feb7ef6` and the final benchmark uses library subtree `b3f6ab8005974a6bc4c9df09195e608f99999d50`. [Workload and reproduction commands](../../misc/benchmarking/readme.md#redis-cluster-sharded-pubsub)
+
+| Broker and configuration | Deliveries/s [min–max] | p99 µs [min–max] | B/op | Allocs/op | Sharded connections |
+|---|---:|---:|---:|---:|---:|
+| Stream, Phase 6 | 15,570 [15,093–15,716] | 106.2 [100.1–122.2] | 1,230 | 17 | 128 |
+| Stream, 7.3 per partition | 14,565 [14,209–14,961] | 140.0 [114.7–162.6] | 1,230 | 17 | 128 |
+| Stream, 7.3 grouped | 14,786 [14,607–15,612] | 121.1 [98.1–163.1] | 1,224 | 17 | 3 |
+| Map, Phase 6 | 12,110 [11,574–12,340] | 129.6 [122.5–273.3] | 1,519 | 23 | 128 |
+| Map, 7.3 per partition | 11,879 [11,704–12,328] | 133.5 [124.0–178.0] | 1,519 | 23 | 128 |
+| Map, 7.3 grouped | 12,601 [11,902–12,621] | 128.3 [113.0–134.5] | 1,510 | 23 | 3 |
+
+Grouping reduced connections from 128 to three for both brokers in every trial. The grouped and per-partition throughput ranges overlap on 7.3. Per-partition stream throughput was 6.5% lower at the median than the Phase 6 baseline in this workload.

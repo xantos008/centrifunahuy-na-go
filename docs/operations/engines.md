@@ -22,6 +22,27 @@ Verified black-box against Centrifugo v6.10.3 in the compatibility suite (phase-
 
 Sentinel and Cluster tell clients the addresses that the Redis nodes announce. Servers must be able to reach exactly those addresses. In containers this means the nodes must announce the network address the servers use, not 127.0.0.1.
 
+## Redis replicas and sharded Pub/Sub
+
+| Setting | Redis configuration | Requirement |
+|---|---|---|
+| `replica_client.enabled` | Engine, stream broker, map broker and presence manager | Sentinel or Cluster with eligible replicas |
+| `subscribe_on_replica` | Engine, stream broker and map broker | Enable `replica_client.enabled` |
+| `presence_read_from_replica` | Engine and presence manager | Enable `replica_client.enabled` and `presence_hash_field_ttl` on Redis 7.4 or newer |
+| `sharded_pub_sub_partitions` | Engine, stream broker and map broker | 1–4096 on Redis Cluster 7 or newer. Required for a Redis Cluster map broker. The default 0 keeps ordinary stream Pub/Sub. |
+| `use_precomputed_partition_tags` | Engine, stream broker and map broker | `sharded_pub_sub_partitions` must be a power of two from 16 through 4096 |
+| `group_sharded_pub_sub_by_node` | Engine, stream broker and map broker | Experimental. Requires positive sharded Pub/Sub partitions. |
+
+Set these options within the applicable `redis` object, including in named broker and presence-manager definitions. Replica reads can lag primary writes, so presence and counts may briefly reflect an earlier state. Stream history and map data operations stay on the primary. Replica subscription offload affects channel delivery connections. Redis Pub/Sub can miss updates during topology changes. Use stream recovery and map resynchronization to catch up.
+
+The server checks the replica and hash-field TTL settings at startup. Verify that every Redis node serving presence supports `HEXPIRE` before using this mode. Channels using the channel-state hook use a separate presence store whose reads prune expired membership on the primary. Other channels on the same presence manager can use replica reads.
+
+Replica clients refresh Redis Cluster topology every five seconds. When the discovered Cluster topology lists no replica for a slot, operations use the slot's primary until a replica is discovered. Sentinel requires an eligible replica for the replica client to start.
+
+With sharded Pub/Sub, the stream or map broker assigns each channel to a partition and places its subscription and data in the same Redis Cluster slot. Precomputed tags spread those partitions evenly across the slot ranges. Node grouping reduces the number of physical subscription connections by sharing them across partitions on the same Redis node. You can enable grouping and precomputed tags together.
+
+Use the same settings on all servers that share a Redis backend. Restart after changing these settings. Enabling or disabling sharded Pub/Sub, changing the partition count, or changing the tag scheme makes previously stored values such as history, map state and idempotency results unavailable at the new keys. Plan these changes around recovery and map reinitialization. Grouping by node preserves key placement. [Pinned scalability guide](https://github.com/centrifugal/centrifugal.dev/blob/69da71466274f741bfe924bbf4a62a9124ec5776/docs/pro/scalability.md#L76-L276)
+
 ## NATS broker: what changes for clients
 
 Observed black-box against Centrifugo v6.10.3 (phase-2 step 2.5; NATS 2.15.3, Redis presence manager). Ref and Cedrazeka behave the same:

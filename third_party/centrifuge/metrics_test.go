@@ -787,6 +787,8 @@ func Test_getHTTPTransportProto(t *testing.T) {
 }
 
 func TestMetrics_MapBrokerAndRedisBrokerCounters(t *testing.T) {
+	t.Run("grouped Redis", testRedisGroupedMetricsRegistration)
+
 	t.Parallel()
 	// Use a dedicated registry: the "test_map" namespace + "broker" subsystem
 	// would otherwise collide with another test's "test" namespace + "map_broker"

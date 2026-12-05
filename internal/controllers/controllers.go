@@ -46,7 +46,7 @@ type redisController struct {
 }
 
 func newRedisController(node *centrifuge.Node, cfg configtypes.RedisPrefixed) (*redisController, error) {
-	shards, _, err := confighelpers.CentrifugeRedisShards(node, cfg.Redis)
+	shards, _, err := confighelpers.CentrifugeRedisShards(node, cfg.Redis, configtypes.RedisPubSub{})
 	if err != nil {
 		return nil, fmt.Errorf("error initializing Redis controller shards: %w", err)
 	}

@@ -265,7 +265,11 @@ func rawModeDataCheck(cfgContainer *config.Container) func(channel string, data 
 
 func (a *App) createRedisEngine(n *centrifuge.Node, cfgContainer *config.Container) (*centrifuge.RedisBroker, centrifuge.PresenceManager, string, error) {
 	cfg := cfgContainer.Config()
-	redisShards, mode, err := a.redisShards("engine", n, cfg.Engine.Redis.Redis)
+	pubSub := cfg.Engine.Redis.RedisPubSub
+	if cfg.Broker.Enabled {
+		pubSub = configtypes.RedisPubSub{}
+	}
+	redisShards, mode, err := a.redisShards("engine", n, cfg.Engine.Redis.Redis, pubSub)
 	if err != nil {
 		return nil, nil, mode, fmt.Errorf("error creating Redis shards: %w", err)
 	}
@@ -309,7 +313,11 @@ func (a *App) newStreamBroker(name string, cfg configtypes.Broker) (centrifuge.B
 
 func (a *App) createRedisBroker(name string, cfg configtypes.RedisBroker, skipPubSub bool) (*centrifuge.RedisBroker, string, error) {
 	n := a.node
-	redisShards, mode, err := a.redisShards("broker "+name, n, cfg.Redis)
+	pubSub := cfg.RedisPubSub
+	if skipPubSub {
+		pubSub = configtypes.RedisPubSub{}
+	}
+	redisShards, mode, err := a.redisShards("broker "+name, n, cfg.Redis, pubSub)
 	if err != nil {
 		return nil, "", fmt.Errorf("error creating Redis shards: %w", err)
 	}
@@ -323,7 +331,7 @@ func (a *App) createRedisBroker(name string, cfg configtypes.RedisBroker, skipPu
 
 func (a *App) createRedisPresenceManager(section string, cfg configtypes.RedisPresenceManager) (centrifuge.PresenceManager, string, error) {
 	n := a.node
-	redisShards, mode, err := a.redisShards(section, n, cfg.Redis)
+	redisShards, mode, err := a.redisShards(section, n, cfg.Redis, configtypes.RedisPubSub{})
 	if err != nil {
 		return nil, "", fmt.Errorf("error creating Redis shards: %w", err)
 	}
@@ -362,7 +370,11 @@ func (a *App) newMapBroker(name string, cfg configtypes.MapBroker) (centrifuge.M
 		mapBroker, err = centrifuge.NewMemoryMapBroker(node, centrifuge.MemoryMapBrokerConfig{})
 	case "redis":
 		var redisShards []*centrifuge.RedisShard
-		redisShards, mapBrokerMode, err = a.redisShards("map broker "+name, node, cfg.Redis.Redis)
+		pubSub := cfg.Redis.RedisPubSub
+		if cfg.Redis.SkipPubSub {
+			pubSub = configtypes.RedisPubSub{}
+		}
+		redisShards, mapBrokerMode, err = a.redisShards("map broker "+name, node, cfg.Redis.Redis, pubSub)
 		if err != nil {
 			return nil, "", fmt.Errorf("error creating Redis shards for map broker: %w", err)
 		}
@@ -429,8 +441,8 @@ func isNilPointer(v any) bool {
 // redisShards creates the Redis shards of an engine section and registers a
 // stop step closing them. They are closed after the engines using them, which
 // register their steps later.
-func (a *App) redisShards(section string, n *centrifuge.Node, conf configtypes.Redis) ([]*centrifuge.RedisShard, string, error) {
-	shards, mode, err := confighelpers.CentrifugeRedisShards(n, conf)
+func (a *App) redisShards(section string, n *centrifuge.Node, conf configtypes.Redis, pubSub configtypes.RedisPubSub) ([]*centrifuge.RedisShard, string, error) {
+	shards, mode, err := confighelpers.CentrifugeRedisShards(n, conf, pubSub)
 	if err != nil {
 		return nil, mode, err
 	}

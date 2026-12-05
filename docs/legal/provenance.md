@@ -113,6 +113,8 @@ Bun locks the exact versions in `web/admin/bun.lock`. Vite emits the licenses of
 | `.github/workflows/test.yml`, `Makefile` | Exercise Redis state-queue observations and alert rules in CI. Allow the full differential and golden scenario packages 20 minutes for the accumulated lifecycle waits. | 6.8 | PRO-09.10–11 |
 | `internal/app/{channel_state,lifecycle,node,run_test}.go`, `internal/config/config.go`, `internal/configtypes/namespace.go` | Wire opt-in history and presence read coalescing into the server and resolve periodic position sharing through namespace routes. Validate restart-required changes. | 7.1 | PRO-20.01–02, ADR-0008 |
 | `third_party/centrifuge/{config,node,node_test}.go` | Scope history, presence and map coalescing groups to each node and encode the channel and epoch unambiguously in history keys. Expose a library option that restricts coalescing to history and presence reads. | 7.1 | PRO-20.01, ADR-0008 |
+| `third_party/centrifuge/{broker_redis,map_broker_redis,redis_pubsub_grouped,redis_shard,presence_redis,metrics,metrics_redis_grouped}.go` | Select the subscriber strategy through the stream and map broker runner hooks. Track Redis slot owners and replication roles, route read-only presence scripts, and export topology metrics. | 7.3 | PRO-26.05, PRO-32, PRO-33, ADR-0029 |
+| `internal/app/{engine,lifecycle}.go`, `internal/confighelpers/{redis,map_broker}.go`, `internal/configtypes/{redis,engine}.go` | Apply Redis replica and partition options to the effective default and named components and guard routing changes on reload. | 7.3 | PRO-32, PRO-33, ADR-0009 |
 
 ## 4. Attribution files to create at import
 

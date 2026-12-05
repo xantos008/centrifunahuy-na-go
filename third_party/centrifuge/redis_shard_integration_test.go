@@ -6,7 +6,9 @@ import (
 	"context"
 	"io"
 	"net"
+	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -67,6 +69,63 @@ func TestNewRedisShard(t *testing.T) {
 			s, err := NewRedisShard(&Node{}, tc.config)
 			require.NoError(t, err)
 			require.Equal(t, tc.expectedCluster, s.isCluster)
+		})
+	}
+	t.Run("closes_primary_on_replica_failure", testRedisShardClosesPrimaryWhenReplicaInitializationFails)
+	t.Run("sharded_pubsub_requires_observed_cluster", testRedisShardShardedPubSubRequiresCluster)
+}
+
+func redisShardStandaloneTestAddress() string {
+	if address := os.Getenv("CEDRAZEKA_TEST_REDIS_SHARD_STANDALONE_ADDR"); address != "" {
+		return address
+	}
+	return "127.0.0.1:6379"
+}
+
+func testRedisShardShardedPubSubRequiresCluster(t *testing.T) {
+	node := testNode(t)
+	t.Cleanup(func() { _ = node.Shutdown(context.Background()) })
+	shard, err := NewRedisShard(node, RedisShardConfig{Address: "redis+cluster://" + redisShardStandaloneTestAddress()})
+	require.NoError(t, err)
+	t.Cleanup(shard.Close)
+	require.Equal(t, rueidis.ClientModeStandalone, shard.client.Mode())
+
+	shards := []*RedisShard{shard}
+	_, err = NewRedisBroker(node, RedisBrokerConfig{Shards: shards, NumShardedPubSubPartitions: 16})
+	require.ErrorContains(t, err, "only with Redis Cluster")
+	_, err = NewRedisMapBroker(node, RedisMapBrokerConfig{Shards: shards, NumShardedPubSubPartitions: 16})
+	require.ErrorContains(t, err, "only with Redis Cluster")
+
+	broker, err := NewRedisBroker(node, RedisBrokerConfig{Shards: shards})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = broker.Close(context.Background()) })
+}
+
+func testRedisShardClosesPrimaryWhenReplicaInitializationFails(t *testing.T) {
+	ctx := context.Background()
+	standalone := redisShardStandaloneTestAddress()
+	probe, err := rueidis.NewClient(rueidis.ClientOption{InitAddress: []string{standalone}})
+	require.NoError(t, err)
+	t.Cleanup(probe.Close)
+	for _, tc := range []struct {
+		name    string
+		address string
+	}{
+		{"replica-standalone", standalone},
+		{"replica-standalone-explicit-cluster", "redis+cluster://" + standalone},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			shard, err := NewRedisShard(nil, RedisShardConfig{
+				Address: tc.address, ReplicaClientEnabled: true, ClientName: tc.name,
+			})
+			if shard != nil {
+				t.Cleanup(shard.Close)
+			}
+			require.ErrorContains(t, err, "only in cluster and sentinel mode")
+			require.Eventually(t, func() bool {
+				clients, err := probe.Do(ctx, probe.B().ClientList().Build()).ToString()
+				return err == nil && !strings.Contains(clients, "name="+tc.name+" ")
+			}, time.Second, 10*time.Millisecond)
 		})
 	}
 }

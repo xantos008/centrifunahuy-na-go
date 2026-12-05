@@ -162,6 +162,10 @@ type RedisMapBrokerConfig struct {
 	// Default: false (backward-compatible bare-index tags).
 	UsePrecomputedPartitionTags bool
 
+	// GroupShardedPubSubByNode shares a subscriber connection across the
+	// partitions served by each Redis Cluster node (experimental).
+	GroupShardedPubSubByNode bool
+
 	// numSubscribeShards defines how many subscribe shards will be used.
 	numSubscribeShards int
 	// numResubscribeShards defines how many subscriber goroutines will be used for
@@ -292,13 +296,18 @@ func NewRedisMapBroker(n *Node, conf RedisMapBrokerConfig) (*RedisMapBroker, err
 
 	for _, wrapper := range e.shards {
 		shard := wrapper.shard
-		if !shard.isCluster && e.conf.NumShardedPubSubPartitions > 0 {
+		if e.conf.NumShardedPubSubPartitions > 0 && (shard.client == nil || shard.client.Mode() != rueidis.ClientModeCluster) {
 			return nil, errors.New("can use sharded PUB/SUB feature (non-zero number of pub/sub partitions) only with Redis Cluster")
 		}
 		if shard.isCluster && e.conf.NumShardedPubSubPartitions == 0 {
 			return nil, errors.New("redis cluster requires sharded PUB/SUB (set NumShardedPubSubPartitions > 0)")
 		}
-		if newMapBrokerPubSubRunnerHook != nil {
+		if e.conf.GroupShardedPubSubByNode || (e.conf.SubscribeOnReplica && e.conf.NumShardedPubSubPartitions > 0) {
+			if err := validateClusterSubscriptionConfig(e.conf.Prefix, e.conf.NumShardedPubSubPartitions, e.conf.GroupShardedPubSubByNode); err != nil {
+				return nil, err
+			}
+			wrapper.pubSubRunner = &clusterMapRunner{broker: e}
+		} else if newMapBrokerPubSubRunnerHook != nil {
 			wrapper.pubSubRunner = newMapBrokerPubSubRunnerHook(e, shard)
 		}
 		if wrapper.pubSubRunner == nil {

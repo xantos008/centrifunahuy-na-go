@@ -81,7 +81,11 @@ func (c *Config) validateNamedEngines() error {
 			continue
 		}
 		switch item.Type {
-		case "redis", "nats":
+		case "redis":
+			if err := validateRedisPubSub(fmt.Sprintf("brokers %q redis", item.Name), item.Redis.RedisPrefixed, item.Redis.RedisPubSub, false); err != nil {
+				return err
+			}
+		case "nats":
 		case "postgres":
 			if strings.TrimSpace(item.Postgres.DSN) == "" {
 				return fmt.Errorf("brokers %q: postgres.dsn is required", item.Name)
@@ -95,8 +99,14 @@ func (c *Config) validateNamedEngines() error {
 		if err := validateNamedEngineName("presence_managers", item.Name, seen); err != nil {
 			return err
 		}
-		if item.Enabled && item.Type != "redis" {
+		if !item.Enabled {
+			continue
+		}
+		if item.Type != "redis" {
 			return fmt.Errorf("presence_managers %q: unsupported type %q, use redis", item.Name, item.Type)
+		}
+		if err := validateRedisPresenceReads(fmt.Sprintf("presence_managers %q redis", item.Name), item.Redis.Redis, item.Redis.RedisPresenceManagerCommon); err != nil {
+			return err
 		}
 	}
 	clear(seen)
@@ -112,6 +122,11 @@ func (c *Config) validateNamedEngines() error {
 		}
 		if item.Type == "postgres" && strings.TrimSpace(item.Postgres.DSN) == "" {
 			return fmt.Errorf("map_brokers %q: postgres.dsn is required", item.Name)
+		}
+		if item.Type == "redis" {
+			if err := validateRedisPubSub(fmt.Sprintf("map_brokers %q redis", item.Name), item.Redis.RedisPrefixed, item.Redis.RedisPubSub, true); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
