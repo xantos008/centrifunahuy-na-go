@@ -2,6 +2,8 @@
 
 Phase 7 starts from `feb7ef6`, the merge of [Phase 6](https://github.com/xantos008/centrifunahuy-na-go/pull/14) into `main`. The [implementation order](../compatibility/feature-matrix.md#implementation-order) defines the scope and requires before/after benchmarks on the same hardware. The [compatibility baseline](../compatibility/baseline.md) and [pinned PRO inventory](../research/pro-feature-inventory.md) define the public behavior to verify. The [Phase 2 engine evidence](phase-2.md) and [Phase 3 transport and subscription evidence](phase-3.md) establish the inherited contracts.
 
+For the publishing investigation, start with the [optimization history and current findings](performance-history.md).
+
 ## Sequence and acceptance
 
 | Step | Matrix rows | Evidence required |
@@ -853,7 +855,7 @@ The patched fork matched all 1,531 pinned Linux library outcomes (1,526 passes a
 
 ### Redis history argument storage
 
-**Experimental result.** The candidate reduced allocated bytes per publication. Its fresh-channel p99 rose in every longer pair. It remains a draft pending an explanation or a change that resolves the tail cost. [All 68 observations](../../misc/benchmarking/results/publishing-history-argument-reuse-redis-arm64.csv)
+**Experimental result.** The candidate reduced allocated bytes per publication. Its fresh-channel p99 rose in every longer pair. The reason for the fresh-channel tail cost remains open. [All 68 observations](../../misc/benchmarking/results/publishing-history-argument-reuse-redis-arm64.csv)
 
 A 60-second allocation profile on `62c83fe` completed 1,800 broadcasts and 1.8 million timed stream writes. Of the 1.98 GB attributed by the sampled profile, 406 MB went to preparing the API publication slice and 360 MB to the expanded Redis argument slice. The two subsequent merges through `c346620` changed the benchmark and its test infrastructure. The production publishing code in these two revisions is identical.
 
