@@ -33,7 +33,67 @@ type redisPublication struct {
 	args    []string
 }
 
-const redisPublicationBatchLimit = 64
+const (
+	redisPublicationBatchLimit = 64
+	redisBroadcastCommandLimit = 1024
+	redisBroadcastByteLimit    = 1 << 20
+)
+
+func plainBroadcastOptions(opts PublishOptions) bool {
+	return opts.IdempotencyKey == "" && (opts.HistorySize <= 0 || opts.HistoryTTL <= 0)
+}
+
+// redisBulkBytes includes the RESP bulk length and both CRLFs. Saturation
+// suffices because an argument above the budget always travels on its own.
+func redisBulkBytes(length int) int {
+	length = min(length, redisBroadcastByteLimit)
+	size := length + len("$0\r\n\r\n")
+	for n := length; n >= 10; n /= 10 {
+		size++
+	}
+	return size
+}
+
+// publishPlainBroadcast takes a contiguous run of at most redisBroadcastCommandLimit
+// destinations on one standalone Redis shard. Replies retain their input indexes.
+func (b *RedisBroker) publishPlainBroadcast(items []BrokerPublication, results []BrokerPublicationResult) {
+	shard := b.shards[0].shard
+	client := shard.client
+	ctx := context.Background()
+	commands := make([]rueidis.Completed, 0, len(items))
+	var start, size int
+	flush := func() {
+		if len(commands) == 0 {
+			return
+		}
+		for i, reply := range client.DoMulti(ctx, commands...) {
+			results[start+i].Result, results[start+i].Err = parseRedisPublicationReply(redisPublishPlain, reply)
+		}
+		clear(commands)
+		commands = commands[:0]
+		size = 0
+	}
+	for i := range items {
+		item := &items[i]
+		message, err := marshalRedisPublication(item.Data, item.Options)
+		if err != nil {
+			flush()
+			results[i].Err = err
+			continue
+		}
+		channel := string(b.messageChannelID(shard, item.Channel))
+		commandBytes := len("*3\r\n$7\r\nPUBLISH\r\n") + redisBulkBytes(len(channel)) + redisBulkBytes(len(message))
+		if size+commandBytes > redisBroadcastByteLimit {
+			flush()
+		}
+		if len(commands) == 0 {
+			start = i
+		}
+		commands = append(commands, client.B().Publish().Channel(channel).Message(message).Build())
+		size += commandBytes
+	}
+	flush()
+}
 
 type redisPublicationRoute struct {
 	shard     *RedisShard
@@ -140,12 +200,7 @@ func (p redisPublication) pipelineCommand(builder rueidis.Builder, cluster bool)
 	return builder.Eval().Script(source).Numkeys(int64(len(p.keys))).Key(p.keys...).Arg(p.args...).Build()
 }
 
-func (b *RedisBroker) prepareRedisPublication(shard *RedisShard, ch string, data []byte, opts PublishOptions) (redisPublication, error) {
-	if shard.isCluster && !b.useShardedPubSub(shard) {
-		if err := checkRedisChannelTag(ch); err != nil {
-			return redisPublication{}, err
-		}
-	}
+func marshalRedisPublication(data []byte, opts PublishOptions) (string, error) {
 	protoPub := &protocol.Publication{
 		Data:     data,
 		Info:     infoToProto(opts.ClientInfo),
@@ -166,6 +221,19 @@ func (b *RedisBroker) prepareRedisPublication(shard *RedisShard, ch string, data
 	}
 
 	byteMessage, err := protoPub.MarshalCF()
+	if err != nil {
+		return "", err
+	}
+	return convert.BytesToString(byteMessage), nil
+}
+
+func (b *RedisBroker) prepareRedisPublication(shard *RedisShard, ch string, data []byte, opts PublishOptions) (redisPublication, error) {
+	if shard.isCluster && !b.useShardedPubSub(shard) {
+		if err := checkRedisChannelTag(ch); err != nil {
+			return redisPublication{}, err
+		}
+	}
+	message, err := marshalRedisPublication(data, opts)
 	if err != nil {
 		return redisPublication{}, err
 	}
@@ -199,7 +267,7 @@ func (b *RedisBroker) prepareRedisPublication(shard *RedisShard, ch string, data
 				return redisPublication{}, nil
 			}
 			return redisPublication{
-				kind: redisPublishPlain, channel: publishChannel, message: convert.BytesToString(byteMessage), sharded: useShardedPublish,
+				kind: redisPublishPlain, channel: publishChannel, message: message, sharded: useShardedPublish,
 			}, nil
 		}
 
@@ -211,7 +279,7 @@ func (b *RedisBroker) prepareRedisPublication(shard *RedisShard, ch string, data
 		return redisPublication{
 			kind: redisPublishIdempotent,
 			keys: keys,
-			args: []string{convert.BytesToString(byteMessage), publishChannelStr, publishCommand, resultExpire},
+			args: []string{message, publishChannelStr, publishCommand, resultExpire},
 		}, nil
 	}
 
@@ -251,7 +319,7 @@ func (b *RedisBroker) prepareRedisPublication(shard *RedisShard, ch string, data
 		kind: kind,
 		keys: []string{string(streamKey), string(historyMetaKey), string(resultKey)},
 		args: []string{
-			convert.BytesToString(byteMessage),
+			message,
 			strconv.Itoa(size),
 			strconv.Itoa(int(opts.HistoryTTL.Seconds())),
 			publishChannelStr,

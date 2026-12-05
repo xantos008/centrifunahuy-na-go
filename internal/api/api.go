@@ -371,7 +371,7 @@ func (h *Executor) Broadcast(ctx context.Context, cmd *BroadcastRequest) *Broadc
 		result, err := h.node.PublishPrepared(items[0])
 		responses[0].Result, responses[0].Error = publicationResult(items[0].Channel, result, err)
 	} else {
-		for i, outcome := range h.node.PublishMany(items) {
+		for i, outcome := range h.node.PublishBroadcast(items) {
 			resp := responses[indexes[i]]
 			resp.Result, resp.Error = publicationResult(items[i].Channel, outcome.Result, outcome.Err)
 		}

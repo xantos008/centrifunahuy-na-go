@@ -167,7 +167,7 @@ func (n *Node) flushPublications(queue int, batch *publicationGroup) {
 
 func (n *Node) sendPublicationGroup(batch *publicationGroup) {
 	batch.results = make([]BrokerPublicationResult, len(batch.items))
-	n.publishRun(batch.items, batch.results)
+	n.publishRun(batch.items, batch.results, false)
 	close(batch.done)
 	n.grouping.finished()
 }
@@ -175,6 +175,16 @@ func (n *Node) sendPublicationGroup(batch *publicationGroup) {
 // PublishMany immediately sends an explicit series. Disabled namespaces form
 // barriers, including between two runs routed to the same broker.
 func (n *Node) PublishMany(items []BrokerPublication) []BrokerPublicationResult {
+	return n.publishMany(items, false)
+}
+
+// PublishBroadcast publishes the destinations of an explicit multi-channel broadcast.
+// Standalone Redis can send larger byte-bounded runs of plain PUBLISH commands.
+func (n *Node) PublishBroadcast(items []BrokerPublication) []BrokerPublicationResult {
+	return n.publishMany(items, true)
+}
+
+func (n *Node) publishMany(items []BrokerPublication, broadcast bool) []BrokerPublicationResult {
 	results := make([]BrokerPublicationResult, len(items))
 	if len(items) == 0 {
 		return results
@@ -197,32 +207,40 @@ func (n *Node) PublishMany(items []BrokerPublication) []BrokerPublicationResult 
 		if n.config.GetPublicationGrouping != nil {
 			disabled, _ := n.config.GetPublicationGrouping(item.Channel)
 			if disabled {
-				n.publishRun(items[start:i], results[start:i])
+				n.publishRun(items[start:i], results[start:i], broadcast)
 				results[i].Result, results[i].Err = n.getBroker(item.Channel).Publish(item.Channel, item.Data, item.Options)
 				start = i + 1
 			}
 		}
 	}
-	n.publishRun(items[start:], results[start:])
+	n.publishRun(items[start:], results[start:], broadcast)
 	for i, outcome := range results {
 		n.observePublication(items[i], outcome.Result, outcome.Err)
 	}
 	return results
 }
 
-func (n *Node) publishRun(items []BrokerPublication, results []BrokerPublicationResult) {
+func (n *Node) publishRun(items []BrokerPublication, results []BrokerPublicationResult, broadcast bool) {
 	for len(items) > 0 {
-		limit := min(len(items), maxPublicationGroup)
 		first, supported := asGroupedPublisher(n.getBroker(items[0].Channel))
+		redis, _ := first.(*RedisBroker)
+		standalone := broadcast && redis != nil && !redis.sharding && redis.shards[0].shard.Mode() == RedisShardModeStandalone && !redis.config.SkipPubSub
+		plain := standalone && plainBroadcastOptions(items[0].Options)
+		limit := maxPublicationGroup
+		if plain {
+			limit = redisBroadcastCommandLimit
+		}
 		end := 1
-		for end < limit {
+		for end < min(limit, len(items)) {
 			next, ok := asGroupedPublisher(n.getBroker(items[end].Channel))
-			if supported != ok || first != next {
+			if supported != ok || first != next || (standalone && plain != plainBroadcastOptions(items[end].Options)) {
 				break
 			}
 			end++
 		}
-		if supported {
+		if plain {
+			redis.publishPlainBroadcast(items[:end], results[:end])
+		} else if supported {
 			first.publishMany(items[:end], results[:end])
 		} else {
 			n.publishIndependent(items[:end], results[:end])
