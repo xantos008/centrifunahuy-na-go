@@ -1,5 +1,6 @@
 """Validate and summarize the optional Redis history timing trial."""
 
+import argparse
 import csv
 from pathlib import Path
 import re
@@ -28,7 +29,7 @@ def timings(name, durations):
     }
 
 
-def summarize(trials, row):
+def summarize(trials, row, uninstrumented=False):
     arm = row["revision"]
     stem = f'{int(row["block"]):02d}-{row["position"]}-{arm}'
     base = trials / stem
@@ -67,6 +68,28 @@ def summarize(trials, row):
         result[f"redis_{command}_usec_total"] = delta[command][1]
     if abs(result["http_rtt_p50_ms"] - float(row["http_p50_ms"])) > 1e-10:
         raise ValueError(f"{stem}: HTTP median differs from driver report")
+    if uninstrumented:
+        warm_count = int(row["warm_seconds"]) * int(row["requests_per_second"])
+        warm_eval, warm_usec, warm_rejected, warm_failed = before["eval"]
+        warm_xadd, _, warm_xadd_rejected, warm_xadd_failed = before["xadd"]
+        if (any(len(sample) != 1 for sample in samples)
+                or int(row["offered_requests"]) != count
+                or float(row["duration_s"]) < int(row["scheduled_seconds"])
+                or warm_count != 60 or warm_eval != warm_count * 8 or warm_rejected or warm_failed
+                or before.get("evalsha", (0,))[0] or warm_xadd != warm_count * 1000
+                or warm_xadd_rejected or warm_xadd_failed
+                or before["publish"][0] < warm_count * 1000 or any(delta["xadd"][2:])
+                or int(row["redis_xadd_calls_with_warmup"]) != after["xadd"][0]):
+            raise ValueError(f"{stem}: invalid warm-up counts or uninstrumented samples")
+        result.update({
+            "warm_redis_eval_calls": warm_eval,
+            "warm_redis_eval_usec_total": warm_usec,
+            "warm_redis_xadd_calls": warm_xadd,
+            "warm_redis_publish_calls": before["publish"][0],
+            "redis_eval_usec_per_request": eval_usec / count,
+            "combined_cores": float(row["redis_cores"]) + float(row["server_cores"]),
+        })
+        return result
     if arm == "normal" and all(len(sample) == 1 for sample in samples):
         return result
 
@@ -96,11 +119,14 @@ def summarize(trials, row):
     return result
 
 
-def main(trials):
+def main(trials, uninstrumented_arm=None):
     with (trials / "runs.csv").open(newline="") as stream:
-        results = [summarize(trials, row) for row in csv.DictReader(stream)]
-    if [row["revision"] for row in results] != ["normal", "spans", "spans", "normal"] * 2:
+        rows = list(csv.DictReader(stream))
+    before_arm, after_arm = ("before-uninstrumented", uninstrumented_arm) if uninstrumented_arm else ("normal", "spans")
+    if ([row["revision"] for row in rows] != [before_arm, after_arm, after_arm, before_arm] * 2
+            or [int(row["block"]) for row in rows] != [1, 1, 2, 2, 3, 3, 4, 4]):
         raise ValueError("expected four alternating pairs")
+    results = [summarize(trials, row, uninstrumented_arm is not None) for row in rows]
     fields = dict.fromkeys(field for result in results for field in result)
     writer = csv.DictWriter(sys.stdout, fields, lineterminator="\n")
     writer.writeheader()
@@ -108,6 +134,8 @@ def main(trials):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        sys.exit(f"usage: {sys.argv[0]} TRIAL_DIRECTORY")
-    main(Path(sys.argv[1]))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("trials", type=Path, help="trial directory")
+    parser.add_argument("--uninstrumented", metavar="AFTER_ARM", help="compare two servers without timing spans")
+    args = parser.parse_args()
+    main(args.trials, args.uninstrumented)

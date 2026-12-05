@@ -151,15 +151,16 @@ done
 
 ## Redis history broadcast timing
 
-The [optional timing patch](redis-broadcast/history-timing.patch) measures each Rueidis `Do().ToArray()` separately and returns the spans with the HTTP reply. The patch also extends the existing runner and driver to collect per-request timings and pre/post Redis command counters for both arms. The normal arm uses the original server and the same extended driver. Apply the patch only in a disposable source tree at `c41bb7d` or its merge `243b76e`.
+The [optional timing patch](redis-broadcast/history-timing.patch) measures each Rueidis `Do().ToArray()` separately and returns the spans with the HTTP reply. The patch also extends the existing runner and driver to collect per-request timings and pre/post Redis command counters for both arms. The normal arm uses the original server and the same extended driver. Apply the patch in a disposable source tree at `ac97d00` or its merge `62c83fe` for the post-PR #20 baseline. Use `c41bb7d` or its merge `243b76e` to reproduce the earlier measurement.
 
 With native Redis 8.4.0 first on `PATH` and Go 1.27.4, run these commands from the repository root.
 
 ```sh
 timing_tools="$PWD/misc/benchmarking/redis-broadcast"
 timing_dir=$(mktemp -d)
+timing_base=ac97d00
 mkdir "$timing_dir/source"
-git archive 243b76e | tar -xf - -C "$timing_dir/source"
+git archive "$timing_base" | tar -xf - -C "$timing_dir/source"
 (
   cd "$timing_dir/source"
   export CGO_ENABLED=0
@@ -177,32 +178,110 @@ python3 "$timing_tools/history-timing.py" "$timing_dir/trials" > "$timing_dir/hi
 
 The driver measures HTTP from immediately before sending through reading and closing the response body. The eight Redis spans begin after building each EVAL command and end when Rueidis returns the decoded outer array. The seven gaps include processing the previous reply and preparing the next command. The first and last handler spans cover entry to the first call and the last call through response encoding. The remaining HTTP time includes transport, middleware, writing the encoded body, and sending the timing header. The instrumented round-trip sum and gaps are calculated for each broadcast before computing their trial statistics.
 
-The 256-byte history workload offers 30,000 destinations per second with zero subscribers. Each of the eight timed trials verified 180 successful broadcasts and 180,000 destinations with no drops or errors, including the validation of each stream position. The command counter deltas exclude the 60 warm-up broadcasts. Each trial recorded exactly 1,440 EVAL calls, 180,000 XADD calls, and zero failed or rejected EVAL calls or EVALSHA calls. Each instrumented broadcast made seven calls covering 128 destinations and one covering 104.
+The 256-byte history workload offers 30,000 destinations per second with zero subscribers. In each measurement, all eight timed trials verified 180 successful broadcasts and 180,000 destinations with no drops or errors, including the validation of each stream position. The command counter deltas exclude the 60 warm-up broadcasts. Each trial recorded exactly 1,440 EVAL calls, 180,000 XADD calls, and zero failed or rejected EVAL calls or EVALSHA calls. Each instrumented broadcast made seven calls covering 128 destinations and one covering 104.
 
 The CSV keeps per-trial wall-time sums in nanoseconds and Redis's aggregate EVAL execution time in microseconds. The EVAL total already includes nested commands. Comparing the EVAL mean with the mean summed Rueidis spans leaves time for queueing, RESP serialization and decoding, loopback transport, and Redis work outside the command timer. The `normal` rows have empty group timing fields.
 
-In the four measured instrumented trials, summed round trips averaged 8.421 ms of the 9.569 ms mean HTTP latency. This includes 6.611 ms of EVAL execution and 1.810 ms outside the Redis command timer. The seven gaps averaged 0.357 ms per request. Pooled HTTP p50 was 9.309 ms with timing enabled and 9.274 ms in the normal arm. The paired p50 changes ranged from −2.05% to +1.89%. [Per-trial measurements](results/publishing-history-timing-redis-arm64.csv)
+At `243b76e`, summed round trips averaged 8.421 ms of the 9.569 ms mean HTTP latency. This includes 6.611 ms of EVAL execution and 1.810 ms outside the Redis command timer. The seven gaps averaged 0.357 ms per request. Pooled HTTP p50 was 9.309 ms with timing enabled and 9.274 ms in the normal arm. The paired p50 changes ranged from −2.05% to +1.89%. [Per-trial measurements](results/publishing-history-timing-redis-arm64.csv)
+
+At `ac97d00`, summed round trips averaged 7.940 ms of the 9.014 ms mean HTTP latency, with 6.247 ms of EVAL execution and 1.693 ms outside the Redis command timer. The seven gaps averaged 0.297 ms per request. The handler averaged 0.237 ms before the first call and 0.208 ms from the last reply through response encoding. The remaining HTTP time averaged 0.332 ms. Pooled HTTP p50 was 8.850 ms with timing enabled and 8.807 ms in the normal arm, an increase of 0.48%. The paired p50 increases ranged from 0.07% to 1.53%. [Per-trial measurements](results/publishing-history-timing-post20-redis-arm64.csv)
+
+## Grouped epoch research build
+
+The [optional grouped-epoch patch](redis-broadcast/group-history-epochs.patch) packs the epoch candidates for each grouped Redis call. Build the research binary on a disposable archive of `62c83fe`.
+
+```sh
+history_tools="$PWD/misc/benchmarking/redis-broadcast"
+history_dir=$(mktemp -d)
+mkdir "$history_dir/source"
+git archive 62c83fe | tar -xf - -C "$history_dir/source"
+(
+  cd "$history_dir/source"
+  export CGO_ENABLED=0
+  go build -buildvcs=false -o "$history_dir/main" .
+  git apply --unidiff-zero "$history_tools/group-history-epochs.patch"
+  go build -buildvcs=false -o "$history_dir/group" .
+)
+```
 
 ## Concurrent Redis PING during history broadcasts
 
-Run the two-arm acceptance comparison from the repository root with native Redis 8.4.0 on `PATH` and Go 1.27.4. The optional [probe patch](redis-broadcast/contention-probe.patch) adds the same independent PING workload used during the four-arm experiment.
+Use the two research binaries built above, native Redis 8.4.0 on `PATH`, and Go 1.27.4. The optional [probe patch](redis-broadcast/contention-probe.patch) adds the same independent PING workload used during the four-arm experiments. Apply it in a separate archive to build the driver.
 
 ```sh
-probe_tools="$PWD/misc/benchmarking/redis-broadcast"
 probe_dir=$(mktemp -d)
 mkdir "$probe_dir/base"
-git archive 243b76e | tar -xf - -C "$probe_dir/base"
-CGO_ENABLED=0 go build -buildvcs=false -o "$probe_dir/candidate" .
+git archive 62c83fe | tar -xf - -C "$probe_dir/base"
 (
   cd "$probe_dir/base"
-  CGO_ENABLED=0 go build -buildvcs=false -o "$probe_dir/base-server" .
-  git apply --unidiff-zero "$probe_tools/contention-probe.patch"
+  git apply --unidiff-zero "$history_tools/contention-probe.patch"
   CGO_ENABLED=0 go build -buildvcs=false -o "$probe_dir/driver" misc/benchmarking/redis-broadcast/main.go
   python3 misc/benchmarking/redis-broadcast/run.py \
     --out "$probe_dir/trials" --driver "$probe_dir/driver" \
     --workload 256-history --blocks 8 --warm 2 --seconds 6 \
-    "main=$probe_dir/base-server" "candidate=$probe_dir/candidate"
+    "main=$history_dir/main" "group=$history_dir/group"
 )
 ```
 
 The probe uses a separate persistent Redis connection at 200 PINGs/s. It records each scheduled slot in the driver's six-second measurement window, including missed sends and errors. The RTT percentile measures send to reply. The scheduled percentile also includes delay before sending. The throughput and acknowledgement counts include draining broadcasts issued during the window. [Per-trial results and interpretation](../../docs/plan/phase-7.md#timing-standalone-redis-history-broadcasts)
+
+## Redis history controls
+
+`256-history-singleton` sends 800 HTTP broadcasts/s to the same history-enabled channel and exercises the single-channel Redis script. `256-history-fresh` sends five HTTP broadcasts/s, each to 1,000 previously unused channels. Both use a 256-byte JSON payload and the fixed-rate runner's history configuration. The fresh-channel driver checks that every acknowledgement returns offset 1 and a nonempty epoch, including warm-up. The runner checks for one XADD per successful destination across the full trial and records EVAL, EVALSHA and HSET counts with warm-up included.
+
+With the native Redis binaries on `PATH` and the fixed-rate driver built above, run four alternating pairs to compare the grouped research build with main on fresh channels.
+
+```sh
+run_redis_broadcast 256-history-fresh 4 "main=$history_dir/main" "group=$history_dir/group"
+```
+
+Each six-second fresh-channel trial verified 30,000 timed acknowledgements and counted 40,000 XADD and HSET calls with warm-up. The median paired HTTP p50 decreased by 2.18%. HTTP p99 increased in all four pairs, with a median increase of 31.14%. Each trial's p99 is its slowest timed request because the trial contains 30 timed broadcasts. [Grouped research fresh-channel measurements](results/publishing-history-lua-group-fresh-redis-arm64.csv)
+
+For the longer fresh-channel confirmation, use a separate output directory and 30 timed seconds.
+
+```sh
+python3 misc/benchmarking/redis-broadcast/run.py \
+  --driver "$bench_dir/driver" --out "$bench_dir/256-history-fresh-confirm" \
+  --workload 256-history-fresh --blocks 4 --warm 2 --seconds 30 \
+  "main=$history_dir/main" "group=$history_dir/group"
+```
+
+All eight 30-second trials verified 150,000 timed acknowledgements, with 149,000 completed within the window. The median paired HTTP p50 changed by +0.52%. HTTP p99 decreased in three of four pairs, with a median change of −9.92% and a range from −21.82% to +3.74%. The median trial p99 was 28.398 ms on main and 25.476 ms on the research build. [Longer fresh-channel measurements](results/publishing-history-lua-group-fresh-confirm-redis-arm64.csv)
+
+The discarded prototype also modified the history function shared with the single-channel script. The exploratory comparison used four alternating pairs for each workload. Both the singleton and fresh-channel workloads completed without drops or errors. [Prototype control measurements](results/publishing-history-lua-controls-redis-arm64.csv)
+
+The longer prototype singleton comparison targeted eight alternating pairs and 12 timed seconds per trial.
+
+```sh
+python3 misc/benchmarking/redis-broadcast/run.py \
+  --driver "$bench_dir/driver" --out "$bench_dir/256-history-singleton-confirm" \
+  --workload 256-history-singleton --blocks 8 --warm 2 --seconds 12 \
+  "main=$history_dir/main" "prototype=$bins/prototype"
+```
+
+Attempt 1 stopped with 30 warm-up drops on main. Attempt 2 stopped with 18 timed drops on the prototype. One pair passed validation in attempt 1 and two passed in attempt 2. Prototype HTTP p99 changed by +5.58%, +37.64% and −38.45% in those three pairs. The CSV retains all ten trials across both attempts and marks which trials and pairs passed validation. [Both longer prototype singleton attempts](results/publishing-history-lua-singleton-confirm-redis-arm64.csv)
+
+## Redis EVAL time before and after the Lua changes
+
+Use the research binaries built above for four alternating pairs at 30,000 destinations per second with native Redis 8.4.0 and Go 1.27.4. The timing driver snapshots Redis command counters after the two-second warm-up and after each six-second window and drain.
+
+```sh
+timing_dir=$(mktemp -d)
+mkdir "$timing_dir/base"
+git archive 62c83fe | tar -xf - -C "$timing_dir/base"
+(
+  cd "$timing_dir/base"
+  git apply --unidiff-zero "$history_tools/history-timing.patch"
+  CGO_ENABLED=0 go build -buildvcs=false -o "$timing_dir/driver" misc/benchmarking/redis-broadcast/main.go
+  python3 misc/benchmarking/redis-broadcast/run.py \
+    --out "$timing_dir/trials" --driver "$timing_dir/driver" \
+    --workload 256-history --blocks 4 --warm 2 --seconds 6 \
+    "before-uninstrumented=$history_dir/main" "after-group-uninstrumented=$history_dir/group"
+)
+python3 "$history_tools/history-timing.py" "$timing_dir/trials" \
+  --uninstrumented after-group-uninstrumented > "$timing_dir/history-lua-group-eval.csv"
+```
+
+Each grouped research trial verified 180 successful broadcasts, 180,000 destinations, 1,440 EVAL calls and 180,000 XADD calls. Redis's aggregate EVAL time per successful request averaged 6,342 µs on main and 6,300 µs with the grouped change. The median paired EVAL time decreased by 0.34%, Redis CPU by 1.58% and HTTP p50 by 1.58%. HTTP p99 increased in all four pairs, with a median increase of 84.62%. [Grouped research EVAL measurements](results/publishing-history-lua-group-eval-redis-arm64.csv)
+
+In the earlier prototype comparison, Redis's aggregate EVAL time per successful request averaged 6,344 µs on main and 5,980 µs on the prototype. The median of the four paired ratios showed decreases of 6.24% for EVAL time, 6.40% for Redis CPU, 4.97% for combined server and Redis CPU, and 4.59% for HTTP p50. [Prototype EVAL measurements](results/publishing-history-lua-eval-redis-arm64.csv)
