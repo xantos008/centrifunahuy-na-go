@@ -146,6 +146,9 @@ jobs:
       - name: Redis replica routing and Cluster topology changes
         run: bash test/integration/run-redis-topology.sh
 
+      - name: PostgreSQL replica routing and broker fan-out
+        run: bash test/integration/run-postgres-topology.sh
+
   analytics:
     name: ClickHouse analytics and snapshot storage
     runs-on: ubuntu-latest

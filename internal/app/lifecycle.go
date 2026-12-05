@@ -861,7 +861,7 @@ func reloadConfig(
 		return errors.New("changes to ClickHouse analytics require a restart")
 	}
 	if (old.ClickHouseAnalytics.Snapshots.Enabled || newCfg.ClickHouseAnalytics.Snapshots.Enabled) &&
-		(old.Database != newCfg.Database || old.Admin.Enabled != newCfg.Admin.Enabled) {
+		(!old.Database.Equal(newCfg.Database) || old.Admin.Enabled != newCfg.Admin.Enabled) {
 		return errors.New("admin snapshot configuration changed and requires a restart")
 	}
 	if old.Connections.Enabled != newCfg.Connections.Enabled {
@@ -885,6 +885,9 @@ func reloadConfig(
 	}
 	if old.RedisPerformanceChanged(&newCfg) {
 		return errors.New("changes to Redis replica or sharded PUB/SUB configuration require a restart")
+	}
+	if old.PostgresScalingChanged(&newCfg) {
+		return errors.New("changes to PostgreSQL broker routing require a restart")
 	}
 	if err := checkRevocationReload(old, &newCfg); err != nil {
 		return err
@@ -910,8 +913,11 @@ func reloadConfig(
 	}
 	if old.Admin.Audit != newCfg.Admin.Audit ||
 		old.Admin.Audit.Log.Enabled && old.Admin.Enabled != newCfg.Admin.Enabled ||
-		old.Admin.Audit.PostgreSQL.Enabled && old.Database != newCfg.Database {
+		old.Admin.Audit.PostgreSQL.Enabled && !old.Database.Equal(newCfg.Database) {
 		return errors.New("admin audit configuration changed and requires a restart")
+	}
+	if !old.Database.Equal(newCfg.Database) && (old.Database.Enabled || newCfg.Database.Enabled) {
+		return errors.New("changes to PostgreSQL database pools require a restart")
 	}
 	if err := checkProxiesBuilt(newCfg, proxyMap); err != nil {
 		return err

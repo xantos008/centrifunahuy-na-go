@@ -28,6 +28,7 @@ import (
 	"github.com/xantos008/centrifunahuy-na-go/internal/config"
 	"github.com/xantos008/centrifunahuy-na-go/internal/confighelpers"
 	"github.com/xantos008/centrifunahuy-na-go/internal/consuming"
+	"github.com/xantos008/centrifunahuy-na-go/internal/database"
 	"github.com/xantos008/centrifunahuy-na-go/internal/jwtverify"
 	"github.com/xantos008/centrifunahuy-na-go/internal/logging"
 	"github.com/xantos008/centrifunahuy-na-go/internal/metrics"
@@ -85,6 +86,7 @@ type App struct {
 	grpcAPIVerifier      *jwtverify.ServerAPIVerifier
 	clientHandler        *client.Handler
 	survey               *survey.Caller
+	database             *database.Pools
 	revocation           *revocation.Manager
 	analyticsExporter    *analytics.Exporter
 	analyticsProjector   *analytics.Projector
@@ -248,9 +250,10 @@ func New(cmd *cobra.Command, configFile string, opts Options) (*App, error) {
 	phases := []func() error{
 		a.setupConfigAndLogging, // 1, 2
 		a.setupContainer,        // 3
-		a.setupProxies,          // 4
-		a.setupNode,             // 5
-		a.setupEngines,          // 6
+		a.setupDatabase,
+		a.setupProxies, // 4
+		a.setupNode,    // 5
+		a.setupEngines, // 6
 		a.setupAnalytics,
 		a.setupHandlers, // 7
 		a.setupServices, // 8
@@ -651,7 +654,7 @@ func (a *App) setupServices() error {
 	var writer adminsnapshot.RowWriter
 
 	if cfg.ClickHouseAnalytics.Snapshots.Enabled {
-		store, err := adminsnapshot.NewStorage(a.lifecycle.Context(), cfg.Database.PostgreSQL.DSN, cfg.ClickHouseAnalytics)
+		store, err := adminsnapshot.NewStorageWithPool(a.lifecycle.Context(), a.database.Primary(), cfg.ClickHouseAnalytics)
 		if err != nil {
 			return a.fatal(err, "error initializing snapshot storage")
 		}
@@ -665,15 +668,7 @@ func (a *App) setupServices() error {
 	}
 
 	if cfg.Admin.Enabled && cfg.Admin.Audit.PostgreSQL.Enabled {
-		store, err := adminaudit.NewPostgres(a.lifecycle.Context(), cfg.Database.PostgreSQL.DSN)
-		if err != nil {
-			return a.fatal(err, "error initializing admin audit PostgreSQL storage")
-		}
-		a.lifecycle.OnStop("admin audit PostgreSQL storage", func(context.Context) error {
-			store.Close()
-			return nil
-		})
-		a.adminAudit = store
+		a.adminAudit = adminaudit.UsePostgres(a.database.Primary())
 	}
 
 	useConsumingOpentelemetry := cfg.OpenTelemetry.Enabled && cfg.OpenTelemetry.Consuming

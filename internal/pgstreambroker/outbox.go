@@ -62,34 +62,19 @@ func (e *PostgresStreamBroker) runOutboxWorker(workerIdx int, initialCursor int6
 	w.Run(e.cancelCtx, e.closeCh)
 }
 
-// runOutboxWorkerWithLock is the per-shard outbox poller for fanout mode.
-// Wraps pgoutbox.LockWorker which uses a session-level advisory lock so only
-// one node per shard polls at a time.
-//
-// The initialCursor parameter is intentionally unused — pgoutbox.LockWorker
-// calls InitCursor on every lock acquisition (not just at startup) so the
-// cursor can catch up to MAX(id) after another node held the lock. Returning
-// a fixed startup value here is not a correctness bug (subscribers dedup by
-// offset; the position-check loop + history recovery close any live gap) but
-// it costs O(rows_since_startup) of re-fanout work on every re-acquisition.
-// Querying fresh MAX(id) each time keeps the steady-state cost bounded.
-func (e *PostgresStreamBroker) runOutboxWorkerWithLock(workerIdx int, _ int64) {
+// runOutboxWorkerWithLock resumes the shard checkpoint on its new leader.
+func (e *PostgresStreamBroker) runOutboxWorkerWithLock(workerIdx int) {
 	pollPool, shards := e.outboxWorkerConfig(workerIdx)
 
 	lw := &pgoutbox.LockWorker{
-		LockPool:      e.pool,
+		LockPool:      e.fanout.Locks,
+		Fanout:        e.fanout,
 		PollPool:      pollPool,
 		ShardIDs:      shards,
 		LockID:        e.conf.Outbox.AdvisoryLockBaseID + int64(workerIdx),
 		PollInterval:  e.conf.Outbox.PollInterval,
 		RetryInterval: e.conf.Outbox.AdvisoryLockRetryInterval,
-		InitCursor: func(ctx context.Context, p *pgxpool.Pool) (int64, error) {
-			cursor, err := e.initOutboxCursor(ctx, p)
-			if err == nil {
-				e.workersInitialized[workerIdx].Store(true)
-			}
-			return cursor, err
-		},
+		OnReady:       func() { e.workersInitialized[workerIdx].Store(true) },
 		ProcessBatch: func(ctx context.Context, p *pgxpool.Pool, cursor int64, sids []int) (int, int64, error) {
 			return e.processOutboxBatch(ctx, p, cursor, sids)
 		},
@@ -253,7 +238,7 @@ func (e *PostgresStreamBroker) processOutboxBatch(
 					Epoch:      en.epoch,
 				})
 				if err != nil {
-					e.logErrorMsg("outbox forward to inner broker", err)
+					return 0, cursor, fmt.Errorf("outbox forward to inner broker: %w", err)
 				}
 			} else {
 				if err := e.eventHandler.HandlePublication(en.channel, en.pub, sp, false, nil); err != nil {
@@ -265,7 +250,7 @@ func (e *PostgresStreamBroker) processOutboxBatch(
 				// Joins shouldn't reach here in fanout mode (PublishJoin
 				// short-circuits to the inner broker), but handle defensively.
 				if err := e.conf.Broker.PublishJoin(en.channel, en.info); err != nil {
-					e.logErrorMsg("outbox forward join to inner broker", err)
+					return 0, cursor, fmt.Errorf("outbox forward join to inner broker: %w", err)
 				}
 			} else if en.info != nil {
 				if err := e.eventHandler.HandleJoin(en.channel, en.info); err != nil {
@@ -275,7 +260,7 @@ func (e *PostgresStreamBroker) processOutboxBatch(
 		case kindLeave:
 			if e.conf.Broker != nil {
 				if err := e.conf.Broker.PublishLeave(en.channel, en.info); err != nil {
-					e.logErrorMsg("outbox forward leave to inner broker", err)
+					return 0, cursor, fmt.Errorf("outbox forward leave to inner broker: %w", err)
 				}
 			} else if en.info != nil {
 				if err := e.eventHandler.HandleLeave(en.channel, en.info); err != nil {

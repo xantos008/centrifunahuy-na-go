@@ -5,6 +5,7 @@ package pgstreambroker
 import (
 	"context"
 	"fmt"
+	"github.com/xantos008/centrifunahuy-na-go/internal/pgoutbox"
 	"strings"
 
 	"github.com/xantos008/centrifunahuy-na-go/internal/pgschema"
@@ -127,6 +128,16 @@ func (e *PostgresStreamBroker) runMigrationsUnderLock(ctx context.Context, label
 //  6. Reconcile shard_lock; verify partitioned shape; pre-create partitions.
 //  7. Final schema_version write — fatal on failure.
 func (e *PostgresStreamBroker) EnsureSchema(ctx context.Context) error {
+	if err := e.ensureSchema(ctx); err != nil {
+		return err
+	}
+	if e.conf.Broker != nil {
+		return pgoutbox.EnsureFanoutSchema(ctx, e.pool, e.names.shardLock)
+	}
+	return nil
+}
+
+func (e *PostgresStreamBroker) ensureSchema(ctx context.Context) error {
 	const label = "pgstreambroker"
 
 	dbVersion, isFresh, err := pgschema.ReadSchemaVersion(ctx, e.pool, e.names.schemaVersion)

@@ -125,6 +125,7 @@ type RedisMapBrokerCommon struct {
 
 // PostgresMapBroker is a configuration for PostgreSQL-based map broker.
 type PostgresMapBroker struct {
+	PostgresBrokerScaling `mapstructure:",squash" yaml:",inline"`
 	// DSN is the primary PostgreSQL connection string.
 	// Example: "postgres://user:pass@localhost:5432/dbname?sslmode=disable".
 	DSN string `mapstructure:"dsn" json:"dsn" envconfig:"dsn" yaml:"dsn" toml:"dsn" expose:"url" doc:"Primary PostgreSQL connection string, e.g. <<postgres://user:pass@localhost:5432/dbname?sslmode=disable>>."`
@@ -188,6 +189,7 @@ type PostgresMapBrokerOutbox struct {
 // It implements centrifuge.Broker for stream subscriptions, providing
 // transactional publishing alongside business writes in the same SQL transaction.
 type PostgresStreamBroker struct {
+	PostgresBrokerScaling `mapstructure:",squash" yaml:",inline"`
 	// DSN is the primary PostgreSQL connection string.
 	DSN string `mapstructure:"dsn" json:"dsn" envconfig:"dsn" yaml:"dsn" toml:"dsn" expose:"url" doc:"Primary PostgreSQL connection string, e.g. <<postgres://user:pass@localhost:5432/dbname?sslmode=disable>>."`
 	// TLS is an optional TLS configuration for all PostgreSQL connections

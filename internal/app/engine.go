@@ -4,6 +4,7 @@ package app
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"reflect"
 
@@ -67,7 +68,6 @@ func (a *App) configureEngines() error {
 			if c, ok := broker.(centrifuge.Closer); ok {
 				_ = c.Close(context.Background())
 			}
-			broker = nil
 		}
 		switch cfg.Broker.Type {
 		case "redisnats":
@@ -169,8 +169,40 @@ func createMemoryBroker(n *centrifuge.Node) (centrifuge.Broker, error) {
 	return broker, nil
 }
 
-func createPostgresStreamBroker(node *centrifuge.Node, name string, pgCfg configtypes.PostgresStreamBroker, routed bool) (centrifuge.Broker, error) {
+func (a *App) postgresFanout(kind, name string, cfg configtypes.PostgresBrokerFanout) (centrifuge.Broker, error) {
+	if !cfg.Enabled {
+		return nil, nil
+	}
+	// Scope the live transport to this logical broker, even when stream,
+	// map and named routes share the same Redis or NATS deployment.
+	suffix := ".postgres." + kind
+	if name != "" {
+		suffix += ".named-" + base64.RawURLEncoding.EncodeToString([]byte(name))
+	}
+	switch cfg.Type {
+	case "redis":
+		cfg.Redis.Prefix += suffix
+		b, _, err := a.createRedisBroker(name, configtypes.RedisBroker{RedisPrefixed: cfg.Redis}, false)
+		if err != nil {
+			return nil, err
+		}
+		return b, nil
+	case "nats":
+		cfg.Nats.Prefix += suffix
+		return natsbroker.NewPostgresFanout(a.node, cfg.Nats)
+	default:
+		return nil, fmt.Errorf("unknown PostgreSQL fan-out transport %q", cfg.Type)
+	}
+}
+
+func (a *App) createPostgresStreamBroker(name string, pgCfg configtypes.PostgresStreamBroker, routed bool) (centrifuge.Broker, error) {
+	fanout, err := a.postgresFanout("stream", name, pgCfg.BrokerFanout)
+	if err != nil {
+		return nil, err
+	}
 	pgBrokerCfg := pgstreambroker.PostgresStreamBrokerConfig{
+		Broker:                 fanout,
+		ReplicaDSN:             pgCfg.Replica.DSN,
 		Name:                   name,
 		LocalSubscriptionsOnly: routed,
 		DSN:                    pgCfg.DSN,
@@ -187,12 +219,16 @@ func createPostgresStreamBroker(node *centrifuge.Node, name string, pgCfg config
 		PartitionLookaheadDays: pgCfg.PartitionLookaheadDays,
 		PartitionRetentionDays: pgCfg.PartitionRetentionDays,
 		Outbox: pgstreambroker.OutboxConfig{
-			PollInterval: pgCfg.Outbox.PollInterval.ToDuration(),
-			BatchSize:    pgCfg.Outbox.BatchSize,
+			AdvisoryLockBaseID: pgCfg.BrokerFanout.AdvisoryLockBaseID,
+			PollInterval:       pgCfg.Outbox.PollInterval.ToDuration(),
+			BatchSize:          pgCfg.Outbox.BatchSize,
 		},
 	}
-	broker, err := pgstreambroker.NewPostgresStreamBroker(node, pgBrokerCfg)
+	broker, err := pgstreambroker.NewPostgresStreamBroker(a.node, pgBrokerCfg)
 	if err != nil {
+		if closer, ok := fanout.(centrifuge.Closer); ok {
+			_ = closer.Close(context.Background())
+		}
 		return nil, fmt.Errorf("error creating Postgres stream broker: %w", err)
 	}
 	if !pgCfg.SkipSchemaInit {
@@ -304,7 +340,7 @@ func (a *App) newStreamBroker(name string, cfg configtypes.Broker) (centrifuge.B
 		b, err := newNatsBroker(a.node, a.container, cfg.Nats)
 		return b, "nats", err
 	case "postgres":
-		b, err := createPostgresStreamBroker(a.node, name, cfg.Postgres, a.named.brokers != nil || a.named.maps != nil)
+		b, err := a.createPostgresStreamBroker(name, cfg.Postgres, a.named.brokers != nil || a.named.maps != nil)
 		return b, "postgres", err
 	default:
 		return nil, "", fmt.Errorf("unknown broker type: %s", cfg.Type)
@@ -382,7 +418,13 @@ func (a *App) newMapBroker(name string, cfg configtypes.MapBroker) (centrifuge.M
 			node, name, cfg.Redis.Prefix, redisShards, cfg.Redis.RedisMapBrokerCommon)
 	case "postgres":
 		pgCfg := cfg.Postgres
+		fanout, err := a.postgresFanout("map", name, pgCfg.BrokerFanout)
+		if err != nil {
+			return nil, "", err
+		}
 		pgBrokerCfg := pgmapbroker.PostgresMapBrokerConfig{
+			Broker:                 fanout,
+			ReplicaDSN:             pgCfg.Replica.DSN,
 			Name:                   name,
 			LocalSubscriptionsOnly: a.named.brokers != nil || a.named.maps != nil,
 			DSN:                    pgCfg.DSN,
@@ -400,12 +442,16 @@ func (a *App) newMapBroker(name string, cfg configtypes.MapBroker) (centrifuge.M
 			PartitionLookaheadDays: pgCfg.PartitionLookaheadDays,
 			PartitionRetentionDays: pgCfg.PartitionRetentionDays,
 			Outbox: pgmapbroker.OutboxConfig{
-				PollInterval: pgCfg.Outbox.PollInterval.ToDuration(),
-				BatchSize:    pgCfg.Outbox.BatchSize,
+				AdvisoryLockBaseID: pgCfg.BrokerFanout.AdvisoryLockBaseID,
+				PollInterval:       pgCfg.Outbox.PollInterval.ToDuration(),
+				BatchSize:          pgCfg.Outbox.BatchSize,
 			},
 		}
 		pgBroker, err := pgmapbroker.NewPostgresMapBroker(node, pgBrokerCfg)
 		if err != nil {
+			if closer, ok := fanout.(centrifuge.Closer); ok {
+				_ = closer.Close(context.Background())
+			}
 			return nil, "", fmt.Errorf("error creating Postgres map broker: %w", err)
 		}
 		if !pgCfg.SkipSchemaInit {

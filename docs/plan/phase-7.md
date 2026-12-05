@@ -215,3 +215,49 @@ The benchmark ran on an Apple M3 Pro in a linux/arm64 container with Go 1.27.4, 
 | Map, 7.3 grouped | 12,601 [11,902–12,621] | 128.3 [113.0–134.5] | 1,510 | 23 | 3 |
 
 Grouping reduced connections from 128 to three for both brokers in every trial. The grouped and per-partition throughput ranges overlap on 7.3. Per-partition stream throughput was 6.5% lower at the median than the Phase 6 baseline in this workload.
+
+## Step 7.4 results
+
+The default and named PostgreSQL brokers expose replica reads and Redis or NATS fan-out. Stream history, including server API requests, uses the configured shard's standby. Subscriber map reads and outbox polls use the same shard-to-replica mapping. Uncached map reads, writes and migrations use the primary. Replica configuration must include both the enable flag and a nonempty DSN list. Startup rejects overlapping fan-out lock ranges for brokers with identical primary DSNs. [Operator settings](../operations/engines.md#postgresql-read-replicas-and-broker-fan-out) · [Config regressions](../../internal/config/postgres_scaling_test.go)
+
+The opt-in fan-out path seeds each shard at the end of the existing outbox. Each elected worker forwards a batch and records its position on the primary session holding its advisory lock. A replacement leader resumes at that position, including publications committed while election was in progress. Duplicate transport deliveries carry the original stream or map position. Map fan-out preserves keys, removals and previous data for delta subscribers. Direct polling uses the inherited schema and workers. [Worker and checkpoint implementation](../../internal/pgoutbox/fanout.go)
+
+The isolated PostgreSQL 18.7 fixture creates a physical standby using a base backup. The mounted server tests pause and resume WAL replay, stop and restart the standby, and exercise transaction commit, rollback, forced duplicate deliveries, tombstones and leader takeover with Redis and NATS. A separate controller fixture verifies that standby polling stops live delivery while replay is paused and catches up after replay resumes. The v6.8.0 release notes establish the controller's data path. Its public configuration spelling is still open under ADR-0024. [Broker tests](../../internal/app/postgres_topology_integration_test.go) · [Controller test](../../internal/controllers/controller_postgres_standby_test.go) · [Public configuration decision](../research/open-questions.md)
+
+Shared PostgreSQL storage defaults to 16 connections per configured pool and exports eight pgx statistics per pool. With standby replay paused, the mounted application wrote a block rule, reloaded it from the primary and reported an acquire timeout at a pool limit of one. Durable admin storage shares the primary pool. Push device and queue storage and their migrations remain assigned to Phase 8. [Pool settings and migration ownership](../operations/postgresql-storage.md) · [Mounted shared-storage test](../../internal/app/database_integration_test.go)
+
+### PostgreSQL polling and storage benchmarks
+
+On an Apple M3 Pro with Go 1.27.4 (darwin/arm64), two mounted servers polled one stream and one map shard each. The fixture sampled the total batch SELECT rate in PostgreSQL over three two-second idle intervals per configuration, using four logical CPUs. Relay modes reduced the median query rate by approximately half. This workload measures idle database polling. [Benchmark source](../../internal/app/postgres_polling_integration_test.go) · [Reproduction commands](../../misc/benchmarking/readme.md#postgresql-outbox-polling)
+
+| Configuration | Combined stream and map polls per second, median [min–max] |
+|---|---:|
+| Phase 6 direct polling, `feb7ef6` | 77.92 [76.93–77.93] |
+| 7.4 direct polling | 77.92 [76.90–77.93] |
+| 7.4 Redis fan-out | 38.96 [37.97–38.96] |
+| 7.4 NATS fan-out | 37.96 [37.96–38.95] |
+
+With one logical CPU and three samples, gathering the Go collector alone took a median 33.74 µs [32.27–40.76], 69,560 B and 361 allocations. Adding two idle pgx pools and 16 samples took 43.17 µs [42.26–43.66], 78,744 B and 597 allocations. This benchmark uses local pgx statistics without querying PostgreSQL. [Storage metrics benchmark](../../internal/database/metrics_test.go)
+
+### Verification commands
+
+```sh
+go test ./...
+go vet ./...
+go test -race ./internal/adminaudit ./internal/adminsnapshot ./internal/app ./internal/config ./internal/configtypes ./internal/controllers ./internal/database ./internal/natsbroker ./internal/pgmapbroker ./internal/pgoutbox ./internal/pgstreambroker ./internal/pro/revocation
+go test -run='^$' -fuzz='^FuzzNamedEngineDecode$' -fuzztime=30s -parallel 2 ./internal/configtypes
+bash test/integration/run-postgres-topology.sh
+bash test/integration/run-postgres-topology.sh go test -p=1 -race -tags=integration -count=1 -timeout=8m ./internal/pgoutbox ./internal/pgstreambroker ./internal/pgmapbroker
+bash test/analytics/run.sh
+make lint
+.bin/golangci-lint run --timeout=10m --new-from-rev=bfc23bd --build-tags=integration ./internal/app ./internal/controllers
+make licenses-check
+make vuln
+make library-test
+```
+
+All 42 applicable `p` compatibility scenarios passed in both differential and golden modes (344.796 s and 176.407 s). The `p-notify` profile passed its three applicable scenarios per mode (5.498 s and 4.353 s). Each run used `go test -json -count=1 -timeout=20m ./scenarios/` in `test/compat`, isolated reference and server databases, and the existing golden files. [Compatibility harness](../testing/compatibility-suite.md)
+
+The routing/configuration fuzzer executed 255,668 cases in 30 seconds. Project lint, changed-line lint with integration tags, license and vulnerability checks passed. An unrestricted integration-tagged app lint run also reported two pre-existing unchecked channel receives in `internal/app/watch_config_test.go`. The real PostgreSQL race suite covered all inherited outbox, stream and map package tests. Mounted telemetry tests checked all eight pool families over Prometheus and OTLP in both product naming modes.
+
+Step 7.4 passed local acceptance on 2026-12-05. NATS fan-out also passed with replica polling and primary-side lock ownership combined. After Redis rejected a forward, the shard checkpoint stayed behind the affected row and the worker delivered it when relay access returned. The pinned library inventory matched all 1,531 baseline results byte for byte, with 1,526 passes and five expected skips. [Library baseline](../testing/baseline-library-tests.md)

@@ -45,8 +45,8 @@ func (c *Config) prepareValidated() error {
 	if err := c.prepareUserStatus(); err != nil {
 		return err
 	}
-	if c.Database.Enabled && strings.TrimSpace(c.Database.PostgreSQL.DSN) == "" {
-		return errors.New("database.postgresql.dsn is required when database.enabled is true")
+	if err := c.Database.Validate(); err != nil {
+		return err
 	}
 	if err := c.validateRevocation(); err != nil {
 		return err
@@ -117,6 +117,9 @@ func (c Config) validate() error {
 		return err
 	}
 	if err := c.validateRedisPerformance(); err != nil {
+		return err
+	}
+	if err := c.validatePostgresBrokers(); err != nil {
 		return err
 	}
 	if err := c.validateController(); err != nil {

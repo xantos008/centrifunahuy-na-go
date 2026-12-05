@@ -131,3 +131,26 @@ Named definitions, assignments and namespace routing changes that can remap an a
 Set `controller.enabled` with `controller.type` `redis`, `nats` or `postgres` to use a dedicated backend for node discovery and cross-node commands. For example, `{"controller":{"enabled":true,"type":"nats","nats":{"url":"nats://control:4222","prefix":"control"}}}` sends those operations through NATS. Use the same controller settings on all cluster nodes. Redis and NATS control messages have the delivery guarantees of their Pub/Sub transport.
 
 A controller outage can interrupt discovery and remote commands while healthy data brokers still deliver publications. The node list can retain peers until their discovery information expires. A data broker outage affects operations on its routes while discovery and commands on a healthy controller continue. Test those paths separately when diagnosing a disruption.
+
+## PostgreSQL read replicas and broker fan-out
+
+The default and named PostgreSQL stream and map brokers accept the following options inside their `postgres` object.
+
+```json
+{
+  "dsn": "postgres://primary/realtime",
+  "replica": {"enabled": true, "dsn": ["postgres://standby/realtime"]},
+  "broker_fanout": {
+    "enabled": true, "type": "redis",
+    "redis": {"address": ["redis://relay:6379"], "prefix": "realtime"}
+  }
+}
+```
+
+For NATS use `"type":"nats"` and `"nats":{"url":"nats://relay:4222","prefix":"realtime"}`. Keep replica DSNs in the same order on every node. The broker assigns a channel to a SQL shard and uses that shard's replica for outbox polling, stream history (including server API calls) and subscriber map state or stream reads. A lagging replica can therefore delay live delivery and return older history. A failed replica interrupts those routed reads until it is available again. Map writes, transactional publishing, schema maintenance, uncached map reads and map statistics use the primary. [Pinned broker documentation](https://github.com/centrifugal/centrifugal.dev/blob/69da71466274f741bfe924bbf4a62a9124ec5776/docs/pro/map_subscriptions.md#postgresql-enhancements)
+
+With fan-out, one server polls each shard and forwards committed rows over the configured Redis or NATS connection. The lock ID equals `broker_fanout.advisory_lock_base_id + shard_id`. The built-in bases are 5,067,067,000 for streams and 4,067,067,000 for maps. Configure disjoint ranges for additional brokers using the same database. Startup validation compares the literal primary DSNs. Check aliases for the same database when assigning ranges. Use a session-capable primary endpoint for advisory locks. Each broker may open up to `num_shards` additional primary connections for lock sessions, independently of its data pool.
+
+Cedrazeka stores the last forwarded outbox ID in a primary-side table for each broker storage prefix and encoding. With the default prefix these are `cf_stream_fanout` and `cf_map_fanout` for JSON, or `cf_binary_stream_fanout` and `cf_binary_map_fanout` for binary data. Automatic schema initialization creates the active table. With `skip_schema_init`, provision it with columns `lock_id bigint PRIMARY KEY` and `last_id bigint NOT NULL`, and grant the broker SELECT, INSERT and UPDATE. The first run starts at the current end of the outbox. Successors resume the checkpoint; a crash between forwarding and checkpointing can repeat publications with the same position. Subscribers use stream recovery or map catch-up across a live transport outage. Outbox retention bounds the available replay window.
+
+Enabling fan-out or changing replica order, shard layout or routing settings requires a coordinated restart. Pool sizing and migrations for shared feature storage have a separate configuration. [Shared PostgreSQL storage](postgresql-storage.md)

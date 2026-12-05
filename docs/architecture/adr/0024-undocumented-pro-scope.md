@@ -15,5 +15,9 @@
 - For a documented PRO feature with undocumented details, the undocumented part becomes an open question (`PRO-OQ-*`). It is never guessed. If we still need behavior there, we choose it and label it **EXTENSION**, never "compatible".
 - Re-check at each re-baseline (baseline.md §Re-baselining). A feature that becomes documented moves into scope through an ADR.
 
+## PostgreSQL controller configuration (step 7.4)
+
+The v6.8.0 release notes establish primary-side writes and LISTEN/NOTIFY and optional standby polling. The controller's existing read-pool injection point covers that behavior. The linked configuration section is absent at the pinned docs revision, so the server keeps its current primary-based controller settings. PRO-OQ-03 remains open for the public key, defaults and opt-in validation. [Release notes](https://github.com/centrifugal/centrifugo-pro/releases/tag/v6.8.0) · [Physical standby test](../../../internal/controllers/controller_postgres_standby_test.go)
+
 ## Sources
 User decision DEC-06; pro-feature-inventory.md §gaps; PRO-OQ-01, PRO-OQ-23.

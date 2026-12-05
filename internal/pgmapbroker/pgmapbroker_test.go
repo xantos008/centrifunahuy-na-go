@@ -6,6 +6,7 @@ package pgmapbroker
 import (
 	"context"
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -2806,8 +2807,12 @@ func waitForAllShardLocksHeld(tb testing.TB, broker *PostgresMapBroker) {
 // Does NOT call node.Run() or SetBroker — the PG broker handles registration.
 func newTestRedisBrokerForFanout(tb testing.TB, n *centrifuge.Node) *centrifuge.RedisBroker {
 	tb.Helper()
+	address := os.Getenv("CEDRAZEKA_TEST_PG_REDIS_ADDR")
+	if address == "" {
+		address = "127.0.0.1:6379"
+	}
 	redisConf := centrifuge.RedisShardConfig{
-		Address:        "127.0.0.1:6379",
+		Address:        address,
 		IOTimeout:      10 * time.Second,
 		ConnectTimeout: 10 * time.Second,
 	}

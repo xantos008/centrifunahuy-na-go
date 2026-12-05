@@ -5,6 +5,7 @@ package natsbroker
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"maps"
@@ -35,8 +36,9 @@ type subWrapper struct {
 
 // NatsBroker is a broker on top of Nats messaging system.
 type NatsBroker struct {
-	node   *centrifuge.Node
-	config Config
+	node           *centrifuge.Node
+	config         Config
+	postgresFanout bool
 
 	initConnOnce        sync.Once
 	initConnErr         error
@@ -74,6 +76,17 @@ func New(n *centrifuge.Node, conf Config) (*NatsBroker, error) {
 	return b, nil
 }
 
+// NewPostgresFanout transports publications whose position and map metadata
+// have already been assigned by the PostgreSQL broker.
+func NewPostgresFanout(n *centrifuge.Node, conf configtypes.NatsPrefixed) (*NatsBroker, error) {
+	b, err := New(n, Config{NatsPrefixed: conf})
+	if err != nil {
+		return nil, err
+	}
+	b.postgresFanout = true
+	return b, nil
+}
+
 // SetRawModeDataCheck sets a function to check the data of messages which come
 // from Nats in raw mode. Such messages are published to Nats by other systems,
 // so nothing has looked at them before: a message the function returns an
@@ -92,6 +105,11 @@ func (b *NatsBroker) nodeChannel(nodeID string) channelID {
 }
 
 func (b *NatsBroker) clientChannel(ch string) channelID {
+	if b.postgresFanout {
+		// PG treats wildcard and whitespace characters literally. Encode the
+		// channel as one NATS subject token to preserve that identity.
+		return channelID(b.clientChannelPrefix + base64.RawURLEncoding.EncodeToString([]byte(ch)))
+	}
 	if b.config.RawMode.Enabled {
 		if b.rawModeReplacer != nil {
 			ch = b.rawModeReplacer.Replace(ch)
@@ -118,6 +136,10 @@ func (b *NatsBroker) connect() error {
 		nats.MaxReconnects(-1),
 		nats.Timeout(b.config.DialTimeout.ToDuration()),
 		nats.FlusherTimeout(b.config.WriteTimeout.ToDuration()),
+	}
+	if b.postgresFanout {
+		// The PostgreSQL outbox owns the retry buffer during a disconnect.
+		options = append(options, nats.ReconnectBufSize(0))
 	}
 	if b.config.TLS.Enabled {
 		tlsConfig, err := b.config.TLS.ToGoTLSConfig("nats")
@@ -175,7 +197,7 @@ func (b *NatsBroker) Close(_ context.Context) error {
 }
 
 func (b *NatsBroker) IsSupportedSubscribeChannel(ch string) bool {
-	if b.config.AllowWildcards {
+	if b.config.AllowWildcards || b.postgresFanout {
 		return true
 	}
 	if strings.Contains(ch, "*") || strings.Contains(ch, ">") {
@@ -185,6 +207,9 @@ func (b *NatsBroker) IsSupportedSubscribeChannel(ch string) bool {
 }
 
 func (b *NatsBroker) IsSupportedPublishChannel(ch string) bool {
+	if b.postgresFanout {
+		return true
+	}
 	if strings.Contains(ch, "*") || strings.Contains(ch, ">") {
 		return false
 	}
@@ -210,11 +235,24 @@ func (b *NatsBroker) Publish(ch string, data []byte, opts centrifuge.PublishOpti
 			Time:  time.Now().UnixMilli(),
 		},
 	}
+	if b.postgresFanout {
+		push.Pub.Offset = opts.Offset
+		push.Pub.Epoch = opts.Epoch
+		push.Pub.Key = opts.Key
+		push.Pub.Removed = opts.Removed
+		push.Pub.PrevData = opts.PrevData
+	}
 	byteMessage, err := push.MarshalCF()
 	if err != nil {
 		return centrifuge.PublishResult{}, err
 	}
-	return centrifuge.PublishResult{}, b.nc.Publish(string(b.clientChannel(ch)), byteMessage)
+	if err := b.nc.Publish(string(b.clientChannel(ch)), byteMessage); err != nil {
+		return centrifuge.PublishResult{}, err
+	}
+	if b.postgresFanout {
+		return centrifuge.PublishResult{}, b.nc.FlushTimeout(b.nc.Opts.Timeout)
+	}
+	return centrifuge.PublishResult{}, nil
 }
 
 // We experimentally support attaching epoch to publication.
@@ -348,6 +386,17 @@ func (b *NatsBroker) handleClientMessage(subject string, data []byte, sub *nats.
 			specificChannel = push.Channel
 		}
 		sp := centrifuge.StreamPosition{}
+		if b.postgresFanout {
+			pub := pubFromProto(push.Pub, "")
+			pub.Epoch, pub.Key, pub.Removed = push.Pub.Epoch, push.Pub.Key, push.Pub.Removed
+			var previous *centrifuge.Publication
+			if len(push.Pub.PrevData) != 0 {
+				previous = &centrifuge.Publication{Data: push.Pub.PrevData}
+			}
+			sp.Offset, sp.Epoch = pub.Offset, pub.Epoch
+			_ = b.eventHandler.HandlePublication(subChannel, pub, sp, push.Pub.Delta, previous)
+			return
+		}
 		if push.Pub.Offset > 0 && push.Pub.Tags != nil {
 			sp.Offset = push.Pub.Offset
 			sp.Epoch = push.Pub.Tags[epochTagsKey]

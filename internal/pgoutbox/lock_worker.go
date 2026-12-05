@@ -1,3 +1,5 @@
+// Modified by the Cedrazeka authors, 2026. See NOTICE.
+
 package pgoutbox
 
 import (
@@ -44,6 +46,8 @@ const lockLivenessInterval = 5 * time.Second
 // LockWorker does NOT take a NotifyCh — the advisory-lock variant does
 // not use LISTEN/NOTIFY today.
 type LockWorker struct {
+	Fanout  *Fanout
+	OnReady func()
 	// LockPool is the pool used to acquire the advisory lock. The lock is
 	// session-scoped, so the connection is pinned for the lock's lifetime.
 	// Typically the primary pool.
@@ -177,7 +181,13 @@ func (lw *LockWorker) runLockedSession(ctx context.Context, closeCh <-chan struc
 	// Initialize cursor from PollPool. Cursor is re-initialized on every
 	// acquisition because the stream may have advanced while another node
 	// held the lock.
-	cursor, err := lw.InitCursor(ctx, lw.PollPool)
+	var cursor int64
+	var err error
+	if lw.Fanout != nil {
+		cursor, err = lw.Fanout.load(ctx, lockConn, lw.LockID)
+	} else {
+		cursor, err = lw.InitCursor(ctx, lw.PollPool)
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return true
@@ -186,6 +196,9 @@ func (lw *LockWorker) runLockedSession(ctx context.Context, closeCh <-chan struc
 		return false
 	}
 
+	if lw.OnReady != nil {
+		lw.OnReady()
+	}
 	lastLockPing := time.Now()
 	for {
 		select {
@@ -213,9 +226,20 @@ func (lw *LockWorker) runLockedSession(ctx context.Context, closeCh <-chan struc
 				break
 			}
 			if maxID > cursor {
+				if lw.Fanout != nil {
+					// Checkpoint on the same session that owns this lock. A
+					// lost session cannot advance a successor's cursor.
+					if err := lw.Fanout.store(ctx, lockConn, lw.LockID, maxID); err != nil {
+						lw.ErrorFn("outbox worker: checkpoint", err)
+						return false
+					}
+				}
 				cursor = maxID
 			}
 			idle = false
+			if time.Since(lastLockPing) >= lw.lockLivenessInterval() {
+				break
+			}
 		}
 
 		if lockLost {
@@ -286,13 +310,13 @@ func (lw *LockWorker) pingLockConn(ctx context.Context, lockConn *pgxpool.Conn) 
 // releaseAdvisoryLock explicitly releases an advisory lock held on conn.
 // Uses a fresh context.Background()-based timeout so it can still execute
 // after the worker's context has been cancelled during shutdown. This is
-// best-effort — the lock is also auto-released when the connection is
-// returned to the pool and dropped.
+// best-effort. Discard a session whose lock state cannot be confirmed.
 func releaseAdvisoryLock(conn *pgxpool.Conn, lockID int64, errorFn func(msg string, err error)) {
 	releaseCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if _, err := conn.Exec(releaseCtx, "SELECT pg_advisory_unlock($1)", lockID); err != nil {
 		errorFn("outbox worker: release advisory lock", err)
+		_ = conn.Conn().Close(releaseCtx)
 	}
 }
 

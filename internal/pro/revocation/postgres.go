@@ -33,8 +33,9 @@ CREATE INDEX IF NOT EXISTS cedrazeka_access_rules_expiry
 var errStoreKind = errors.New("access rule kind does not match storage")
 
 type postgresStore struct {
-	pool *pgxpool.Pool
-	kind Kind
+	pool     *pgxpool.Pool
+	kind     Kind
+	ownsPool bool
 }
 
 func NewPostgres(ctx context.Context, dsn string, kind Kind) (Store, error) {
@@ -51,15 +52,29 @@ func NewPostgres(ctx context.Context, dsn string, kind Kind) (Store, error) {
 	if err != nil {
 		return nil, storeError("initialize PostgreSQL access rule storage", err)
 	}
-	err = pgschema.RetrySchemaExec(ctx, func(ctx context.Context) error {
+	if err := InitPostgresSchema(ctx, pool); err != nil {
+		pool.Close()
+		return nil, err
+	}
+	return &postgresStore{pool: pool, kind: kind, ownsPool: true}, nil
+}
+
+// InitPostgresSchema prepares the revocation table on the primary.
+func InitPostgresSchema(ctx context.Context, pool *pgxpool.Pool) error {
+	ctx, cancel := context.WithTimeout(ctx, postgresTimeout)
+	defer cancel()
+	if err := pgschema.RetrySchemaExec(ctx, func(ctx context.Context) error {
 		_, err := pool.Exec(ctx, postgresSchema)
 		return err
-	})
-	if err != nil {
-		pool.Close()
-		return nil, storeError("initialize PostgreSQL access rule schema", err)
+	}); err != nil {
+		return storeError("initialize PostgreSQL access rule schema", err)
 	}
-	return &postgresStore{pool: pool, kind: kind}, nil
+	return nil
+}
+
+// UsePostgres uses a primary pool prepared by InitPostgresSchema and managed by the caller.
+func UsePostgres(pool *pgxpool.Pool, kind Kind) Store {
+	return &postgresStore{pool: pool, kind: kind}
 }
 
 // Each kind locks independently. A read-committed transaction takes fresh
@@ -165,7 +180,9 @@ WHERE scope = 'default' AND kind = $1 LIMIT $2
 }
 
 func (s *postgresStore) Close() {
-	s.pool.Close()
+	if s.ownsPool {
+		s.pool.Close()
+	}
 }
 
 // Storage errors can contain identifiers or a connection string. Preserve

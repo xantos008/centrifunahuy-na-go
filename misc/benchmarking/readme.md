@@ -37,3 +37,27 @@ bench_compose --profile tests run --rm -T -e GOMAXPROCS=2 tests bash -ec '
 '
 bench_compose --profile tests down -v
 ```
+
+## PostgreSQL outbox polling
+
+Measure SQL load from two idle mounted servers, each serving one stream and one map shard with a 50 ms polling interval. The test samples the actual batch queries in `pg_stat_statements` for two seconds after a one-second warmup. Build the baseline and phase binaries with the same Go version. The baseline uses direct polling.
+
+```sh
+export bench_dir=$(mktemp -d)
+mkdir -p "$bench_dir/base"
+git archive feb7ef6 | tar -xf - -C "$bench_dir/base"
+cp internal/app/postgres_polling_integration_test.go "$bench_dir/base/internal/app/"
+GOMAXPROCS=4 GOFLAGS=-p=1 go -C "$bench_dir/base" test -c -tags=integration -o "$bench_dir/base.test" ./internal/app
+GOMAXPROCS=4 GOFLAGS=-p=1 go test -c -tags=integration -o "$bench_dir/phase.test" ./internal/app
+bash test/integration/run-postgres-topology.sh bash -ec '
+  export GOMAXPROCS=4
+  for trial in 1 2 3; do
+    CEDRAZEKA_TEST_PG_POLL_MODE=direct "$bench_dir/base.test" -test.v -test.run "^TestPostgresTopologyPollBenchmark$" -test.cpu=4 -test.count=1
+    for mode in direct redis nats; do
+      CEDRAZEKA_TEST_PG_POLL_MODE="$mode" "$bench_dir/phase.test" -test.v -test.run "^TestPostgresTopologyPollBenchmark$" -test.cpu=4 -test.count=1
+    done
+  done
+'
+```
+
+The feature database benchmark measures Prometheus gathering cost with zero and two shared PostgreSQL pools. Run `go test ./internal/database -run '^$' -bench '^BenchmarkGatherPostgresPoolMetrics' -benchmem -count=3 -cpu 1`.
