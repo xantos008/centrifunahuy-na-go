@@ -244,4 +244,4 @@ jobs:
           if-no-files-found: ignore
       - name: Stop
         if: always()
-        run: cd test/library && LIBRARY_VERSION=- LIBRARY_COMMIT=- HOSTMOD=/nonexistent docker compose -f compose.isolated.yml down -v
+        run: cd test/library && LIBRARY_VERSION=- LIBRARY_COMMIT=- HOSTMOD=/nonexistent docker compose -f compose.isolated.yml --profile tests down -v
