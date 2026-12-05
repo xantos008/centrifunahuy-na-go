@@ -61,3 +61,61 @@ bash test/integration/run-postgres-topology.sh bash -ec '
 ```
 
 The feature database benchmark measures Prometheus gathering cost with zero and two shared PostgreSQL pools. Run `go test ./internal/database -run '^$' -bench '^BenchmarkGatherPostgresPoolMetrics' -benchmem -count=3 -cpu 1`.
+
+## Fixed-rate Redis broadcast
+
+The [runner](redis-broadcast/run.py) starts a fresh standalone Redis and a fresh server on two loopback ports for each trial. The [driver](redis-broadcast/main.go) schedules HTTP broadcasts independently of outstanding replies, with up to 32 simultaneous requests. Each broadcast carries one JSON value into the same 1,000 channels. There are no subscribers. Two warm-up seconds precede the six timed seconds and drain. Every channel acknowledgement is checked. The history workload additionally requires a stream position in each acknowledgement and checks Redis's history-write count.
+
+Use Go 1.27.4, Python 3.11 or later, and Redis 8.4.0 with `redis-server` and `redis-cli` on PATH. Build each server with the same Go version, target and compiler flags. The historical Cedrazeka builds use `git archive` of `feb7ef6979361875caaa40745609da7d3819eb0f` and `e3a0a36e010df13d422d4c50cd4262e93c577bb3`. The Centrifugo OSS build uses the [official v6.10.3 source revision](https://github.com/centrifugal/centrifugo/tree/4b6d86e23452a6fa1bd424ffe4526862efae85b8). Extract each source tree to its own directory. From each server source root, run `CGO_ENABLED=0 go build -o /path/to/binaries/<revision> .`.
+
+From the repository root, build the local driver and run the four-way controls. Supply the executable and source revision label for the build being evaluated.
+
+```sh
+export bench_dir=$(mktemp -d)
+export bins=/path/to/binaries
+export current_revision=YOUR_REVISION
+CGO_ENABLED=0 go build -tags benchmark -o "$bench_dir/driver" ./misc/benchmarking/redis-broadcast
+
+run_redis_broadcast() {
+  workload=$1
+  blocks=$2
+  shift 2
+  python3 misc/benchmarking/redis-broadcast/run.py \
+    --driver "$bench_dir/driver" --out "$bench_dir/$workload" \
+    --workload "$workload" --blocks "$blocks" "$@"
+}
+
+run_redis_broadcast 256-no-history 8 \
+  "feb7ef6=$bins/feb7ef6" "e3a0a36=$bins/e3a0a36" \
+  "$current_revision=$bins/current" "oss-v6.10.3=$bins/oss-v6.10.3"
+run_redis_broadcast 256-history 4 \
+  "feb7ef6=$bins/feb7ef6" "e3a0a36=$bins/e3a0a36" \
+  "$current_revision=$bins/current" "oss-v6.10.3=$bins/oss-v6.10.3"
+run_redis_broadcast 4096-no-history 4 "e3a0a36=$bins/e3a0a36" "$current_revision=$bins/current"
+run_redis_broadcast 16384-no-history 4 "e3a0a36=$bins/e3a0a36" "$current_revision=$bins/current"
+```
+
+The runner balances each executable's position and previous executable across blocks. For the 256-byte tests it offers 100 broadcasts/s with history disabled and 30 broadcasts/s with history enabled. History retains 20 items per channel for 60 seconds. The 4 KiB and 16 KiB tests offer 50 and 30 broadcasts/s, respectively. Payload lengths include the JSON string delimiters.
+
+The CSV includes SHA-256 digests of the driver and executables, start and stop times, acknowledged publication rates, time-to-HTTP-reply percentiles, and percentiles measured from the scheduled send time. Server and Redis CPU are process CPU seconds per wall second based on `ps`. Go allocation counters are sampled through the server's Prometheus endpoint after warm-up and after drain. Heap and resident size are end-of-run samples. Allocation figures include all measured server work, including measurement overhead, and exclude driver and Redis allocations. These workloads measure API acknowledgements and Redis work on a shared host. The 2026-12-05 series used native arm64 servers and driver on macOS, with Redis 8.4.0 running as an x86-64 process under Rosetta. The CSV's OS string reflects the Python runner's architecture. [Timed Redis runs](results/publishing-follow-up-redis.csv) · [128 KiB trial](results/publishing-follow-up-128kib.csv) · [Command limits trial](results/publishing-follow-up-command-cap.csv)
+
+On the Apple M3 Pro, the installed Redis 8.4.0 executable was x86_64. The native control built Redis 8.4.0 at `60ba86f3c8b4e1ec96451171753a0a38e5c45a0c` from source. Check the architecture of both Redis and the server executable with `file`. To reproduce the native comparison after building the driver and candidate above, use a checkout of that Redis revision:
+
+```sh
+arch -arm64 /usr/bin/make -C "$redis_src/src" -j2 MALLOC=libc BUILD_TLS=no redis-server redis-cli
+export PATH="$redis_src/src:$PATH"
+for workload in 256-no-history 256-history; do
+  python3 misc/benchmarking/redis-broadcast/run.py \
+    --driver "$bench_dir/driver" --out "$bench_dir/native-$workload" \
+    --workload "$workload" --blocks 6 \
+    "candidate=$bins/current" "oss-v6.10.3=$bins/oss-v6.10.3"
+done
+```
+
+[Native Redis control results](results/publishing-follow-up-redis-arm64.csv)
+
+## Single-publish WebSocket control
+
+Run the [phase-wide traffic fixture](../../internal/app/observability_traffic_integration_test.go) in each source tree with `operationsPerWorker` raised to 65,536. Four workers each publish to their own room and wait for both the acknowledgement and subscriber delivery before sending again. Build with `go test -c -tags=integration -o /path/to/variant.test ./internal/app`. The two variants use `e3a0a36` and the candidate. Start the same disposable local ClickHouse instance for both variants.
+
+For a run, change to the matching source tree's `internal/app` and set `CEDRAZEKA_ANALYTICS_TEST_CLICKHOUSE` to the loopback DSN. Execute the binary with `CEDRAZEKA_OBSERVABILITY_MEASURE_TRAFFIC=1 GOMAXPROCS=4` and `-test.v -test.count=1 -test.run '^TestObservabilityExitTraffic$/^disabled$'`. Require 262,144 timed publications in the throughput line and total accounting of 264,192 publications with zero drops. Discard two complete warm-up blocks, then run 12 measured blocks, alternating which variant runs first in each block. Runtime allocation counts include the driver and server in the test process. [Individual measurements](results/publishing-follow-up-ws.csv)

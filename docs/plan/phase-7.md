@@ -674,3 +674,61 @@ Keep the default grouping on the evidence from the single-publish control. For l
 #### Idle WebSocket comparison
 
 The upstream idle-connection figure comes from 200,000 real WebSockets with one ping per 25 seconds. Timer batching alone reduced server CPU from 0.94 to 0.41 cores. The 10.9 KB RSS/connection figure combines timer batching, timer-based writes with a 100 ms delay, read-loop offload, a write buffer pool and a 1,024-byte read buffer. The separate million-connection result used that tuned configuration. Cedrazeka's timer experiment above measured 10,000 in-process clients with one-second pings and included the clients' CPU. [Upstream configurations and trade-offs](https://centrifugal.dev/blog/2026/08/17/tuning-idle-connections) · [Cedrazeka connection measurements](#connection-measurements)
+
+#### Bounded standalone Redis broadcast
+
+The production change applies to the server API's explicit multi-channel broadcast on one standalone Redis shard. A plain publication has neither active history nor an idempotency key. A change of broker, a disabled namespace or a history write separates runs. A pipeline has both a command count limit and a 1 MiB RESP request budget. A single publication larger than that budget travels on its own. [Operator settings](../operations/message-batching.md#grouped-writes-to-the-broker) · [Request and delivery tests](../../third_party/centrifuge/broker_redis_broadcast_test.go)
+
+The first candidate used a 128 KiB budget. At 16 KiB per value, a pipeline held seven publications. Across four alternating pairs at 30,000 publications/s, its median p50 rose from 12.71 to 20.81 ms and p99 from 20.45 to 79.45 ms against Phase 7. The 1 MiB budget fits about 63 such publications per pipeline. Both budgets count the channel, serialized publication and RESP framing. [Fixed-rate driver and reproduction instructions](../../misc/benchmarking/readme.md#fixed-rate-redis-broadcast)
+
+With the 1 MiB budget fixed, four alternating pairs compared ceilings of 256 and 1,024 commands for 256-byte publications. Raising the ceiling let all 1,000 destinations travel in one Redis submission. Median within-pair changes were −6.8% server CPU and −6.4% p99. All four p99 comparisons favored 1,024. The p50 changed in both directions. The production ceiling is 1,024. [Command-limit trials](../../misc/benchmarking/results/publishing-follow-up-command-cap.csv) · [Rejected 128 KiB trials](../../misc/benchmarking/results/publishing-follow-up-128kib.csv)
+
+The publisher enables grouping by default on Redis and Memory. Multi-channel broadcasts start immediately, and a broadcast avoids starting one goroutine per destination. The namespace grouping delay applies to individual publications. [PRO grouping settings](https://centrifugal.dev/docs/pro/server_api_enhancements#grouped-publications)
+
+The external benchmark reports the median of three alternating OSS/PRO measurements for each fixed offered load. At 100,000 publications/s without history the PRO/OSS ratios are 0.170 for server CPU and 0.800 for p50. With history at 30,000/s they are 0.200 and 0.755 respectively. A ratio below one is better for each metric. The local controls use the pinned Centrifugo OSS v6.10.3, the same payload size, destination count and offered rates. CPU generation, OS, Redis configuration and load generator can all change the ratios. The publisher supplies no p99 for these rows. [Published measurements](https://centrifugal.dev/docs/pro/performance#faster-publishing)
+
+The four-way controls used an Apple M3 Pro on macOS, with Go 1.27.4 arm64 for the servers and load generator. The installed Redis 8.4.0 executable was x86_64 under Rosetta. The machine was shared. Project test and build jobs ran outside the timed blocks. Each trial started a fresh server and Redis. Two warm-up seconds preceded six timed seconds and drain. No application subscribers were attached. HTTP p50 and p99 measure the complete API acknowledgement, including all 1,000 per-channel results. Every server and driver digest is recorded with its run. [Individual Redis runs](../../misc/benchmarking/results/publishing-follow-up-redis.csv)
+
+| 256 B, no history, 100,000 publications/s | Server cores | Redis cores | HTTP p50 / p99, ms | Server B / allocations per publication |
+|---|---:|---:|---:|---:|
+| Phase 6 | 0.884 | 0.239 | 3.74 / 8.61 | 898 / 9.09 |
+| Phase 7 | 0.303 | 0.198 | 4.69 / 7.98 | 1,221 / 6.25 |
+| Bounded broadcast | 0.273 | 0.217 | 4.06 / 6.88 | 931 / 5.07 |
+| Centrifugo OSS v6.10.3 | 0.932 | 0.256 | 3.88 / 9.28 | 897 / 9.09 |
+
+All 19.2 million timed publications were acknowledged in these 32 runs. The median within-block changes against Phase 7 were −12.8% server CPU, −14.1% p50 and −10.4% p99. Compared with OSS, the bounded implementation used 29.8% of its server CPU, had 5.5% longer p50 and 26.1% shorter p99. Its p99 was lower in all eight blocks. The medians in the table are calculated per server, whereas paired percentages compare two results from each block.
+
+| 256 B, Redis stream history, 30,000 publications/s | Server cores | Redis cores | HTTP p50 / p99, ms | Server B / allocations per publication |
+|---|---:|---:|---:|---:|
+| Phase 6 | 0.214 | 0.465 | 16.06 / 31.77 | 1,196 / 17.11 |
+| Phase 7 | 0.185 | 0.801 | 30.71 / 59.68 | 1,750 / 16.26 |
+| Bounded broadcast | 0.184 | 0.797 | 30.62 / 67.92 | 1,751 / 16.26 |
+| Centrifugo OSS v6.10.3 | 0.201 | 0.455 | 15.86 / 22.91 | 1,208 / 17.09 |
+
+The four history blocks confirmed a Phase 7 latency regression relative to Phase 6. The bounded plain-broadcast change retains this path. All 2.88 million timed publications returned a position, and the fixture checked the Redis history-write count. Against OSS, the within-block median CPU ratio was 0.915, Redis CPU was 1.779 and p50 was 1.953. The table shows a different workload from the WebSocket client receipt checks.
+
+The grouped history path sends the 5,109-byte stream Lua program in each `EVAL` command, about 153 MB/s of script text alone at 30,000 publications/s. Sending the source keeps command order when Redis evicts its script cache. In an exploratory two-pair trial, a single invocation that called the existing history function for multiple destinations lowered median latency in both pairs, from roughly 33 to 19–20 ms. Tail latency changed in opposite directions. A grouped script changes how Redis checks keys across destinations and how long other requests wait for the script. Production continues to use per-publication scripts. [Exploratory history measurements](../../misc/benchmarking/results/publishing-follow-up-history-trial.csv) · [Pipeline construction](../../third_party/centrifuge/broker_redis_grouping.go) · [Stream script source](../../third_party/centrifuge/broker_redis_scripts.go)
+
+| Fixed-rate payload control | Phase 7 → bounded server cores | HTTP p50, ms | HTTP p99, ms | Server B / allocations per publication |
+|---|---:|---:|---:|---:|
+| 4 KiB, 50,000/s | 0.297 → 0.362 | 7.74 → 7.28 | 12.49 → 10.58 | 5,837 / 6.27 → 5,552 / 5.11 |
+| 16 KiB, 30,000/s | 0.391 → 0.376 | 12.60 → 12.49 | 29.78 → 26.21 | 19,478 / 6.31 → 19,192 / 5.18 |
+
+At 4 KiB all four pairs favored the bounded path on p99, but three of four used more server CPU (median paired change +23.3%). At 16 KiB the paired median p50 difference was +0.2%, with three pairs within 2% and one 32% slower. All four pairs allocated fewer objects. End-of-run process RSS medians at 4 KiB were 90.1 and 94.6 MiB, and at 16 KiB they were 81.0 and 82.3 MiB. These are endpoint samples.
+
+A six-pair experiment at 4 KiB closed a pipeline after 64 entries when its average command exceeded 1 KiB. Compared with the production choice, this reduced median paired server CPU by 14.2%, increased median paired p99 by 21.3%, and used more Redis CPU (median 0.259 vs 0.215 cores). In six additional pairs against Phase 7 the trial changed median paired server CPU by +0.7% and p99 by +8.7%. The production choice favors shorter acknowledgement tails at this payload size. [Payload-specific pipeline trials](../../misc/benchmarking/results/publishing-follow-up-4k-pipeline.csv)
+
+For the original four-client WebSocket workload, twelve alternating Phase 7 / bounded pairs checked 6,291,456 timed publications with both acknowledgement and matching delivery. The median paired throughput change was +0.63% (96.1% sign interval −2.83% to +4.32%). The p99 change was −0.94% (−4.12% to +8.86%). Both met the predeclared limits of −5% throughput and +10% p99 for this workload. Allocation medians were 3,196 B and 30.05 allocations per publication on both builds. [WebSocket runs, including warm-ups](../../misc/benchmarking/results/publishing-follow-up-ws.csv)
+
+Separate 30-second profiles at 100,000 plain publications/s captured 7.73 s of sampled CPU on Phase 7 and 6.43 s on the bounded build. The Redis client's background write path accounted for 1.57 s and 0.89 s respectively, including callees. Both runs acknowledged three million publications.
+
+A separate six-pair control for each 256-byte workload replaced the translated Redis executable with a native arm64 build of the same upstream 8.4.0 release. The candidate, OSS and driver binaries stayed identical to the four-way trials. All 9.36 million timed publications were acknowledged. [Native build and reproduction](../../misc/benchmarking/readme.md#fixed-rate-redis-broadcast) · [Native Redis observations](../../misc/benchmarking/results/publishing-follow-up-redis-arm64.csv)
+
+| Native Redis on Apple M3 Pro | Server cores, Cedrazeka / OSS | Redis cores, Cedrazeka / OSS | HTTP p50, ms, Cedrazeka / OSS | HTTP p99, ms, Cedrazeka / OSS |
+|---|---:|---:|---:|---:|
+| 100,000/s, plain | 0.210 / 0.669 | 0.101 / 0.117 | 2.67 / 2.55 | 3.65 / 4.96 |
+| 30,000/s, history | 0.264 / 0.212 | 0.617 / 0.299 | 23.13 / 10.58 | 33.80 / 13.69 |
+
+Relative to local OSS, the native plain-broadcast paired ratios were 0.315 for server CPU, 1.058 for p50 and 0.736 for p99. With history they were 1.248, 2.185 and 2.418. Both server CPU and p50 fall short of the published relative PRO improvements on each workload. Absolute timings also vary between the two local Redis builds and host conditions. PRO parity remains unverified.
+
+The measurements used production source `b4d814f` and server binary SHA-256 `b7bca64936c9…`. The pinned full Linux library inventory matched all 1,531 entries, including 1,526 passes and five expected skips. The final implementation passed the full root Go suite, the server API race tests, root and fork vet and lint, the license inventory and vulnerability scan. The Redis parser fuzzer ran 514,702 cases. Three focused race repetitions exercised command and byte bounds, oversized messages, result indexes, the queued singles limit, subscriber delivery and history. Tests used standalone Redis and Valkey, regular and sharded Redis Cluster, Valkey Cluster and Sentinel. Separate cross-node wire checks covered the Memory API and standalone and Cluster Redis against pinned OSS responses, including a 1,030-channel request.
