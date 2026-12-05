@@ -19,13 +19,13 @@ var _ RPCProxy = (*HTTPRPCProxy)(nil)
 
 // NewHTTPRPCProxy ...
 func NewHTTPRPCProxy(p Config) (*HTTPRPCProxy, error) {
-	httpClient, err := proxyHTTPClient(p, "rpc_proxy")
+	caller, err := newProxyHTTPCaller(p, "rpc_proxy")
 	if err != nil {
 		return nil, fmt.Errorf("error creating HTTP client: %w", err)
 	}
 	return &HTTPRPCProxy{
 		config:     p,
-		httpCaller: NewHTTPCaller(httpClient),
+		httpCaller: caller,
 	}, nil
 }
 

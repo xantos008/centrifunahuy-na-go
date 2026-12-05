@@ -82,8 +82,9 @@ var _ ReplyEncoder = (*JSONReplyEncoder)(nil)
 
 // JSONReplyEncoder ...
 type JSONReplyEncoder struct {
-	count  int
-	buffer bytes.Buffer
+	count   int
+	buffer  bytes.Buffer
+	encoder *json.Encoder
 }
 
 // NewJSONReplyEncoder ...
@@ -100,13 +101,16 @@ func (e *JSONReplyEncoder) Reset() {
 // Encode ...
 func (e *JSONReplyEncoder) Encode(r *LegacyReply) error {
 	if e.count > 0 {
-		e.buffer.WriteString("\n")
+		e.buffer.WriteByte('\n')
 	}
-	data, err := json.Marshal(r)
-	if err != nil {
+	if e.encoder == nil {
+		e.encoder = json.NewEncoder(&e.buffer)
+	}
+	if err := e.encoder.Encode(r); err != nil {
 		return err
 	}
-	e.buffer.Write(data)
+	// The legacy API separates replies with newlines and has no final newline.
+	e.buffer.Truncate(e.buffer.Len() - 1)
 	e.count++
 	return nil
 }

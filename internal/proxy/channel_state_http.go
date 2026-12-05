@@ -15,11 +15,11 @@ type httpChannelStateProxy struct {
 }
 
 func newHTTPChannelStateProxy(p Config) (*httpChannelStateProxy, error) {
-	client, err := proxyHTTPClient(p, "channel_state_proxy")
+	caller, err := newProxyHTTPCaller(p, "channel_state_proxy")
 	if err != nil {
 		return nil, err
 	}
-	return &httpChannelStateProxy{config: p, httpCaller: NewHTTPCaller(client)}, nil
+	return &httpChannelStateProxy{config: p, httpCaller: caller}, nil
 }
 
 func (p *httpChannelStateProxy) Notify(ctx context.Context, events []*proxyproto.ChannelEvent) error {

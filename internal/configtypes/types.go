@@ -108,16 +108,18 @@ type HTTP3 struct {
 
 // WebSocket client real-time transport configuration.
 type WebSocket struct {
-	Disabled           bool     `mapstructure:"disabled" json:"disabled" envconfig:"disabled" yaml:"disabled" toml:"disabled" doc:"Disables the WebSocket transport endpoint."`
-	HandlerPrefix      string   `mapstructure:"handler_prefix" json:"handler_prefix" envconfig:"handler_prefix" default:"/connection/websocket" yaml:"handler_prefix" toml:"handler_prefix" expose:"full" doc:"URL prefix for the WebSocket handler. Default <</connection/websocket>>."`
-	Compression        bool     `mapstructure:"compression" json:"compression" envconfig:"compression" yaml:"compression" toml:"compression" doc:"Enables permessage-deflate WebSocket compression. Adds CPU overhead."`
-	CompressionMinSize int      `mapstructure:"compression_min_size" json:"compression_min_size" envconfig:"compression_min_size" yaml:"compression_min_size" toml:"compression_min_size" doc:"Minimum message size in bytes before compression is applied. Zero compresses all messages when compression is enabled."`
-	CompressionLevel   int      `mapstructure:"compression_level" json:"compression_level" envconfig:"compression_level" default:"1" yaml:"compression_level" toml:"compression_level" doc:"Compression level for permessage-deflate (1=fastest, 9=best compression). Default <<1>>."`
-	ReadBufferSize     int      `mapstructure:"read_buffer_size" json:"read_buffer_size" envconfig:"read_buffer_size" yaml:"read_buffer_size" toml:"read_buffer_size" doc:"WebSocket read buffer size in bytes. Zero uses the default gorilla/websocket buffer size."`
-	UseWriteBufferPool bool     `mapstructure:"use_write_buffer_pool" json:"use_write_buffer_pool" envconfig:"use_write_buffer_pool" yaml:"use_write_buffer_pool" toml:"use_write_buffer_pool" doc:"Enables a buffer pool for WebSocket write operations to reduce allocations."`
-	WriteBufferSize    int      `mapstructure:"write_buffer_size" json:"write_buffer_size" envconfig:"write_buffer_size" yaml:"write_buffer_size" toml:"write_buffer_size" doc:"WebSocket write buffer size in bytes. Zero uses the default gorilla/websocket buffer size."`
-	WriteTimeout       Duration `mapstructure:"write_timeout" json:"write_timeout" envconfig:"write_timeout" default:"1000ms" yaml:"write_timeout" toml:"write_timeout" doc:"Timeout for a single write operation to a WebSocket connection. Default <<1000ms>>."`
-	MessageSizeLimit   int      `mapstructure:"message_size_limit" json:"message_size_limit" envconfig:"message_size_limit" default:"65536" yaml:"message_size_limit" toml:"message_size_limit" doc:"Maximum allowed WebSocket message size in bytes. Default <<65536>>."`
+	CompressionPreparedMessageCacheSize int64    `mapstructure:"compression_prepared_message_cache_size" json:"compression_prepared_message_cache_size" envconfig:"compression_prepared_message_cache_size" yaml:"compression_prepared_message_cache_size" toml:"compression_prepared_message_cache_size" expose:"full" doc:"Byte budget for reusing compressed WebSocket frames across connections. Zero disables the cache."`
+	ProcessCommandsOffReadLoop          bool     `mapstructure:"process_commands_off_read_loop" json:"process_commands_off_read_loop" envconfig:"process_commands_off_read_loop" yaml:"process_commands_off_read_loop" toml:"process_commands_off_read_loop" expose:"full" doc:"Runs command processing on a short-lived goroutine per frame, preserving connection order."`
+	Disabled                            bool     `mapstructure:"disabled" json:"disabled" envconfig:"disabled" yaml:"disabled" toml:"disabled" doc:"Disables the WebSocket transport endpoint."`
+	HandlerPrefix                       string   `mapstructure:"handler_prefix" json:"handler_prefix" envconfig:"handler_prefix" default:"/connection/websocket" yaml:"handler_prefix" toml:"handler_prefix" expose:"full" doc:"URL prefix for the WebSocket handler. Default <</connection/websocket>>."`
+	Compression                         bool     `mapstructure:"compression" json:"compression" envconfig:"compression" yaml:"compression" toml:"compression" doc:"Enables permessage-deflate WebSocket compression. Adds CPU overhead."`
+	CompressionMinSize                  int      `mapstructure:"compression_min_size" json:"compression_min_size" envconfig:"compression_min_size" yaml:"compression_min_size" toml:"compression_min_size" doc:"Minimum message size in bytes before compression is applied. Zero compresses all messages when compression is enabled."`
+	CompressionLevel                    int      `mapstructure:"compression_level" json:"compression_level" envconfig:"compression_level" default:"1" yaml:"compression_level" toml:"compression_level" doc:"Compression level for permessage-deflate (1=fastest, 9=best compression). Default <<1>>."`
+	ReadBufferSize                      int      `mapstructure:"read_buffer_size" json:"read_buffer_size" envconfig:"read_buffer_size" yaml:"read_buffer_size" toml:"read_buffer_size" doc:"WebSocket read buffer size in bytes. Zero uses the default gorilla/websocket buffer size."`
+	UseWriteBufferPool                  bool     `mapstructure:"use_write_buffer_pool" json:"use_write_buffer_pool" envconfig:"use_write_buffer_pool" yaml:"use_write_buffer_pool" toml:"use_write_buffer_pool" doc:"Enables a buffer pool for WebSocket write operations to reduce allocations."`
+	WriteBufferSize                     int      `mapstructure:"write_buffer_size" json:"write_buffer_size" envconfig:"write_buffer_size" yaml:"write_buffer_size" toml:"write_buffer_size" doc:"WebSocket write buffer size in bytes. Zero uses the default gorilla/websocket buffer size."`
+	WriteTimeout                        Duration `mapstructure:"write_timeout" json:"write_timeout" envconfig:"write_timeout" default:"1000ms" yaml:"write_timeout" toml:"write_timeout" doc:"Timeout for a single write operation to a WebSocket connection. Default <<1000ms>>."`
+	MessageSizeLimit                    int      `mapstructure:"message_size_limit" json:"message_size_limit" envconfig:"message_size_limit" default:"65536" yaml:"message_size_limit" toml:"message_size_limit" doc:"Maximum allowed WebSocket message size in bytes. Default <<65536>>."`
 	// DecompressedMessageSizeLimit bounds the size of a message after permessage-deflate decompression.
 	// Only effective when Compression is enabled. message_size_limit alone bounds only the compressed bytes
 	// received on the wire, so without this limit a small compressed frame could be inflated into a much
@@ -464,6 +466,8 @@ type Client struct {
 	DisallowAnonymousConnectionTokens bool `mapstructure:"disallow_anonymous_connection_tokens" json:"disallow_anonymous_connection_tokens" envconfig:"disallow_anonymous_connection_tokens" yaml:"disallow_anonymous_connection_tokens" toml:"disallow_anonymous_connection_tokens" doc:"Rejects JWT connection tokens with an empty user ID claim. Useful to enforce authenticated connections only when tokens are in use."`
 	// PingPong allows configuring application level ping-pong behavior for client connections.
 	PingPong `mapstructure:",squash" yaml:",inline"`
+	// BatchPeriodicEvents groups client timer callbacks across connections.
+	BatchPeriodicEvents bool `mapstructure:"batch_periodic_events" json:"batch_periodic_events" envconfig:"batch_periodic_events" yaml:"batch_periodic_events" toml:"batch_periodic_events" doc:"Experimental. Batches periodic client events such as pings and presence updates across connections. Defaults to false. Changes require a restart."`
 	// ExpiredConnectionCloseDelay is a delay before closing connection after it becomes expired.
 	ExpiredCloseDelay Duration `mapstructure:"expired_close_delay" json:"expired_close_delay" envconfig:"expired_close_delay" default:"25s" yaml:"expired_close_delay" toml:"expired_close_delay" doc:"Delay before closing an expired client connection. Default <<25s>>."`
 	// ExpiredSubCloseDelay is a delay before closing subscription after it becomes expired.
@@ -715,6 +719,8 @@ func (d *HttpStatusToCodeTransforms) Decode(value string) error {
 }
 
 type ProxyCommonHTTP struct {
+	// UseFastClient enables the optimized HTTP/1.1 client for this proxy.
+	UseFastClient bool `mapstructure:"use_fast_client" json:"use_fast_client" envconfig:"use_fast_client" yaml:"use_fast_client" toml:"use_fast_client" expose:"full" doc:"Use the optimized HTTP/1.1 client for this proxy. Defaults to false. The optimized client accepts up to 16 MiB per decoded response body. Changes require a restart."`
 	// TLS for HTTP client.
 	TLS TLSConfig `mapstructure:"tls" json:"tls" envconfig:"tls" yaml:"tls" toml:"tls" doc:"TLS configuration for the HTTP proxy client."`
 	// StaticHeaders is a static set of key/value pairs to attach to HTTP proxy request as

@@ -28,12 +28,12 @@ var _ MapRemoveProxy = (*HTTPMapRemoveProxy)(nil)
 
 // NewHTTPMapRemoveProxy ...
 func NewHTTPMapRemoveProxy(p Config) (*HTTPMapRemoveProxy, error) {
-	httpClient, err := proxyHTTPClient(p, "map_remove_proxy")
+	caller, err := newProxyHTTPCaller(p, "map_remove_proxy")
 	if err != nil {
 		return nil, fmt.Errorf("error creating HTTP client: %w", err)
 	}
 	return &HTTPMapRemoveProxy{
-		httpCaller: NewHTTPCaller(httpClient),
+		httpCaller: caller,
 		config:     p,
 	}, nil
 }

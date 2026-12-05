@@ -48,7 +48,7 @@ Record which connection and channel counts the test host sustains. SPEC stages l
 
 - **PRO-OQ-03 / PRO-40.02.** Cedrazeka uses `controller.postgres.replica_dsn` for standby polling. PRO v6.8.0 documents the behavior. Its configuration spelling is unverified at the pinned baseline. See the [7.4 addendum](#controller-read-replica-configuration-addendum).
 - **PRO-OQ-06 and PRO-OQ-07 / PRO-23.01–03.** Resolved for WebSocket JSON and Protobuf, with the tested SDK versions and full-payload fallback in [step 7.6](#step-76-results).
-- **PRO-OQ-08 and PRO-OQ-20 / PRO-34.** The inventory records ambiguous runtime settings. Verify existing OSS WebSocket buffer settings before attributing them to Phase 7, and retain the documented scope for the queue options.
+- **PRO-OQ-08 and PRO-OQ-20 / PRO-34.** Both WebSocket buffer controls and proxy emulated headers are inherited from OSS. The queue capacity setting has no verified public contract at the pin. See the [research register](../research/open-questions.md).
 - Confirm each eligible PostgreSQL replica read, lag or outage fallback, and metric dimension with pinned public sources. Record the dependencies of PRO-41 that require Phase 8 storage consumers. Resolve any documented configuration tension between unbounded sentinels and mandatory resource limits before accepting the affected path.
 
 [Open question register](../research/open-questions.md#d-pro-pro-oq) · [Undocumented PRO scope](../architecture/adr/0024-undocumented-pro-scope.md) · [Pinned baseline](../compatibility/baseline.md)
@@ -511,3 +511,112 @@ Both inherited scenarios, CS-POLL-01 and CS-POLL-02, passed on Redis profile `r`
 The root unit suite, server and library vet, race runs, project lint, license verification and vulnerability checks passed. The notification parser fuzz run completed 36,731 executions in 30 s. The pattern-routing and admin URL masking fuzz targets also passed 30 s each. A supplementary lint invocation including integration-tagged app tests found the two pre-existing unchecked cleanup errors in `internal/app/watch_config_test.go`. The stage's CI step uses the existing Redis and NATS services to run the two-node WebSocket regression.
 
 Step 7.8 passed local acceptance on 2026-12-05. The Linux arm64 library gate reproduced the pinned inventory byte for byte with 1,526 passes and five expected skips. The full run used the final production library and a frozen test snapshot. A strengthened timer replacement assertion was also run five times under race on the final Linux sources. PRO-27.05 remains outside phase scope under ADR-0024. [Library baseline](../testing/baseline-library-tests.md) · [Scope decision](../architecture/adr/0024-undocumented-pro-scope.md)
+
+## Step 7.9 results
+
+Four timer workers share the periodic callbacks of opted-in clients. Tests cover cancellation before and during a batch, delayed callbacks, a slow presence store, expiry, missing pong and server shutdown. The experimental setting is disabled by default. A separate WebSocket setting hands one frame at a time to a short-lived goroutine. Pipelined subscribe/unsubscribe pairs on mounted JSON and Protobuf connections preserve both reply order and subscription state. The library suite also covers disconnection during a command, interleaved pushes and worker lifetime. [Timer tests](../../internal/app/client_timer_test.go) · [Server wiring and ordering](../../internal/app/websocket_runtime_test.go) · [Settings](../operations/connection-runtime.md)
+
+The WebSocket cache charges the owned payload key, compressed wire buffer capacity and fixed per-entry overhead to the configured per-handler byte budget. The wire test sends identical data over negotiated and plain connections and both text and binary opcodes. It checks size eligibility, budget pressure, expiry and delivery over budget. [Implementation](../../third_party/centrifuge/websocket_frame_cache.go) · [Real WebSocket regression and broadcast benchmark](../../third_party/centrifuge/handler_websocket_test.go)
+
+All eleven HTTP proxy constructors accept the HTTP/1.1 mode. Its caller reuses the parsed endpoint and applies the earlier deadline to both request and response. Tests exercise headers, TLS, fixed-length, chunked and gzip responses, status transforms, cancellation and reload. The 16 MiB limit is a Cedrazeka implementation choice. [Contract tests](../../internal/proxy/http_fast_test.go) · [Reload](../../internal/app/fast_http_proxy_test.go) · [KD-41](../compatibility/known-differences.md)
+
+Allocation profiles on the 7.8 sources attributed 86.5% of sampled allocation bytes in the combined JSON history/legacy workload to a buffer clone, and 52.0% in unidirectional gRPC connect to materializing the input. The history handler now writes encoded JSON directly. The legacy handler encodes into its reply buffer. The gRPC codec reads a contiguous connect message in place and combines fragmented input in a pooled buffer. Tests cover raw JSON fields, escaping, non-ASCII text, legacy reply separators, malformed input, protobuf unknown fields, buffer ownership and binary pushes. The async consumer, JWT, API request and proxy codecs serve as controls. [HTTP byte comparisons](../../internal/api/codec_test.go) · [Protobuf parity and fuzzer](../../internal/unigrpc/codec_test.go)
+
+### Connection measurements
+
+On the Apple M3 Pro with Go 1.27.4, three six-second trials used 10,000 in-memory clients, four logical CPUs, one-second pings and a 500 ms pong timeout. Each client immediately answered a ping. CPU includes the in-process clients. The timing columns measure excess delay above the nominal ping interval. [Idle fleet benchmark](../../internal/app/client_timer_bench_test.go)
+
+| Timer mode | Pings/s | Process CPU, % of one core (range) | Bytes / allocs per ping | Excess delay p95 / p99 |
+|---|---:|---:|---:|---:|
+| Default | 9,999 | 8.17 (7.53–8.44) | 147 / 1.01 | 5.59 / 15.43 ms |
+| Batching | 9,975 | 6.12 (5.56–6.26) | 273 / 4.98 | 15.75 / 23.58 ms |
+
+With 180 loopback WebSocket clients, three publishes per client and the default writer, read-loop offload reduced median idle stack use from 12,197 B/connection (12,015–12,379) to 8,010 B/connection in all three trials. Both modes retained two goroutines per client: the reader and the writer. The benchmark now verifies the writer-specific count. A single client issuing 3,000 sequential publish round trips took a median 61.3 µs inline and 65.8 µs with offload (30 and 31 allocations respectively). The 7.8 library control measured 58.1 and 77.2 µs. Host scheduling affected wall-clock spread. [Benchmarks](../../third_party/centrifuge/handler_websocket_test.go)
+
+The broadcast fixture sent 300 copies of a roughly 1.2 KiB JSON publication to 100 real loopback clients with negotiated compression level 1. Each sample ended when all clients had read the publication. Three trials alternated revision order at two logical CPUs. The table shows median milliseconds per broadcast [min–max], median p99 and allocations across sender and receivers.
+
+| Revision | Cache | ms/broadcast [range] | p99 ms | allocs/broadcast |
+|---|---|---:|---:|---:|
+| 7.8 library | Off | 1.490 [1.477–1.519] | 3.180 | 1,305 |
+| 7.8 library | On | 1.276 [1.224–1.280] | 2.474 | 1,004 |
+| 7.9 | Off | 1.398 [1.391–1.554] | 2.696 | 1,305 |
+| 7.9 | On | 1.287 [1.255–1.367] | 2.498 | 1,005 |
+
+Use the same `BenchmarkWsBroadcastCompressionCache` fixture on the base library for the comparison. The production server exposes the cache starting at 7.9.
+
+```sh
+go -C third_party/centrifuge test -run '^$' -bench '^BenchmarkWsBroadcastCompressionCache$/^compress_(no_cache|cache_same_msg)$' -benchtime=300x -benchmem -cpu=2 -count=3 .
+go -C third_party/centrifuge test -run '^$' -bench '^BenchmarkWsCommandThroughput_(Inline|OffReadLoop)$' -benchtime=3000x -benchmem -cpu=2 -count=3 .
+go -C third_party/centrifuge test -run '^$' -bench '^BenchmarkWsFootprint_DefaultBuffers_(Inline|OffReadLoop)$' -benchtime=180x -benchmem -cpu=2 -count=3 .
+```
+
+### HTTP and codec measurements
+
+On the same host, five single-CPU loopback HTTP connect-proxy trials allocated 8,773 B in 96 allocations per call with the default client and 7,436 B in 91 allocations with the fast client. Median rates were 6,268 and 6,447 calls/s, respectively. Median p99 was 847 and 679 µs. A separate two-CPU series alternated standard/fast/fast/standard with 30,000 calls each. Process CPU was 2.56 and 3.09 s in the standard runs and 3.29 and 3.39 s in the fast runs. Concurrent verification affected latency. The repeatable benefit here was lower allocation volume. [HTTP benchmark](../../internal/proxy/http_fast_test.go)
+
+The JSON and Protobuf benchmarks used Go 1.27.4, one logical CPU and five alternating 250 ms pairs against `58a41a9`. The affected codec paths at that commit matched the phase-entry sources. Values below are medians, with min–max wall time in brackets. JSON history returned 100 publications. The legacy encoder processed 16 replies, and the unidirectional gRPC connect carried 8 KiB. [JSON benchmarks](../../internal/api/codec_bench_test.go) · [gRPC benchmark](../../internal/unigrpc/codec_test.go)
+
+| Operation | µs/op before [range] | µs/op after [range] | Sampled p99 µs, before → after | B/op, before → after | allocs/op, before → after |
+|---|---:|---:|---:|---:|---:|
+| HTTP API history | 43.01 [42.64–47.95] | 32.70 [32.56–34.98] | 134.2 → 62.2 | 32,809 → 49 | 2 → 2 |
+| Legacy JSON replies | 9.57 [9.33–9.99] | 8.19 [7.93–8.55] | 65.9 → 43.5 | 10,496 → 5,376 | 17 → 1 |
+| Contiguous gRPC connect | 4.55 [4.39–4.99] | 2.44 [2.29–2.62] | 80.5 → 39.4 | 18,172 → 8,700 | 11 → 10 |
+| Fragmented gRPC connect | 4.51 [4.44–5.35] | 2.75 [2.58–3.05] | 89.5 → 40.5 | 18,172 → 8,701 | 11 → 10 |
+
+Two fixed-work ABBA trials per revision measured process CPU per operation. In table order it changed from 44.33 to 32.67, 9.57 to 8.17, 4.11 to 3.03 and 4.05 to 3.04 µs. The unchanged JSON publish, proxy RPC, consumer envelope and JWT decode controls varied by less than 5% in median wall time. The codec benchmarks exclude network transport.
+
+```sh
+go test ./internal/app -run '^$' -bench '^BenchmarkClientPeriodicEventsIdleFleet$' -benchmem -benchtime=6s -count=3 -cpu=4
+go test ./internal/proxy -run '^$' -bench '^BenchmarkHTTPConnectProxyClient$' -benchmem -benchtime=1s -count=5 -cpu=1
+go test ./internal/api -run '^$' -bench '^BenchmarkJSONCodecs$' -benchmem -benchtime=250ms -count=5 -cpu=1
+go test ./internal/unigrpc -run '^$' -bench '^BenchmarkUniGRPCConnectDecode$' -benchmem -benchtime=250ms -count=5 -cpu=1
+```
+
+### Verification
+
+```sh
+go test -p=2 -count=1 ./...
+go test -p=2 -race -count=1 ./internal/app ./internal/config ./internal/configtypes ./internal/api ./internal/proxy ./internal/unigrpc
+go -C third_party/centrifuge test -race -run 'Test(WsBroadcastCompressionCache|ProcessCommandsOffReadLoop)' -count=1 .
+go test ./internal/config -run '^$' -fuzz '^FuzzChannelPatternRouting$' -fuzztime=30s -parallel=2
+go test ./internal/unigrpc -run '^$' -fuzz '^FuzzUniGRPCConnectDecode$' -fuzztime=30s -parallel=2
+go vet -p=2 ./...
+go -C third_party/centrifuge vet -p=2 ./...
+make lint
+make vuln
+make licenses-check
+make library-test
+```
+
+The root tests, six-package race suite, server and fork vet, root and compatibility-module lint, fork diff lint, vulnerability and license checks passed. The configuration fuzzer ran 142,382 inputs, and the gRPC decoder comparison ran 375,490. The isolated Linux arm64 library gate reproduced all 1,531 baseline outcomes with 1,526 passes and five expected skips. The full gate used the final production library and regression tests. Subsequent library edits only adjusted benchmark measurement and the writer-specific goroutine check. [Pinned library inventory](../testing/baseline-library-tests.md)
+
+The frozen Linux arm64 binary had SHA-256 `63f11687485aae8f8059514a0d5bc4a9b9840f7365e421d821de80e09ae17889`. All 520 production Go files and module manifests matched after the runs. The reference was the pinned v6.10.3 image. The test binary ran against separate Docker networks and backends for each side. The selected scenarios exercised proxy and API requests, JWT connect, history, shared poll, map proxy, unidirectional gRPC, HTTP/2 WebSocket and consumer dispatch. Profile guards account for the skips. [Compatibility harness](../testing/compatibility-suite.md)
+
+| Stage 7.9 configuration | Differential pass / skip | Golden pass / skip |
+|---|---:|---:|
+| Memory, default | 23 / 14 | 23 / 14 |
+| Memory, runtime options enabled | 23 / 14 | 23 / 14 |
+| Redis, default | 21 / 16 | 21 / 16 |
+| Redis optional consumer, default | 1 / 36 | 1 / 36 |
+| PostgreSQL, runtime options enabled | 15 / 22 | 15 / 22 |
+
+The enabled profiles used the three connection settings, compression with a 1 MiB prepared-frame budget and `http.use_fast_client` on HTTP proxy fixtures on the Cedrazeka side. The control profiles used the original configurations. Reproduce the selected groups from `test/compat` in each mode with the isolated profile's endpoints and Compose project.
+
+```sh
+go test -json -count=1 -timeout=15m -run '^TestCS_(API|HIST|PROXY|PROTO|POLL)_|^TestCS_(TRANS_(02|03|07|08)|REC_06|MAP_02|CONS_01|AUTH_01)$' ./scenarios/
+```
+
+Step 7.9 passed local acceptance on 2026-12-05.
+
+## Phase 7 local acceptance
+
+The phase-entry loopback control ran again at `feb7ef6` and on the completed phase sources. Three paired trials alternated revision order. Each trial used four clients with one outstanding memory-broker publish each, two warm-up windows and 16,384 timed acknowledgements plus subscriber deliveries. The host was an Apple M3 Pro with Go 1.27.4, four logical CPUs and a disposable ClickHouse 25.8.33.6 instance. Exporters and opt-in runtime settings were disabled. All six trials accounted for 18,432 publications including warm-up, with zero drops. [Control scenario](../../internal/app/observability_traffic_integration_test.go) · [Earlier phase-entry results](phase-6.md#realtime-traffic-with-both-exporters-under-load)
+
+| Revision | Median publishes/s [range] | Median p50 / p95 / p99 µs | Bytes / allocs per publish |
+|---|---:|---:|---:|
+| Phase 6 | 43,031 [39,161–52,159] | 84 / 159 / 221 | 3,191 / 30.02 |
+| Phase 7 | 39,858 [38,092–43,875] | 88 / 179 / 293 | 3,197 / 30.06 |
+
+The phase-wide default control measured 7.4% lower median throughput and a 72 µs higher median p99. The throughput ranges overlap on this shared host. Reproduce with the pinned local ClickHouse fixture, `CEDRAZEKA_OBSERVABILITY_MEASURE_TRAFFIC=1 GOMAXPROCS=4 go test -tags=integration -run '^TestObservabilityExitTraffic$/^disabled$' -v -count=3 ./internal/app`. The stage-specific measurements above show which workloads benefit from each option.
+
+The phase baseline and steps 7.1–7.9 have local evidence on `phase-7/performance`. Publish the phase in one PR to `main`. Suggested title: **Phase 7 — realtime performance and scalability**. The PR covers named engines and independent control, Redis and PostgreSQL scaling, connection and channel batching, bandwidth controls, map and Shared Poll improvements, and the connection runtime, HTTP proxy and codec changes. The phase closes after the user-owned remote merge. Phase 8 starts from the synchronized merged `main`.

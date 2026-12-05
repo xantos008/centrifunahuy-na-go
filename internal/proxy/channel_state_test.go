@@ -30,13 +30,15 @@ func TestChannelStateProxyHTTP(t *testing.T) {
 		code int
 		body string
 		want string
+		fast bool
 	}{
-		{"acknowledge", http.StatusOK, `{"result":{}}`, ""},
-		{"missing_result", http.StatusOK, `{}`, "returned no result"},
-		{"null_result", http.StatusOK, `{"result":null}`, "returned no result"},
-		{"explicit_error", http.StatusOK, `{"result":{},"error":{"code":471}}`, "rejected events (code 471)"},
-		{"transport_error", http.StatusServiceUnavailable, ``, "unexpected HTTP status code: 503"},
-		{"malformed_response", http.StatusOK, `{"result":`, "unexpected end of JSON input"},
+		{"acknowledge", http.StatusOK, `{"result":{}}`, "", false},
+		{"missing_result", http.StatusOK, `{}`, "returned no result", false},
+		{"null_result", http.StatusOK, `{"result":null}`, "returned no result", false},
+		{"explicit_error", http.StatusOK, `{"result":{},"error":{"code":471}}`, "rejected events (code 471)", false},
+		{"transport_error", http.StatusServiceUnavailable, ``, "unexpected HTTP status code: 503", false},
+		{"malformed_response", http.StatusOK, `{"result":`, "unexpected end of JSON input", false},
+		{"fast", http.StatusOK, `{"result":{}}`, "", true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -56,10 +58,11 @@ func TestChannelStateProxyHTTP(t *testing.T) {
 				Timeout:  configtypes.Duration(time.Second),
 				ProxyCommon: configtypes.ProxyCommon{
 					GrpcMetadata: []string{"x-client"},
-					HTTP:         configtypes.ProxyCommonHTTP{StaticHeaders: map[string]string{"X-Static": "configured"}},
+					HTTP:         configtypes.ProxyCommonHTTP{UseFastClient: tt.fast, StaticHeaders: map[string]string{"X-Static": "configured"}},
 				},
 			})
 			require.NoError(t, err)
+			requireProxyClientMode(t, p.(*httpChannelStateProxy).httpCaller, tt.fast)
 			t.Cleanup(func() { assert.NoError(t, p.Close()) })
 			ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs("x-client", "private"))
 			err = p.Notify(ctx, events)

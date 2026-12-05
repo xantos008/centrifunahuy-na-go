@@ -19,13 +19,13 @@ var _ ConnectProxy = (*HTTPConnectProxy)(nil)
 
 // NewHTTPConnectProxy ...
 func NewHTTPConnectProxy(p Config) (*HTTPConnectProxy, error) {
-	httpClient, err := proxyHTTPClient(p, "connect_proxy")
+	caller, err := newProxyHTTPCaller(p, "connect_proxy")
 	if err != nil {
 		return nil, fmt.Errorf("error creating HTTP client: %w", err)
 	}
 	return &HTTPConnectProxy{
 		config:     p,
-		httpCaller: NewHTTPCaller(httpClient),
+		httpCaller: caller,
 	}, nil
 }
 

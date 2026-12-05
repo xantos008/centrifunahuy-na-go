@@ -32,12 +32,12 @@ var _ PublishProxy = (*HTTPPublishProxy)(nil)
 
 // NewHTTPPublishProxy ...
 func NewHTTPPublishProxy(p Config) (*HTTPPublishProxy, error) {
-	httpClient, err := proxyHTTPClient(p, "publish_proxy")
+	caller, err := newProxyHTTPCaller(p, "publish_proxy")
 	if err != nil {
 		return nil, fmt.Errorf("error creating HTTP client: %w", err)
 	}
 	return &HTTPPublishProxy{
-		httpCaller: NewHTTPCaller(httpClient),
+		httpCaller: caller,
 		config:     p,
 	}, nil
 }

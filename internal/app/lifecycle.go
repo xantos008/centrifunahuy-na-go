@@ -885,6 +885,13 @@ func reloadConfig(
 	if old.Singleflight != newCfg.Singleflight {
 		return errors.New("singleflight.enabled changed and requires a restart")
 	}
+	if old.WebSocket.ProcessCommandsOffReadLoop != newCfg.WebSocket.ProcessCommandsOffReadLoop ||
+		old.WebSocket.CompressionPreparedMessageCacheSize != newCfg.WebSocket.CompressionPreparedMessageCacheSize {
+		return errors.New("changes to WebSocket read-loop offload or prepared message cache size require a restart")
+	}
+	if old.Client.BatchPeriodicEvents != newCfg.Client.BatchPeriodicEvents {
+		return errors.New("client.batch_periodic_events changed and requires a restart")
+	}
 	if (hasSharedPositionSync(old.Channel) || hasSharedPositionSync(newCfg.Channel)) &&
 		channelFlagRoutesChanged(old.Channel, newCfg.Channel, func(opts *configtypes.ChannelOptions) bool { return opts.SharedPositionSync }) {
 		return errors.New("shared_position_sync routing changed and requires a restart")
@@ -937,6 +944,9 @@ func reloadConfig(
 	}
 	if err := checkProxiesBuilt(newCfg, proxyMap); err != nil {
 		return err
+	}
+	if fastHTTPProxySettingsChanged(old, &newCfg) {
+		return errors.New("HTTP proxy use_fast_client changes require a restart")
 	}
 	verifierConfig, err := confighelpers.MakeVerifierConfig(newCfg.Client.Token)
 	if err != nil {

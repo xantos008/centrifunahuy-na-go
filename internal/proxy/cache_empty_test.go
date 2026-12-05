@@ -28,8 +28,10 @@ func TestCacheEmptyProxyHTTP(t *testing.T) {
 		body      string
 		populated bool
 		wantError string
+		fast      bool
 	}{
 		{name: "empty_result", status: http.StatusOK, body: `{"result":{}}`},
+		{name: "fast", status: http.StatusOK, body: `{"result":{"populated":true}}`, populated: true, fast: true},
 		{name: "populated", status: http.StatusOK, body: `{"result":{"populated":true}}`, populated: true},
 		{name: "backend_error", status: http.StatusBadGateway, wantError: "unexpected HTTP status code: 502"},
 		{name: "invalid_response", status: http.StatusOK, body: `{"result":`, wantError: "unexpected end of JSON input"},
@@ -52,10 +54,11 @@ func TestCacheEmptyProxyHTTP(t *testing.T) {
 				Timeout:  configtypes.Duration(time.Second),
 				ProxyCommon: configtypes.ProxyCommon{
 					GrpcMetadata: []string{"x-client"},
-					HTTP:         configtypes.ProxyCommonHTTP{StaticHeaders: map[string]string{"X-Static": "configured"}},
+					HTTP:         configtypes.ProxyCommonHTTP{UseFastClient: tt.fast, StaticHeaders: map[string]string{"X-Static": "configured"}},
 				},
 			})
 			require.NoError(t, err)
+			requireProxyClientMode(t, p.(*HTTPCacheEmptyProxy).httpCaller, tt.fast)
 			defer func() { assert.NoError(t, p.(io.Closer).Close()) }()
 			require.Equal(t, "http", p.Protocol())
 

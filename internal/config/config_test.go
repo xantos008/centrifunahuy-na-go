@@ -65,6 +65,38 @@ func TestConfigTOML(t *testing.T) {
 	checkConfig(t, conf)
 }
 
+func TestConfigBatchPeriodicEvents(t *testing.T) {
+	conf, _ := getConfig(t, "")
+	require.False(t, conf.Client.BatchPeriodicEvents)
+
+	for _, fixture := range []struct {
+		extension string
+		body      string
+	}{
+		{"json", `{"client":{"batch_periodic_events":true}}`},
+		{"yaml", "client:\n  batch_periodic_events: true\n"},
+		{"toml", "[client]\nbatch_periodic_events = true\n"},
+	} {
+		t.Run(fixture.extension, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config."+fixture.extension)
+			require.NoError(t, os.WriteFile(path, []byte(fixture.body), 0o600))
+			conf, meta := getConfig(t, path)
+			require.Empty(t, meta.UnknownKeys)
+			require.True(t, conf.Client.BatchPeriodicEvents)
+		})
+	}
+
+	invalid := filepath.Join(t.TempDir(), "config.json")
+	require.NoError(t, os.WriteFile(invalid, []byte(`{"client":{"batch_periodic_events":"invalid"}}`), 0o600))
+	_, _, err := GetConfig(nil, invalid)
+	require.ErrorContains(t, err, "client.batch_periodic_events")
+
+	t.Setenv("CENTRIFUGO_CLIENT_BATCH_PERIODIC_EVENTS", "true")
+	conf, meta := getConfig(t, "")
+	require.Empty(t, meta.UnknownEnvs)
+	require.True(t, conf.Client.BatchPeriodicEvents)
+}
+
 func TestConfigLabelLimitsFiles(t *testing.T) {
 	tests := []struct {
 		extension string

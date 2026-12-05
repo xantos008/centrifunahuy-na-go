@@ -33,12 +33,12 @@ var _ MapPublishProxy = (*HTTPMapPublishProxy)(nil)
 
 // NewHTTPMapPublishProxy ...
 func NewHTTPMapPublishProxy(p Config) (*HTTPMapPublishProxy, error) {
-	httpClient, err := proxyHTTPClient(p, "map_publish_proxy")
+	caller, err := newProxyHTTPCaller(p, "map_publish_proxy")
 	if err != nil {
 		return nil, fmt.Errorf("error creating HTTP client: %w", err)
 	}
 	return &HTTPMapPublishProxy{
-		httpCaller: NewHTTPCaller(httpClient),
+		httpCaller: caller,
 		config:     p,
 	}, nil
 }

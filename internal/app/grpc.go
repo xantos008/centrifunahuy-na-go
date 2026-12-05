@@ -114,7 +114,7 @@ func (a *App) buildGRPCUniServer() (*grpcServer, error) {
 	grpcUniAddr := net.JoinHostPort(cfg.UniGRPC.Address, strconv.Itoa(cfg.UniGRPC.Port))
 	var err error
 	var grpcOpts []grpc.ServerOption
-	grpcOpts = append(grpcOpts, grpc.ForceServerCodec(&unigrpc.RawCodec{}))
+	grpcOpts = append(grpcOpts, grpc.ForceServerCodecV2(&unigrpc.RawCodec{}))
 
 	if cfg.UniGRPC.MaxReceiveMessageSize > 0 {
 		grpcOpts = append(grpcOpts, grpc.MaxRecvMsgSize(cfg.UniGRPC.MaxReceiveMessageSize))

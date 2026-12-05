@@ -452,6 +452,8 @@ func getPingPongConfig(cfg config.Config) (centrifuge.PingPongConfig, error) {
 
 func websocketHandlerConfig(appCfg config.Config) (centrifuge.WebsocketConfig, error) {
 	cfg := centrifuge.WebsocketConfig{}
+	cfg.ProcessCommandsOffReadLoop = appCfg.WebSocket.ProcessCommandsOffReadLoop
+	cfg.CompressionPreparedMessageCacheSize = appCfg.WebSocket.CompressionPreparedMessageCacheSize
 	cfg.Compression = appCfg.WebSocket.Compression
 	cfg.CompressionLevel = appCfg.WebSocket.CompressionLevel
 	cfg.CompressionMinSize = appCfg.WebSocket.CompressionMinSize

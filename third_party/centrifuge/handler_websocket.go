@@ -11,12 +11,10 @@ import (
 	"time"
 
 	"github.com/centrifugal/centrifuge/internal/cancelctx"
-	"github.com/centrifugal/centrifuge/internal/convert"
 	"github.com/centrifugal/centrifuge/internal/timers"
 	"github.com/centrifugal/centrifuge/internal/websocket"
 
 	"github.com/centrifugal/protocol"
-	"github.com/maypok86/otter/v2"
 )
 
 // defaultWebsocketDecompressedMessageSizeLimitMultiplier is the default factor
@@ -137,7 +135,7 @@ type WebsocketHandler struct {
 	node          *Node
 	upgrade       *websocket.Upgrader
 	config        WebsocketConfig
-	preparedCache *otter.Cache[string, *websocket.PreparedMessage]
+	preparedCache *compressedFrameCache
 }
 
 var writeBufferPool = &sync.Pool{}
@@ -161,15 +159,9 @@ func NewWebsocketHandler(node *Node, config WebsocketConfig) *WebsocketHandler {
 		upgrade.CheckOrigin = sameHostOriginCheck(node)
 	}
 
-	var cache *otter.Cache[string, *websocket.PreparedMessage]
-	if config.CompressionPreparedMessageCacheSize > 0 {
-		cache = otter.Must(&otter.Options[string, *websocket.PreparedMessage]{
-			MaximumWeight: uint64(config.CompressionPreparedMessageCacheSize),
-			Weigher: func(key string, value *websocket.PreparedMessage) uint32 {
-				return 2 * uint32(len(key))
-			},
-			ExpiryCalculator: otter.ExpiryWriting[string, *websocket.PreparedMessage](time.Second),
-		})
+	var cache *compressedFrameCache
+	if config.Compression && config.CompressionPreparedMessageCacheSize > 0 {
+		cache = newCompressedFrameCache(config.CompressionPreparedMessageCacheSize)
 	}
 
 	warnAboutIncorrectPingPongConfig(node, config.PingPongConfig, transportWebsocket)
@@ -494,7 +486,7 @@ type websocketTransportOptions struct {
 	pingPong           PingPongConfig
 	writeTimeout       time.Duration
 	compressionMinSize int
-	preparedCache      *otter.Cache[string, *websocket.PreparedMessage]
+	preparedCache      *compressedFrameCache
 	protoMajor         uint8
 }
 
@@ -598,7 +590,7 @@ func (t *websocketTransport) writeFrame(data []byte, binary bool) error {
 		t.conn.EnableWriteCompression(false)
 	} else if t.opts.compressionMinSize > 0 {
 		enableCompression := len(data) > t.opts.compressionMinSize
-		usePreparedMessage = enableCompression
+		usePreparedMessage = usePreparedMessage && enableCompression
 		t.conn.EnableWriteCompression(enableCompression)
 	}
 	var messageType = websocket.TextMessage
@@ -609,30 +601,24 @@ func (t *websocketTransport) writeFrame(data []byte, binary bool) error {
 		_ = t.conn.SetWriteDeadline(time.Now().Add(t.opts.writeTimeout))
 	}
 
-	if t.opts.preparedCache != nil && usePreparedMessage {
-		key := convert.BytesToString(data)
-		preparedMessage, ok := t.opts.preparedCache.GetIfPresent(key)
+	var err error
+	if cache := t.opts.preparedCache; cache != nil && usePreparedMessage && cache.canFitKey(data) {
+		frame, ok := cache.get(messageType, data)
 		if !ok {
-			dataCopy := make([]byte, len(data))
-			copy(dataCopy, data)
-			key = convert.BytesToString(dataCopy)
-			var err error
-			preparedMessage, err = websocket.NewPreparedMessage(messageType, dataCopy)
+			frame, err = t.conn.PrepareCompressedServerFrame(messageType, data)
 			if err != nil {
 				return err
 			}
-			t.opts.preparedCache.Set(key, preparedMessage)
+			cache.add(messageType, data, frame)
 		}
-		err := t.conn.WritePreparedMessage(preparedMessage)
-		if err != nil {
-			return err
-		}
+		err = t.conn.WriteCompressedServerFrame(frame)
 	} else {
-		err := t.conn.WriteMessage(messageType, data)
-		if err != nil {
-			return err
-		}
+		err = t.conn.WriteMessage(messageType, data)
 	}
+	if err != nil {
+		return err
+	}
+
 	if binary {
 		// A text frame which follows, one the engine declined, is deflated as it
 		// would be without dictionary compression.

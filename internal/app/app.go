@@ -479,6 +479,14 @@ func (a *App) setupNode() error {
 	a.named = newNamedEngines(a.container.ConfigRef())
 	a.mapFullState = newMapFullState(a.container, a.fullStateCache)
 	a.nodeCfg = a.centrifugeNodeConfig()
+	if cfg.Client.BatchPeriodicEvents {
+		scheduler := newClientTimerScheduler()
+		a.lifecycle.OnStop("client periodic event scheduler", func(context.Context) error {
+			scheduler.stop()
+			return nil
+		})
+		a.nodeCfg.ClientTimerScheduler = scheduler
+	}
 	var err error
 	a.node, err = centrifuge.New(a.nodeCfg)
 	if err != nil {

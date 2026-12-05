@@ -1,8 +1,12 @@
+// Modified by the Cedrazeka authors, 2026. See NOTICE.
+
 package unigrpc
 
 import (
 	"fmt"
 
+	"google.golang.org/grpc/encoding"
+	"google.golang.org/grpc/mem"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -12,28 +16,36 @@ type rawFrame []byte
 // additional wrapping and marshaling.
 type RawCodec struct{}
 
-func (c *RawCodec) Marshal(v any) ([]byte, error) {
-	out, ok := v.(rawFrame)
-	if !ok {
-		vv, ok := v.(proto.Message)
-		if !ok {
-			return nil, fmt.Errorf("failed to marshal, message is %T, want proto.Message", v)
+var _ encoding.CodecV2 = (*RawCodec)(nil)
+
+func (c *RawCodec) Marshal(v any) (mem.BufferSlice, error) {
+	switch msg := v.(type) {
+	case rawFrame:
+		return mem.BufferSlice{mem.SliceBuffer(msg)}, nil
+	case proto.Message:
+		data, err := proto.Marshal(msg)
+		if err != nil {
+			return nil, err
 		}
-		return proto.Marshal(vv)
+		return mem.BufferSlice{mem.SliceBuffer(data)}, nil
+	default:
+		return nil, fmt.Errorf("failed to marshal, message is %T, want proto.Message", v)
 	}
-	return out, nil
 }
 
-func (c *RawCodec) Unmarshal(data []byte, v any) error {
-	vv, ok := v.(proto.Message)
+func (c *RawCodec) Unmarshal(data mem.BufferSlice, v any) error {
+	msg, ok := v.(proto.Message)
 	if !ok {
 		return fmt.Errorf("failed to unmarshal, message is %T, want proto.Message", v)
 	}
-	return proto.Unmarshal(data, vv)
-}
-
-func (c *RawCodec) String() string {
-	return "proto"
+	// gRPC retains its reference until Unmarshal returns. Skip the copy
+	// and reference-count operations for a contiguous message.
+	if len(data) == 1 {
+		return proto.Unmarshal(data[0].ReadOnlyData(), msg)
+	}
+	buf := data.MaterializeToBuffer(mem.DefaultBufferPool())
+	defer buf.Free()
+	return proto.Unmarshal(buf.ReadOnlyData(), msg)
 }
 
 func (c *RawCodec) Name() string {

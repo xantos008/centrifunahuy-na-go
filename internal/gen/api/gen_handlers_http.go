@@ -56,7 +56,7 @@ func (s *Handler) handle{{ .RequestCapitalized }}(w http.ResponseWriter, r *http
 	}
 {{- end}}
 
-	data, err = responseEncoder.Encode{{ .RequestCapitalized }}(resp)
+	{{ if eq .RequestCapitalized "History" }}err = s.writeHistoryJSON(w, resp){{ else }}data, err = responseEncoder.Encode{{ .RequestCapitalized }}(resp){{ end }}
 	if err != nil {
 		metrics.IncAPIErrorStringCode(s.api.config.Protocol, "{{ .RequestSnake }}", "marshal")
 		s.handleMarshalError(r, w, err)
@@ -69,6 +69,9 @@ func (s *Handler) handle{{ .RequestCapitalized }}(w http.ResponseWriter, r *http
 	}
 {{- end}}
 
+{{- if ne .RequestCapitalized "History" }}
+
 	s.writeJson(w, data)
+{{- end }}
 }
 `

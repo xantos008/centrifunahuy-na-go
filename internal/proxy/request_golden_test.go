@@ -74,12 +74,17 @@ func TestHTTPProxyRequestBodies(t *testing.T) {
 		{name: "labeled_without_meta", labels: labels, wantLabels: wantLabels},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			testHTTPProxyRequestBodies(t, tt.includeMeta, tt.labels, tt.wantLabels)
+			t.Run("standard", func(t *testing.T) {
+				testHTTPProxyRequestBodies(t, false, tt.includeMeta, tt.labels, tt.wantLabels)
+			})
+			t.Run("fast", func(t *testing.T) {
+				testHTTPProxyRequestBodies(t, true, tt.includeMeta, tt.labels, tt.wantLabels)
+			})
 		})
 	}
 }
 
-func testHTTPProxyRequestBodies(t *testing.T, includeMeta bool, labels map[string]string, wantLabels string) {
+func testHTTPProxyRequestBodies(t *testing.T, useFast, includeMeta bool, labels map[string]string, wantLabels string) {
 	t.Helper()
 	srv := newRecordingProxyServer(t)
 	proxyConfig := func(path string) Config {
@@ -88,6 +93,7 @@ func testHTTPProxyRequestBodies(t *testing.T, includeMeta bool, labels map[strin
 			Timeout:  configtypes.Duration(5 * time.Second),
 			ProxyCommon: configtypes.ProxyCommon{
 				IncludeConnectionMeta: includeMeta,
+				HTTP:                  configtypes.ProxyCommonHTTP{UseFastClient: useFast},
 			},
 		}
 	}
@@ -120,6 +126,7 @@ func testHTTPProxyRequestBodies(t *testing.T, includeMeta bool, labels map[strin
 
 	connectProxy, err := GetConnectProxy("default", proxyConfig("/connect"))
 	require.NoError(t, err)
+	requireProxyClientMode(t, connectProxy.(*HTTPConnectProxy).httpCaller, useFast)
 	_, _, err = NewConnectHandler(ConnectHandlerConfig{Proxy: connectProxy}, nil).Handle()(context.Background(), centrifuge.ConnectEvent{
 		ClientID:  "client-id",
 		Transport: tools.NewTestTransport(),
@@ -132,11 +139,13 @@ func testHTTPProxyRequestBodies(t *testing.T, includeMeta bool, labels map[strin
 
 	refreshProxy, err := GetRefreshProxy("default", proxyConfig("/refresh"))
 	require.NoError(t, err)
+	requireProxyClientMode(t, refreshProxy.(*HTTPRefreshProxy).httpCaller, useFast)
 	_, _, err = NewRefreshHandler(RefreshHandlerConfig{Proxy: refreshProxy}).Handle()(client, centrifuge.RefreshEvent{}, pcd)
 	require.NoError(t, err)
 
 	subscribeProxy, err := GetSubscribeProxy("pp", proxyConfig("/subscribe"))
 	require.NoError(t, err)
+	requireProxyClientMode(t, subscribeProxy.(*HTTPSubscribeProxy).httpCaller, useFast)
 	_, _, err = NewSubscribeHandler(SubscribeHandlerConfig{
 		Proxies: map[string]SubscribeProxy{"pp": subscribeProxy},
 	}).Handle()(client, centrifuge.SubscribeEvent{Channel: "ch", Token: "token", Data: []byte(`{"d":1}`)}, chOpts, pcd)
@@ -144,6 +153,7 @@ func testHTTPProxyRequestBodies(t *testing.T, includeMeta bool, labels map[strin
 
 	subRefreshProxy, err := GetSubRefreshProxy("pp", proxyConfig("/sub_refresh"))
 	require.NoError(t, err)
+	requireProxyClientMode(t, subRefreshProxy.(*HTTPSubRefreshProxy).httpCaller, useFast)
 	_, _, err = NewSubRefreshHandler(SubRefreshHandlerConfig{
 		Proxies: map[string]SubRefreshProxy{"pp": subRefreshProxy},
 	}).Handle()(client, centrifuge.SubRefreshEvent{Channel: "ch"}, chOpts, pcd)
@@ -151,6 +161,7 @@ func testHTTPProxyRequestBodies(t *testing.T, includeMeta bool, labels map[strin
 
 	publishProxy, err := GetPublishProxy("pp", proxyConfig("/publish"))
 	require.NoError(t, err)
+	requireProxyClientMode(t, publishProxy.(*HTTPPublishProxy).httpCaller, useFast)
 	_, err = NewPublishHandler(PublishHandlerConfig{
 		Proxies: map[string]PublishProxy{"pp": publishProxy},
 	}).Handle(node)(client, centrifuge.PublishEvent{Channel: "ch", Data: []byte(`{"d":1}`)}, chOpts, pcd)
@@ -158,6 +169,7 @@ func testHTTPProxyRequestBodies(t *testing.T, includeMeta bool, labels map[strin
 
 	rpcProxy, err := GetRpcProxy("pp", proxyConfig("/rpc"))
 	require.NoError(t, err)
+	requireProxyClientMode(t, rpcProxy.(*HTTPRPCProxy).httpCaller, useFast)
 	cfg := config.DefaultConfig()
 	cfg.RPC.WithoutNamespace = configtypes.RpcOptions{ProxyEnabled: true, ProxyName: "pp"}
 	cfg.Proxies = configtypes.NamedProxies{{Name: "pp", Proxy: proxyConfig("/rpc")}}
@@ -170,6 +182,7 @@ func testHTTPProxyRequestBodies(t *testing.T, includeMeta bool, labels map[strin
 
 	mapPublishProxy, err := GetMapPublishProxy("pp", proxyConfig("/map_publish"))
 	require.NoError(t, err)
+	requireProxyClientMode(t, mapPublishProxy.(*HTTPMapPublishProxy).httpCaller, useFast)
 	_, err = NewMapPublishHandler(MapPublishHandlerConfig{
 		Proxies: map[string]MapPublishProxy{"pp": mapPublishProxy},
 	}).Handle(node)(client, centrifuge.MapPublishEvent{Channel: "ch", Key: "key", Data: []byte(`{"d":1}`)}, chOpts, pcd)
@@ -177,6 +190,7 @@ func testHTTPProxyRequestBodies(t *testing.T, includeMeta bool, labels map[strin
 
 	mapRemoveProxy, err := GetMapRemoveProxy("pp", proxyConfig("/map_remove"))
 	require.NoError(t, err)
+	requireProxyClientMode(t, mapRemoveProxy.(*HTTPMapRemoveProxy).httpCaller, useFast)
 	_, err = NewMapRemoveHandler(MapRemoveHandlerConfig{
 		Proxies: map[string]MapRemoveProxy{"pp": mapRemoveProxy},
 	}).Handle(node)(client, centrifuge.MapRemoveEvent{Channel: "ch", Key: "key"}, chOpts, pcd)
@@ -184,6 +198,7 @@ func testHTTPProxyRequestBodies(t *testing.T, includeMeta bool, labels map[strin
 
 	sharedPollProxy, err := GetSharedPollRefreshProxy("pp", proxyConfig("/shared_poll_refresh"))
 	require.NoError(t, err)
+	requireProxyClientMode(t, sharedPollProxy.(*HTTPSharedPollRefreshProxy).httpCaller, useFast)
 	_, err = NewSharedPollRefreshHandler(SharedPollRefreshHandlerConfig{
 		Proxy: sharedPollProxy,
 		Name:  "pp",

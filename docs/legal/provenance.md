@@ -123,6 +123,10 @@ Bun locks the exact versions in `web/admin/bun.lock`. Vite emits the licenses of
 | `internal/pubsub/{pubsub,redis,nats}.go`, `internal/redisshard/shard.go` | Consume ordinary Redis and NATS notifications, bound pending NATS delivery and reconnect after interruption. | 7.8 | PRO-27.03 |
 | `third_party/centrifuge/{config,shared_poll,client_keyed,shared_poll_test,shared_poll_bench_test,client_shared_poll_test}.go` | Limit retained Shared Poll payloads, filter and bound queued hints, recheck versions on hub join, handle fallback and adapt the dispatch period. Exercise the modified worker and cache in the existing library suite. | 7.8 | PRO-27.01–04 |
 | `.github/workflows/test.yml` | Run the two-node Shared Poll delivery test on the CI job’s local Redis and NATS services. | 7.8 | PRO-27.03 |
+| `internal/app/{app,grpc,lifecycle,mux,proxy}.go`, `internal/config/{config_test,validate}.go`, `internal/configtypes/types.go` | Wire opt-in shared client timers, WebSocket read-loop and prepared-frame options, proxy reload checks and the unidirectional gRPC codec. | 7.9 | PRO-34 |
+| `internal/proxy/{http,*_http}.go` and HTTP proxy contract tests | Select the shared HTTP caller for all HTTP proxies and exercise the HTTP/1.1 mode. | 7.9 | PRO-34.03 |
+| `internal/api/{handler,handler_gen,handler_legacy}.go`, `internal/gen/api/gen_handlers_http.go`, `internal/unigrpc/codec.go` | Avoid intermediate JSON reply and contiguous gRPC request copies. | 7.9 | PRO-34.05 |
+| `third_party/centrifuge/{handler_websocket,handler_websocket_test}.go`, `third_party/centrifuge/internal/websocket/prepared.go` | Share immutable compressed server frames under a handler-local byte budget. Reuse the bundled BSD-licensed WebSocket frame encoder. | 7.9 | PRO-34.04 |
 
 ## 4. Attribution files to create at import
 

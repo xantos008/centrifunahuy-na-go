@@ -3,6 +3,7 @@
 package api
 
 import (
+	"encoding/json"
 	"net/http"
 
 	. "github.com/xantos008/centrifunahuy-na-go/internal/apiproto"
@@ -104,6 +105,22 @@ func (s *Handler) handleMarshalError(r *http.Request, w http.ResponseWriter, err
 func (s *Handler) writeJson(w http.ResponseWriter, data []byte) {
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write(data)
+}
+
+// writeHistoryJSON writes the encoder's buffer directly to w. Encoder.Encode
+// calls Write only after successful marshaling, so malformed raw publications
+// can still return the handler's usual error response.
+func (s *Handler) writeHistoryJSON(w http.ResponseWriter, response *HistoryResponse) error {
+	return json.NewEncoder(historyJSONWriter{w}).Encode(response)
+}
+
+type historyJSONWriter struct{ http.ResponseWriter }
+
+func (w historyJSONWriter) Write(data []byte) (int, error) {
+	w.Header().Set("Content-Type", "application/json")
+	// Encoder.Encode appends a newline that isn't part of the HTTP API format.
+	_, _ = w.ResponseWriter.Write(data[:len(data)-1])
+	return len(data), nil
 }
 
 func (s *Handler) writeJsonCustomStatus(w http.ResponseWriter, statusCode int, data []byte) {

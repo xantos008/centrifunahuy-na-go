@@ -19,13 +19,13 @@ var _ SubscribeProxy = (*HTTPSubscribeProxy)(nil)
 
 // NewHTTPSubscribeProxy ...
 func NewHTTPSubscribeProxy(p Config) (*HTTPSubscribeProxy, error) {
-	httpClient, err := proxyHTTPClient(p, "subscribe_proxy")
+	caller, err := newProxyHTTPCaller(p, "subscribe_proxy")
 	if err != nil {
 		return nil, fmt.Errorf("error creating HTTP client: %w", err)
 	}
 	return &HTTPSubscribeProxy{
 		config:     p,
-		httpCaller: NewHTTPCaller(httpClient),
+		httpCaller: caller,
 	}, nil
 }
 

@@ -127,6 +127,9 @@ func (c Config) validate() error {
 		return err
 	}
 
+	if c.WebSocket.CompressionPreparedMessageCacheSize < 0 {
+		return errors.New("websocket.compression_prepared_message_cache_size must be non-negative")
+	}
 	if err := c.validateClientBatching(); err != nil {
 		return err
 	}
