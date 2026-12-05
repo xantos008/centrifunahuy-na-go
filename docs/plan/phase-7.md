@@ -461,3 +461,53 @@ Go 1.27.4 darwin/arm64 on Apple M3 Pro, Redis 8.4.0, two logical CPUs, three seq
 The warm state and stream reads avoided Redis script calls. At a cache size below the working set, each alternating read loaded the primary state and seeded the retained stream tail. It took more time and allocated more memory than a direct Redis read.
 
 Step 7.7 passed local acceptance on 2026-12-05. The complete Linux library run reproduced all 1,531 baseline entries byte for byte, with 1,526 passes and five expected skips. The first run of the same frozen library exceeded the 400 ms wall-clock limit of the slow-presence scheduler test (440.712 ms). On the complete repeat the worst observed gap was 202.708 ms. The limit and the 302-file library snapshot were the same in both runs. The sorted source manifest SHA-256 was `626ada8b1f7a5b3bdcb0d53c0e99385368f8042b0e65328b765b6c2d17e1c8e9`. [Library baseline](../testing/baseline-library-tests.md)
+
+## Step 7.8 results
+
+Shared Poll retains its experimental status. The server exposes the pinned library's signed tracking, cached initial replies and per-key Fossil negotiation through namespace settings. A node retains up to 128 MiB of latest payloads across Shared Poll channels. Updates that cannot be retained remain available from the refresh proxy. The JavaScript and raw WebSocket tests check a warm track, suppression of equal versions, Fossil reconstruction and full-value fallback. [Wire and SDK regression](../../internal/app/shared_poll_latest_data_test.go) · [Payload budget](../../third_party/centrifuge/shared_poll_cache.go) · [Operator settings](../operations/shared-poll.md)
+
+Shared Poll notification routing uses an independent Redis or NATS subscription on each enabled server. Each message selects locally tracked channel/key pairs for the existing refresh proxy. The two-node regression exercises duplicate, mixed and missing hints in a shared topic. Per-channel batching has independent time and size thresholds. The ordinary poll remains active through a notification interruption. [Two-node notifications](../../internal/app/shared_poll_notification_integration_test.go) · [Subscriber and bounded envelope](../../internal/app/shared_poll_notification.go)
+
+The track path also rechecks versions after joining the delivery hub. A direct publish during the track reply can advance a key the client considered current. The regression injects this write at the reply boundary and requires the new version to arrive with either a retained value or a backend fetch. [Join regression](../../third_party/centrifuge/shared_poll_cache_test.go)
+
+Adaptive Shared Poll workers vary their own effective interval with backend load. A deterministic two-batch test runs the real worker with Go's virtual clock, including dispatch spacing and handler waits. From a 100 ms base it observes successive periods of 200, 300, 225, 168.75, 126.5625, 100 and 100 ms. The callback override available to existing library clients retains precedence. [Adaptive worker test](../../third_party/centrifuge/shared_poll_adaptive_test.go)
+
+### Notification latency and poll cost
+
+Two WebSocket clients on separate nodes tracked the same keys. Each node used a 3 s periodic poll, a two-key batch limit and a 250 ms batching delay. In the race-enabled mounted run, Redis delivered the hinted values to both clients in 267.7 ms and NATS in 253.4 ms. A key whose hint was omitted reached both clients after 2.999 s on Redis and 2.995 s on NATS. Each node fetched two keys for the main channel and one for the other channel. A delayed duplicate fetched only that key and produced no repeat update. These are elapsed times from one local run. A separate stop/start of each broker on fixed loopback ports confirmed that the same running subscriber resumed receiving hints. On Redis Cluster 8.10.3 with three primaries and three replicas, a subscriber on one primary received the original JSON from an ordinary external PUBLISH on another primary. [Mounted scenario](../../internal/app/shared_poll_notification_integration_test.go)
+
+The same small change to a quote value produced a 1,379-byte WebSocket JSON payload for a plain subscriber and 110 bytes for a Fossil subscriber. Under Protobuf the corresponding messages were 1,337 and 50 bytes. These sizes include the protocol push envelope and exclude WebSocket and transport framing. [Wire measurement and reconstruction](../../internal/app/shared_poll_latest_data_test.go)
+
+The library microbenchmark compares one periodic scan of 1,000 current keys with a notification refresh for one current key. Both paths use one callback returning no changes. The 7.7 notification column measures the inherited library function. Step 7.8 makes that path reachable from an external publisher through the server. Five alternating 500 ms samples per revision used two Go execution threads on the same Apple M3 Pro with Go 1.27.4. The table shows medians and ranges. It excludes network transit and backend service time. [Benchmark](../../third_party/centrifuge/shared_poll_routing_bench_test.go)
+
+| Path | 7.7 | 7.8 | Keys per call | 7.8 allocations |
+|---|---:|---:|---:|---:|
+| Periodic poll | 105.832 µs [104.570–106.250] | 107.339 µs [104.291–110.220] | 1,000 | 10 |
+| Targeted refresh | 533.5 ns [529.0–566.5] | 516.0 ns [509.4–551.8] | 1 | 5 |
+
+Reproduce the current measurement with `go -C third_party/centrifuge test -run '^$' -bench '^BenchmarkSharedPollKeyRouting$' -cpu=2 -benchtime=500ms -count=5 .`. For the 7.7 library at `02ec582`, copy the same benchmark into a temporary checkout and omit the final interval argument to its internal `runRefreshCycle` call. Retaining a replacement payload also copies its bytes. In a separate alternating-value refresh workload with a 4 KiB field, that ownership cost one additional allocation per update (4 to 5).
+
+### Verification
+
+The default configuration, generated documentation, JSON/YAML/TOML files, environment overrides and named pattern routes were exercised. An explicit namespace zero overrides a nonzero global batching default and remains visible in the admin configuration view. Production does not enable any of the four enhancements by default. [Configuration tests](../../internal/config/shared_poll_test.go)
+
+```sh
+go test -p=2 -count=1 ./...
+go test -p=2 -race -count=1 ./internal/app ./internal/config ./internal/configtypes ./internal/configredact ./internal/client ./internal/pubsub ./internal/redisshard
+go -C third_party/centrifuge test -race -run SharedPoll -count=3 .
+TEST_CENTRIFUGE_JS_PACKAGE=/path/to/centrifuge-5.8.0/package go test -race -count=3 -run '^TestAppSharedPollLatestData' ./internal/app
+CEDRAZEKA_TEST_REDIS_ADDR=127.0.0.1:6379 CEDRAZEKA_TEST_NATS_URL=nats://127.0.0.1:4222 go test -tags=integration -race -count=1 -run '^TestSharedPollNotificationsTwoNodes$' -v ./internal/app
+go test -run '^$' -fuzz '^FuzzDecodeSharedPollNotification$' -fuzztime=30s -parallel=2 ./internal/app
+go vet ./...
+go -C third_party/centrifuge vet ./...
+make lint
+make vuln
+make licenses-check
+make library-test
+```
+
+Both inherited scenarios, CS-POLL-01 and CS-POLL-02, passed on Redis profile `r` with enhancements disabled, in differential and golden modes. The two runs used isolated stacks, a Linux arm64 server with SHA-256 `65af5a4266af4d5d2a4c0c97da2577c6b3d2cb3efb80669832592f707b740ce9` and the pinned OSS reference. All 517 production Go files and module manifests matched the build snapshot after execution. Each run used `go test -json -count=1 -timeout=5m -run '^TestCS_POLL_0[12]$' ./scenarios/` in `test/compat` with the appropriate `COMPAT_MODE`.
+
+The root unit suite, server and library vet, race runs, project lint, license verification and vulnerability checks passed. The notification parser fuzz run completed 36,731 executions in 30 s. The pattern-routing and admin URL masking fuzz targets also passed 30 s each. A supplementary lint invocation including integration-tagged app tests found the two pre-existing unchecked cleanup errors in `internal/app/watch_config_test.go`. The stage's CI step uses the existing Redis and NATS services to run the two-node WebSocket regression.
+
+Step 7.8 passed local acceptance on 2026-12-05. The Linux arm64 library gate reproduced the pinned inventory byte for byte with 1,526 passes and five expected skips. The full run used the final production library and a frozen test snapshot. A strengthened timer replacement assertion was also run five times under race on the final Linux sources. PRO-27.05 remains outside phase scope under ADR-0024. [Library baseline](../testing/baseline-library-tests.md) · [Scope decision](../architecture/adr/0024-undocumented-pro-scope.md)

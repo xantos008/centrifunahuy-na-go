@@ -309,6 +309,9 @@ func (a *App) Start() error {
 	if err := a.startNamedEngines(); err != nil {
 		return a.fatal(err, "start named engines")
 	}
+	if err := a.startSharedPollNotifications(); err != nil {
+		return a.fatal(err, "start shared poll notifications")
+	}
 	if a.lifecycle.isStopping() {
 		return errShutdownDuringStart
 	}
@@ -869,6 +872,9 @@ func reloadConfig(
 	}
 	if namedEnginesChanged(old, &newCfg) {
 		return errors.New("named engine configuration or routing changed and requires a restart")
+	}
+	if sharedPollNotificationSourceChanged(old.SharedPoll.Notification, newCfg.SharedPoll.Notification) {
+		return errors.New("changes to the shared poll notification source require a restart")
 	}
 	if err := checkMapCacheReload(old, &newCfg); err != nil {
 		return err

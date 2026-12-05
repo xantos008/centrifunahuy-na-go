@@ -1,3 +1,5 @@
+// Modified by the Cedrazeka authors, 2026. See NOTICE.
+
 package centrifuge
 
 import (
@@ -457,11 +459,13 @@ func (c *Client) handleTrack(req *protocol.SubRefreshRequest, cmd *protocol.Comm
 		// manager → hub, as in cleanupKeyed.
 		c.mu.Lock()
 		joinKeys := make([]string, 0, len(allKeys))
+		joinedItems := items[:0]
 		if cc, ok := c.channels[channel]; ok && cc.subGen == trackSubGen && channelHasFlag(cc.flags, flagSubscribed) && c.keyed != nil {
 			chanKeys := c.keyed.trackedKeys[channel]
 			for _, key := range allKeys {
-				if _, tracked := chanKeys[key]; tracked {
+				if ks, tracked := chanKeys[key]; tracked {
 					joinKeys = append(joinKeys, key)
+					joinedItems = append(joinedItems, TrackItem{Key: key, Version: ks.version})
 				}
 			}
 		}
@@ -477,59 +481,24 @@ func (c *Client) handleTrack(req *protocol.SubRefreshRequest, cmd *protocol.Comm
 		finishTrack()
 		hub := c.node.keyedManager.getHub(channel)
 
-		// Compute warm key delivery plan AFTER addSubscriber. KeepLatestData →
-		// direct delivery from cache (zero backend calls). Otherwise → deferred
-		// via notify + needsBroadcast (one backend call per key per reconnect
-		// wave).
-		//
-		// Snapshotting after addSubscriber closes a race: if a publish lands
-		// between the snapshot and addSubscriber, the broadcast goes only to
-		// existing subscribers (not us yet), so we would deliver a stale
-		// snapshot and the version filter would suppress later same-version
-		// broadcasts — silently pinning the client to a stale value until the
-		// next entry update. With the snapshot taken after addSubscriber, any
-		// concurrent broadcast reaches us via the hub and advances the per-
-		// connection version; our direct-delivery call then no-ops, leaving
-		// client and server in sync.
-		var warmCachedData []warmKeyData
-		var deferredWarmKeys []string
-		if c.node.sharedPollManager != nil && len(warmKeys) > 0 {
-			warmCachedData = c.node.sharedPollManager.getWarmKeyData(channel, warmKeys)
-			if len(warmCachedData) < len(warmKeys) {
-				directKeys := make(map[string]struct{}, len(warmCachedData))
-				for _, wd := range warmCachedData {
-					directKeys[wd.key] = struct{}{}
-				}
-				for _, key := range warmKeys {
-					if _, ok := directKeys[key]; !ok {
-						deferredWarmKeys = append(deferredWarmKeys, key)
-					}
-				}
+		if m := c.node.sharedPollManager; m != nil {
+			// Check current versions after joining the hub. A publish could
+			// advance a key between the track reply snapshot and the join,
+			// including a key where the client originally had the latest value.
+			// Subsequent publishes reach this client through the hub, where the
+			// version check prevents duplicate or out-of-order delivery.
+			cached, deferred := m.planWarmDelivery(channel, joinedItems, warmKeys)
+			for i := range cached {
+				pub := &cached[i]
+				c.keyedWritePublication(channel, pub.Key, pub.Version, pub, preparedData{})
 			}
-		}
-
-		// Step 5.5: Direct delivery for warm keys with cached data.
-		// Uses internal version for per-connection dedup — keyedWritePublication
-		// updates keyState.version to the internal version, so subsequent broadcasts
-		// with the same version are skipped (no double delivery).
-		for _, wd := range warmCachedData {
-			c.keyedWritePublication(channel, wd.key, wd.internalVersion, wd.pub, preparedData{})
-		}
-
-		// Step 6: Auto-notify cold keys AFTER addSubscriber so the broadcast
-		// from the notified refresh can reach this client.
-		if c.node.sharedPollManager != nil && len(coldKeys) > 0 {
+			if len(deferred) > 0 {
+				m.markNeedsBroadcast(channel, deferred)
+			}
+			// Auto-notify cold keys once the subscriber can receive their data.
 			for _, key := range coldKeys {
-				c.node.sharedPollManager.notify(channel, key)
+				m.notify(channel, key)
 			}
-		}
-
-		// Step 7: Deferred warm keys — flag + notify AFTER addSubscriber.
-		// markNeedsBroadcast sets the flag and sends at-most-one notify per
-		// key, triggering a backend call for near-immediate delivery. Keys
-		// already flagged by a concurrent client are skipped (deduplication).
-		if c.node.sharedPollManager != nil && len(deferredWarmKeys) > 0 {
-			c.node.sharedPollManager.markNeedsBroadcast(channel, deferredWarmKeys)
 		}
 
 		// Step 8: Process inline untrack — keys that were part of the signed

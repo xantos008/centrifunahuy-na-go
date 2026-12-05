@@ -49,6 +49,9 @@ func EffectiveView(startup, current *Config) *Config {
 	view.Client.SubscribeToUserPersonalChannel = current.Client.SubscribeToUserPersonalChannel
 	view.SharedPoll = current.SharedPoll
 	view.SharedPoll.ConcurrencyLimit = startup.SharedPoll.ConcurrencyLimit
+	view.SharedPoll.Notification = startup.SharedPoll.Notification
+	view.SharedPoll.Notification.BatchMaxSize = current.SharedPoll.Notification.BatchMaxSize
+	view.SharedPoll.Notification.BatchMaxDelay = current.SharedPoll.Notification.BatchMaxDelay
 	view.UserStatus.DisableForClient = current.UserStatus.DisableForClient
 	view.UserStatus.StateRegex = current.UserStatus.StateRegex
 	return &view

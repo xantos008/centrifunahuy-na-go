@@ -1,3 +1,5 @@
+// Modified by the Cedrazeka authors, 2026. See NOTICE.
+
 package centrifuge
 
 import (
@@ -153,6 +155,7 @@ func TestSharedPollManager_HasChannel(t *testing.T) {
 
 func TestSharedPollManager_WorkerStartsOnTrack(t *testing.T) {
 	t.Parallel()
+	t.Run("adaptive polling and recovery", testAdaptiveSharedPollWorker)
 	node := newTestNodeWithSharedPoll(t)
 	setupSharedPollHandlers(node)
 
@@ -269,6 +272,7 @@ func TestSharedPollNotify_TriggersRefresh(t *testing.T) {
 
 func TestSharedPollNotify_BatchBySize(t *testing.T) {
 	t.Parallel()
+	t.Run("delay-only burst bound", testSharedPollNotificationBurst)
 	callCh := make(chan SharedPollEvent, 10)
 
 	node := newTestNodeWithSharedPoll(t, SharedPollChannelOptions{
@@ -2562,8 +2566,9 @@ func TestSharedPoll_Untrack_UnknownChannel(t *testing.T) {
 func TestSharedPoll_GetWarmKeyData_UnknownChannel(t *testing.T) {
 	t.Parallel()
 	node := newTestNodeWithSharedPoll(t)
-	got := node.sharedPollManager.getWarmKeyData("never-seen", []string{"k"})
-	require.Nil(t, got)
+	cached, deferred := node.sharedPollManager.planWarmDelivery("never-seen", []TrackItem{{Key: "k"}}, []string{"k"})
+	require.Empty(t, cached)
+	require.Empty(t, deferred)
 }
 
 // TestSharedPoll_GetCachedData_UnknownChannel covers the early-return branch
@@ -2689,14 +2694,15 @@ func TestSharedPoll_ScheduleShutdown_Immediate(t *testing.T) {
 	node.sharedPollManager.mu.RUnlock()
 	require.NotNil(t, s)
 
-	// Immediate shutdown via negative delay.
+	// A stale cleanup request can arrive after a concurrent track.
+	s.scheduleShutdown(node.sharedPollManager, "test:channel", -1)
+	require.True(t, node.sharedPollManager.hasChannel("test:channel"))
+
+	// Once the last key is gone, negative delay removes the channel immediately.
+	untrackSharedPollClient(t, client, "test:channel", []string{"k1"})
 	s.scheduleShutdown(node.sharedPollManager, "test:channel", -1)
 
-	// Channel state should now be removed from the manager.
-	node.sharedPollManager.mu.RLock()
-	_, exists := node.sharedPollManager.channels["test:channel"]
-	node.sharedPollManager.mu.RUnlock()
-	require.False(t, exists)
+	require.False(t, node.sharedPollManager.hasChannel("test:channel"))
 }
 
 // TestSharedPoll_ScheduleShutdown_StopsExistingTimer covers the branch in
@@ -2704,7 +2710,7 @@ func TestSharedPoll_ScheduleShutdown_Immediate(t *testing.T) {
 // invoked again.
 func TestSharedPoll_ScheduleShutdown_StopsExistingTimer(t *testing.T) {
 	t.Parallel()
-	node := newTestNodeWithSharedPoll(t)
+	node := newTestNodeWithSharedPoll(t, SharedPollChannelOptions{ChannelShutdownDelay: time.Hour})
 	setupSharedPollHandlers(node)
 	client := newTestClientV2(t, node, "u-twoshutdown")
 	connectClientV2(t, client)
@@ -2716,11 +2722,15 @@ func TestSharedPoll_ScheduleShutdown_StopsExistingTimer(t *testing.T) {
 	node.sharedPollManager.mu.RUnlock()
 	require.NotNil(t, s)
 
-	// First schedule with a long delay so the timer doesn't fire.
+	untrackSharedPollClient(t, client, "test:channel", []string{"k1"})
+	s.mu.Lock()
+	firstTimer := s.shutdownTimer
+	s.mu.Unlock()
+	require.NotNil(t, firstTimer)
+
+	// Rescheduling after the last key leaves must stop the original timer.
 	s.scheduleShutdown(node.sharedPollManager, "test:channel", time.Hour)
-	// Second schedule must stop the first timer (covers the
-	// `if s.shutdownTimer != nil { Stop }` branch).
-	s.scheduleShutdown(node.sharedPollManager, "test:channel", time.Hour)
+	require.False(t, firstTimer.Stop())
 
 	// Cleanup so the channel doesn't linger.
 	s.scheduleShutdown(node.sharedPollManager, "test:channel", -1)

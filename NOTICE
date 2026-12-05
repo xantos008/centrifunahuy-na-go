@@ -37,5 +37,7 @@ origins are listed in docs/legal/provenance.md. Among them:
   ownership and invalidation of historyless stream delta bases. The map
   subscription paths also support node-local full-state frames and
   distinguish primary and cache-eligible reads in coalescing keys.
+  Shared Poll bounds retained payloads and notification batches and adapts
+  each channel worker to the measured refresh load.
   The original MIT license is in third_party/centrifuge/LICENSE.
 - protocol (Go module), Copyright (c) 2023 Centrifugal Labs LTD, MIT.

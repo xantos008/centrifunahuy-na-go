@@ -83,10 +83,22 @@ type SubscriptionToken struct {
 
 // SharedPoll contains configuration for shared poll subscriptions.
 type SharedPoll struct {
-	HMACSecretKey                   string `mapstructure:"hmac_secret_key" json:"hmac_secret_key" envconfig:"hmac_secret_key" yaml:"hmac_secret_key" toml:"hmac_secret_key" doc:"HMAC secret key used to verify shared poll subscription tokens."`
-	HMACPreviousSecretKey           string `mapstructure:"hmac_previous_secret_key" json:"hmac_previous_secret_key" envconfig:"hmac_previous_secret_key" yaml:"hmac_previous_secret_key" toml:"hmac_previous_secret_key" doc:"Previous HMAC secret key for shared poll tokens, accepted during key rotation alongside the current hmac_secret_key."`
-	HMACPreviousSecretKeyValidUntil int64  `mapstructure:"hmac_previous_secret_key_valid_until" json:"hmac_previous_secret_key_valid_until" envconfig:"hmac_previous_secret_key_valid_until" yaml:"hmac_previous_secret_key_valid_until" toml:"hmac_previous_secret_key_valid_until" doc:"Unix timestamp until which the previous shared poll HMAC secret key remains valid."`
-	ConcurrencyLimit                int    `mapstructure:"concurrency_limit" json:"concurrency_limit" envconfig:"concurrency_limit" yaml:"concurrency_limit" toml:"concurrency_limit" doc:"Maximum number of concurrent shared poll subscription requests processed simultaneously. Zero means no limit."`
+	HMACSecretKey                   string                 `mapstructure:"hmac_secret_key" json:"hmac_secret_key" envconfig:"hmac_secret_key" yaml:"hmac_secret_key" toml:"hmac_secret_key" doc:"HMAC secret key used to verify shared poll subscription tokens."`
+	HMACPreviousSecretKey           string                 `mapstructure:"hmac_previous_secret_key" json:"hmac_previous_secret_key" envconfig:"hmac_previous_secret_key" yaml:"hmac_previous_secret_key" toml:"hmac_previous_secret_key" doc:"Previous HMAC secret key for shared poll tokens, accepted during key rotation alongside the current hmac_secret_key."`
+	HMACPreviousSecretKeyValidUntil int64                  `mapstructure:"hmac_previous_secret_key_valid_until" json:"hmac_previous_secret_key_valid_until" envconfig:"hmac_previous_secret_key_valid_until" yaml:"hmac_previous_secret_key_valid_until" toml:"hmac_previous_secret_key_valid_until" doc:"Unix timestamp until which the previous shared poll HMAC secret key remains valid."`
+	ConcurrencyLimit                int                    `mapstructure:"concurrency_limit" json:"concurrency_limit" envconfig:"concurrency_limit" yaml:"concurrency_limit" toml:"concurrency_limit" doc:"Maximum number of concurrent shared poll subscription requests processed simultaneously. Zero means no limit."`
+	Notification                    SharedPollNotification `mapstructure:"notification" json:"notification" envconfig:"notification" yaml:"notification" toml:"notification" doc:"Experimental notification-driven polling over Redis or NATS."`
+}
+
+// SharedPollNotification configures the subscriber and global batching defaults.
+type SharedPollNotification struct {
+	Enabled       bool               `mapstructure:"enabled" json:"enabled" envconfig:"enabled" yaml:"enabled" toml:"enabled" expose:"full" doc:"Enables the experimental notification fast path. Regular polling continues."`
+	Type          string             `mapstructure:"type" json:"type" envconfig:"type" default:"redis" yaml:"type" toml:"type" expose:"full" doc:"Notification backend, either <<redis>> or <<nats>>."`
+	Channel       string             `mapstructure:"channel" json:"channel" envconfig:"channel" default:"shared_poll_notify" yaml:"channel" toml:"channel" expose:"full" doc:"Notification Redis channel or NATS subject. The backend prefix, if set, is prepended."`
+	Redis         RedisEmptyPrefixed `mapstructure:"redis" json:"redis" envconfig:"redis" yaml:"redis" toml:"redis" doc:"Redis connection settings for notifications."`
+	Nats          NatsEmptyPrefixed  `mapstructure:"nats" json:"nats" envconfig:"nats" yaml:"nats" toml:"nats" doc:"NATS connection settings for notifications."`
+	BatchMaxSize  int                `mapstructure:"batch_max_size" json:"batch_max_size" envconfig:"batch_max_size" default:"0" yaml:"batch_max_size" toml:"batch_max_size" expose:"full" doc:"Default maximum number of notified keys per batch. Zero disables the size threshold."`
+	BatchMaxDelay Duration           `mapstructure:"batch_max_delay" json:"batch_max_delay" envconfig:"batch_max_delay" default:"0s" yaml:"batch_max_delay" toml:"batch_max_delay" expose:"full" doc:"Default notification batching delay. Zero uses the refresh interval for size-only batching, or dispatches immediately if size is also zero."`
 }
 
 // HTTP3 is EXPERIMENTAL.

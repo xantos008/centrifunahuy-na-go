@@ -119,7 +119,7 @@ func (a *App) centrifugeNodeConfig() centrifuge.Config {
 	if hasSharedPoll {
 		cfg.SharedPoll.ConcurrencyLimit = appCfg.SharedPoll.ConcurrencyLimit
 		cfg.SharedPoll.GetSharedPollChannelOptions = func(channel string) (centrifuge.SharedPollChannelOptions, bool) {
-			_, _, chOpts, ok, err := cfgContainer.ChannelOptions(channel)
+			chOpts, ok, err := cfgContainer.ChannelOptionsRef(channel)
 			if err != nil || !ok {
 				return centrifuge.SharedPollChannelOptions{}, false
 			}
@@ -127,13 +127,17 @@ func (a *App) centrifugeNodeConfig() centrifuge.Config {
 				return centrifuge.SharedPollChannelOptions{}, false
 			}
 			return centrifuge.SharedPollChannelOptions{
-				MaxKeysPerConnection:   chOpts.SharedPoll.MaxKeysPerConnection,
-				RefreshInterval:        chOpts.SharedPoll.RefreshInterval.ToDuration(),
-				RefreshBatchSize:       chOpts.SharedPoll.RefreshBatchSize,
-				Mode:                   chOpts.SharedPoll.Mode,
-				ChannelShutdownDelay:   chOpts.SharedPoll.ChannelShutdownDelay.ToDuration(),
-				TrackExpiredExtraDelay: chOpts.SharedPoll.TrackExpiredExtraDelay.ToDuration(),
-				PublishEnabled:         chOpts.SharedPoll.PublishEnabled,
+				MaxKeysPerConnection:      chOpts.SharedPoll.MaxKeysPerConnection,
+				RefreshInterval:           chOpts.SharedPoll.RefreshInterval.ToDuration(),
+				RefreshBatchSize:          chOpts.SharedPoll.RefreshBatchSize,
+				Mode:                      chOpts.SharedPoll.Mode,
+				ChannelShutdownDelay:      chOpts.SharedPoll.ChannelShutdownDelay.ToDuration(),
+				TrackExpiredExtraDelay:    chOpts.SharedPoll.TrackExpiredExtraDelay.ToDuration(),
+				PublishEnabled:            chOpts.SharedPoll.PublishEnabled,
+				KeepLatestData:            chOpts.SharedPoll.KeepLatestData,
+				BackpressureMaxInterval:   chOpts.SharedPoll.BackpressureMaxInterval.ToDuration(),
+				NotificationBatchMaxSize:  *chOpts.SharedPoll.Notification.BatchMaxSize,
+				NotificationBatchMaxDelay: chOpts.SharedPoll.Notification.BatchMaxDelay.ToDuration(),
 			}, true
 		}
 	}

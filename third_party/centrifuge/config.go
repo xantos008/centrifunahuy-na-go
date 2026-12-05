@@ -347,6 +347,9 @@ type SharedPollChannelOptions struct {
 	// KeepLatestData controls whether TrackedEntry stores the last data payload
 	// per item. Default false.
 	KeepLatestData bool
+	// BackpressureMaxInterval enables adaptive periodic polling up to this limit.
+	// Zero keeps the configured interval. Each channel worker adapts independently.
+	BackpressureMaxInterval time.Duration
 	// RefreshIntervalFn, if set, is called after each refresh cycle with the
 	// cycle's wall time, and returns the interval before the next cycle. Overrides
 	// static RefreshInterval. Used by Centrifugo PRO for adaptive backpressure.

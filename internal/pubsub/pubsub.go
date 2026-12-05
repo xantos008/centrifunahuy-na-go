@@ -1,3 +1,5 @@
+// Modified by the Cedrazeka authors, 2026. See NOTICE.
+
 package pubsub
 
 import "context"
@@ -8,7 +10,8 @@ type PubSub interface {
 	// Publish sends data to the configured channel/subject.
 	Publish(ctx context.Context, data []byte) error
 	// Subscribe listens on the configured channel/subject and calls handler
-	// for each message. Blocks until ctx is cancelled. Reconnects automatically.
+	// synchronously for each message. Blocks until ctx is canceled or the
+	// subscription stops.
 	Subscribe(ctx context.Context, handler func(data []byte)) error
 	// Close releases all resources.
 	Close() error

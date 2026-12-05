@@ -130,6 +130,9 @@ func (c Config) validate() error {
 	if err := c.validateClientBatching(); err != nil {
 		return err
 	}
+	if err := validateSharedPollNotification(c.SharedPoll.Notification); err != nil {
+		return err
+	}
 
 	if err := validateTokens(c); err != nil {
 		return err
@@ -546,6 +549,9 @@ func validateChannelOptions(c configtypes.ChannelOptions, globalHistoryMetaTTL c
 		return fmt.Errorf("subscribe stream proxy can only be used with subscription_type \"stream\", got %q", c.SubscriptionType)
 	}
 	if c.SubscriptionType == "shared_poll" {
+		if err := validateSharedPollOptions(c.SharedPoll); err != nil {
+			return err
+		}
 		if cfg.SharedPoll.HMACSecretKey == "" {
 			return fmt.Errorf("shared_poll.hmac_secret_key is required when subscription_type is \"shared_poll\"")
 		}

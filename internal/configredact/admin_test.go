@@ -89,6 +89,49 @@ func TestBuildAdminNonDefaultsOfDefaultConfig(t *testing.T) {
 	require.JSONEq(t, `{"fields":[]}`, string(data))
 }
 
+func TestBuildAdminExplicitZeroBatchOverrides(t *testing.T) {
+	defaults, err := config.ViewDefaults()
+	require.NoError(t, err)
+	cfg := config.DefaultConfig()
+	cfg.SharedPoll.Notification.BatchMaxSize = 10
+	cfg.Channel.WithoutNamespace.SharedPoll.Notification.BatchMaxSize = new(0)
+	cfg.Channel.Namespaces = []configtypes.ChannelNamespace{{
+		Name: "feed",
+		ChannelOptions: configtypes.ChannelOptions{
+			SharedPoll: configtypes.SharedPollConfig{
+				Notification: configtypes.SharedPollNotificationBatch{BatchMaxDelay: new(configtypes.Duration(0))},
+			},
+		},
+	}}
+
+	response := BuildAdmin(cfg, *defaults, true)
+	channel := find(response.Fields, "channel")
+	require.NotNil(t, channel)
+	plain := find(channel.Children, "without_namespace")
+	require.NotNil(t, plain)
+	namespaces := find(channel.Children, "namespaces")
+	require.NotNil(t, namespaces)
+	require.Len(t, namespaces.Items, 1)
+
+	poll := find(plain.Children, "shared_poll")
+	require.NotNil(t, poll)
+	batch := find(poll.Children, "notification")
+	require.NotNil(t, batch)
+	size := find(batch.Children, "batch_max_size")
+	require.NotNil(t, size)
+	require.True(t, size.Overridden)
+	require.Equal(t, 0, size.Value)
+
+	poll = find(namespaces.Items[0].Children, "shared_poll")
+	require.NotNil(t, poll)
+	batch = find(poll.Children, "notification")
+	require.NotNil(t, batch)
+	delay := find(batch.Children, "batch_max_delay")
+	require.NotNil(t, delay)
+	require.True(t, delay.Overridden)
+	require.Equal(t, "0s", delay.Value)
+}
+
 func FuzzMaskAdminURL(f *testing.F) {
 	f.Add("user@name", "pass:word", "a/path", "one&two")
 	f.Add("", "", "", "")

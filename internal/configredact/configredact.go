@@ -468,6 +468,12 @@ func structChildren(opts Options, val, def reflect.Value, path string) []Node {
 		}
 		childPath := joinEnvPath(path, key)
 		n := node(opts, key, childPath, expose, defaultTag, fv, fd)
+		// A configured optional scalar overrides an unset default even when it
+		// points to zero. The rendered node itself contains the dereferenced value.
+		if fv.Kind() == reflect.Pointer && !fv.IsNil() && !configtypes.IsComplexType(f.Type) &&
+			defaultTag == "" && (!fd.IsValid() || fd.Kind() == reflect.Pointer && fd.IsNil()) {
+			n.Overridden = true
+		}
 		if !opts.OmitDocs {
 			n.Doc = buildDoc(f, childPath)
 			if opts.admin {

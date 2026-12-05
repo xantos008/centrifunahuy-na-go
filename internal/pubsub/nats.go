@@ -4,6 +4,7 @@ package pubsub
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/xantos008/centrifunahuy-na-go/internal/configtypes"
@@ -27,6 +28,8 @@ func NewNatsPubSub(cfg configtypes.NatsEmptyPrefixed, subjectName string) (*Nats
 	options := []nats.Option{
 		nats.ReconnectBufSize(-1),
 		nats.MaxReconnects(-1),
+		nats.SyncQueueLen(1024),
+		nats.PermissionErrOnSubscribe(true),
 	}
 	if dialTimeout := cfg.DialTimeout.ToDuration(); dialTimeout > 0 {
 		options = append(options, nats.Timeout(dialTimeout))
@@ -59,14 +62,25 @@ func (n *NatsPubSub) Publish(_ context.Context, data []byte) error {
 // Subscribe listens on the NATS subject and calls handler for each message.
 // Blocks until ctx is cancelled.
 func (n *NatsPubSub) Subscribe(ctx context.Context, handler func(data []byte)) error {
-	sub, err := n.conn.Subscribe(n.subject, func(msg *nats.Msg) {
-		handler(msg.Data)
-	})
+	sub, err := n.conn.SubscribeSync(n.subject)
 	if err != nil {
 		return fmt.Errorf("error subscribing to NATS subject: %w", err)
 	}
 	defer func() { _ = sub.Unsubscribe() }()
-	<-ctx.Done()
+	if err := sub.SetPendingLimits(1024, 4<<20); err != nil {
+		return fmt.Errorf("error setting NATS subscription pending limits: %w", err)
+	}
+	for ctx.Err() == nil {
+		msg, err := sub.NextMsgWithContext(ctx)
+		if errors.Is(err, nats.ErrSlowConsumer) {
+			// Dropped hints are recovered by ordinary shared polls.
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		handler(msg.Data)
+	}
 	return ctx.Err()
 }
 

@@ -1,3 +1,5 @@
+// Modified by the Cedrazeka authors, 2026. See NOTICE.
+
 package centrifuge
 
 import (
@@ -77,23 +79,21 @@ func benchRefreshCycle(b *testing.B, numKeys int, latency time.Duration) {
 	// Ensure keyed hub exists.
 	node.keyedManager.getOrCreateChannel("bench:ch", keyedChannelOptions{})
 
-	// Stop the background refresh worker and override RefreshInterval for
-	// spread delay calculation (time.Hour would cause multi-minute chunk delays).
+	// Drive cycles synchronously below, with a 1 ms spread interval.
 	s := mgr.channels["bench:ch"]
 	s.mu.Lock()
 	if s.workerCancel != nil {
 		s.workerCancel()
 	}
-	s.opts.RefreshInterval = time.Millisecond
 	s.mu.Unlock()
-	time.Sleep(10 * time.Millisecond) // let worker goroutine exit
+	mgr.wg.Wait()
 
 	b.ResetTimer()
 	b.ReportAllocs()
 
 	for i := 0; i < b.N; i++ {
 		callCount.Store(int64(i + 1))
-		s.runRefreshCycle(context.Background(), node, "bench:ch", mgr.sem)
+		s.runRefreshCycle(context.Background(), node, "bench:ch", mgr.sem, time.Millisecond)
 	}
 
 	b.ReportMetric(float64(callCount.Load()-int64(b.N)), "extra_calls")
@@ -179,23 +179,21 @@ func benchLargeChannel(b *testing.B, totalKeys, batchSize int, latency time.Dura
 
 	node.keyedManager.getOrCreateChannel("bench:ch", keyedChannelOptions{})
 
-	// Stop the background refresh worker and override RefreshInterval for
-	// spread delay calculation (time.Hour would cause multi-minute chunk delays).
+	// Drive cycles synchronously below, with a 1 ms spread interval.
 	s := mgr.channels["bench:ch"]
 	s.mu.Lock()
 	if s.workerCancel != nil {
 		s.workerCancel()
 	}
-	s.opts.RefreshInterval = time.Millisecond
 	s.mu.Unlock()
-	time.Sleep(10 * time.Millisecond) // let worker goroutine exit
+	mgr.wg.Wait()
 
 	b.ResetTimer()
 	b.ReportAllocs()
 
 	for i := 0; i < b.N; i++ {
 		batchCount.Store(0)
-		s.runRefreshCycle(context.Background(), node, "bench:ch", mgr.sem)
+		s.runRefreshCycle(context.Background(), node, "bench:ch", mgr.sem, time.Millisecond)
 	}
 
 	b.ReportMetric(float64(batchCount.Load()), "batches/poll")

@@ -1,3 +1,5 @@
+// Modified by the Cedrazeka authors, 2026. See NOTICE.
+
 package centrifuge
 
 import (
@@ -34,6 +36,7 @@ type SharedPollManager struct {
 	wg         sync.WaitGroup // tracks running refresh workers for graceful shutdown
 	sem        chan struct{}  // shared concurrency limiter for backend calls
 	epoch      string         // random string generated at startup, used for versionless mode
+	dataBudget sharedPollDataBudget
 
 	mu       sync.RWMutex
 	channels map[string]*sharedPollChannelState
@@ -62,7 +65,8 @@ type sharedPollChannelState struct {
 	epoch string
 
 	// itemIndex: key → tracked entry (version, data).
-	itemIndex map[string]*sharedPollTrackedEntry
+	itemIndex  map[string]*sharedPollTrackedEntry
+	dataBudget *sharedPollDataBudget
 
 	// versionCounter is a monotonic counter for synthetic versions (versionless mode).
 	versionCounter uint64
@@ -86,7 +90,7 @@ type sharedPollChannelState struct {
 
 type sharedPollTrackedEntry struct {
 	version          uint64 // last version from backend (or synthetic in versionless mode)
-	data             []byte // only when KeepLatestData is true
+	data             []byte // retained when KeepLatestData is enabled and there is budget
 	dataHash         uint64 // xxhash64 hash of data, only used in versionless mode
 	freshFromPublish bool   // set by SharedPollPublish, cleared each timer poll cycle
 	needsBroadcast   bool   // set when a version=0 subscriber joins an existing key; cleared after broadcast
@@ -155,6 +159,7 @@ func newSharedPollManager(node *Node) *SharedPollManager {
 		brokerSubChans: make(map[string]Broker),
 		brokerSubKeys:  make(map[string]map[string]struct{}),
 		epoch:          epoch.Generate(),
+		dataBudget:     sharedPollDataBudget{limit: sharedPollLatestDataLimit},
 	}
 }
 
@@ -187,10 +192,11 @@ func (m *SharedPollManager) track(channel string, opts SharedPollChannelOptions,
 	s, ok := m.channels[channel]
 	if !ok {
 		s = &sharedPollChannelState{
-			opts:      opts,
-			epoch:     initialChannelEpoch(opts),
-			itemIndex: make(map[string]*sharedPollTrackedEntry),
-			notifCh:   make(chan string, notifChCapacity),
+			opts:       opts,
+			epoch:      initialChannelEpoch(opts),
+			itemIndex:  make(map[string]*sharedPollTrackedEntry),
+			dataBudget: &m.dataBudget,
+			notifCh:    make(chan string, notifChCapacity),
 		}
 		m.channels[channel] = s
 	}
@@ -226,10 +232,11 @@ func (m *SharedPollManager) track(channel string, opts SharedPollChannelOptions,
 		cur, ok := m.channels[channel]
 		if !ok || cur == s {
 			cur = &sharedPollChannelState{
-				opts:      opts,
-				epoch:     initialChannelEpoch(opts),
-				itemIndex: make(map[string]*sharedPollTrackedEntry),
-				notifCh:   make(chan string, notifChCapacity),
+				opts:       opts,
+				epoch:      initialChannelEpoch(opts),
+				itemIndex:  make(map[string]*sharedPollTrackedEntry),
+				dataBudget: &m.dataBudget,
+				notifCh:    make(chan string, notifChCapacity),
 			}
 			m.channels[channel] = cur
 		}
@@ -345,7 +352,7 @@ func (m *SharedPollManager) track(channel string, opts SharedPollChannelOptions,
 			// replaced s.itemIndex[key] with a different entry.
 			cleanedUp := false
 			if s.itemIndex[key] == ownEntry {
-				delete(s.itemIndex, key)
+				s.deleteEntry(key)
 				cleanedUp = true
 			}
 			empty := cleanedUp && len(s.itemIndex) == 0
@@ -440,7 +447,7 @@ func (m *SharedPollManager) releaseTrackReservations(channel string, s *sharedPo
 		if hub != nil && hub.subscriberCount(r.key) > 0 {
 			continue
 		}
-		delete(s.itemIndex, r.key)
+		s.deleteEntry(r.key)
 		cleanupKeys = append(cleanupKeys, r.key)
 	}
 	empty := len(s.itemIndex) == 0
@@ -499,10 +506,11 @@ func (m *SharedPollManager) trackKeys(channel string, opts SharedPollChannelOpti
 	s, ok := m.channels[channel]
 	if !ok {
 		s = &sharedPollChannelState{
-			opts:      opts,
-			epoch:     initialChannelEpoch(opts),
-			itemIndex: make(map[string]*sharedPollTrackedEntry),
-			notifCh:   make(chan string, notifChCapacity),
+			opts:       opts,
+			epoch:      initialChannelEpoch(opts),
+			itemIndex:  make(map[string]*sharedPollTrackedEntry),
+			dataBudget: &m.dataBudget,
+			notifCh:    make(chan string, notifChCapacity),
 		}
 		m.channels[channel] = s
 	}
@@ -528,10 +536,11 @@ func (m *SharedPollManager) trackKeys(channel string, opts SharedPollChannelOpti
 		cur, ok := m.channels[channel]
 		if !ok || cur == s {
 			cur = &sharedPollChannelState{
-				opts:      opts,
-				epoch:     initialChannelEpoch(opts),
-				itemIndex: make(map[string]*sharedPollTrackedEntry),
-				notifCh:   make(chan string, notifChCapacity),
+				opts:       opts,
+				epoch:      initialChannelEpoch(opts),
+				itemIndex:  make(map[string]*sharedPollTrackedEntry),
+				dataBudget: &m.dataBudget,
+				notifCh:    make(chan string, notifChCapacity),
 			}
 			m.channels[channel] = cur
 		}
@@ -675,7 +684,7 @@ func (m *SharedPollManager) trackKeys(channel string, opts SharedPollChannelOpti
 			// check guards against concurrent untrack+retrack.
 			for _, o := range owned {
 				if s.itemIndex[o.key] == o.entry {
-					delete(s.itemIndex, o.key)
+					s.deleteEntry(o.key)
 				}
 			}
 			empty := len(s.itemIndex) == 0
@@ -720,7 +729,7 @@ func (m *SharedPollManager) rollbackOwnedKeys(channel string, s *sharedPollChann
 			o.entry.subscribeReady = nil
 		}
 		if s.itemIndex[o.key] == o.entry {
-			delete(s.itemIndex, o.key)
+			s.deleteEntry(o.key)
 		}
 	}
 	empty := len(s.itemIndex) == 0
@@ -766,7 +775,7 @@ func (m *SharedPollManager) untrack(channel string, key string) {
 		s.mu.Unlock()
 		return
 	}
-	delete(s.itemIndex, key)
+	s.deleteEntry(key)
 	empty := len(s.itemIndex) == 0
 	publishEnabled := s.opts.PublishEnabled
 	s.mu.Unlock()
@@ -779,44 +788,39 @@ func (m *SharedPollManager) untrack(channel string, key string) {
 	}
 }
 
-// warmKeyData holds cached data for a warm key that can be delivered directly.
-type warmKeyData struct {
-	key             string
-	internalVersion uint64                // synthetic/real version for per-connection dedup
-	pub             *protocol.Publication // publication with wire version
-}
-
-// getWarmKeyData returns cached data for warm keys. Only returns entries when
-// KeepLatestData is enabled and the entry has data (version > 0).
-func (m *SharedPollManager) getWarmKeyData(channel string, keys []string) []warmKeyData {
+// planWarmDelivery finds versions a track may have missed before joining the hub.
+// A cache-enabled versioned channel serves retained values directly and asks
+// the backend to resend newer values whose bytes could not be retained.
+func (m *SharedPollManager) planWarmDelivery(channel string, items []TrackItem, warmKeys []string) ([]protocol.Publication, []string) {
 	m.mu.RLock()
 	s, ok := m.channels[channel]
 	m.mu.RUnlock()
 	if !ok {
-		return nil
+		return nil, nil
+	}
+	if !s.opts.KeepLatestData || s.opts.isVersionless() {
+		return nil, warmKeys
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.opts.KeepLatestData || s.opts.isVersionless() {
-		return nil
-	}
-	var result []warmKeyData
-	for _, key := range keys {
-		entry := s.itemIndex[key]
-		if entry == nil || entry.version == 0 || entry.data == nil {
+	var cached []protocol.Publication
+	var deferred []string
+	for _, item := range items {
+		entry := s.itemIndex[item.Key]
+		if entry == nil || entry.version <= item.Version {
 			continue
 		}
-		result = append(result, warmKeyData{
-			key:             key,
-			internalVersion: entry.version,
-			pub: &protocol.Publication{
-				Key:     key,
-				Data:    entry.data,
-				Version: entry.version,
-			},
+		if entry.data == nil {
+			deferred = append(deferred, item.Key)
+			continue
+		}
+		cached = append(cached, protocol.Publication{
+			Key:     item.Key,
+			Data:    entry.data,
+			Version: entry.version,
 		})
 	}
-	return result
+	return cached, deferred
 }
 
 // markNeedsBroadcast flags existing keys so polls re-broadcast their data even
@@ -860,18 +864,17 @@ func (m *SharedPollManager) markNeedsBroadcast(channel string, keys []string) {
 
 // notify sends a key notification to the channel's notification channel.
 // Non-blocking: drops the notification if the buffer is full.
-// Silently ignores unknown channels (channel must already be tracked).
-//
-// The read lock is held across the send so that a concurrent shutdown cannot
-// replace m.channels[channel] with a fresh state while we send into the now-
-// orphaned notifCh (whose worker has been cancelled and will never drain it).
-// The send is non-blocking (select with default) and the metric increments are
-// cheap, so holding the RLock here does not introduce contention.
+// Ignore unknown channels and keys before they can consume queue capacity.
 func (m *SharedPollManager) notify(channel string, key string) {
 	m.mu.RLock()
-	defer m.mu.RUnlock()
-	s, ok := m.channels[channel]
-	if !ok {
+	s := m.channels[channel]
+	m.mu.RUnlock()
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.removed || s.itemIndex[key] == nil {
 		return
 	}
 	// Non-blocking send — drop if full.
@@ -983,7 +986,7 @@ func (s *sharedPollChannelState) flipEpochAndCollectClients(hub *keyedHub, newEp
 	s.epoch = newEpoch
 	for _, e := range s.itemIndex {
 		e.version = 0
-		e.data = nil
+		s.setLatestData(e, nil)
 		e.dataHash = 0
 		e.freshFromPublish = false
 		e.needsBroadcast = false
@@ -1297,7 +1300,7 @@ func (m *SharedPollManager) handlePublishedData(channel string, key string, vers
 	var prevData []byte
 	if s.opts.KeepLatestData {
 		prevData = entry.data
-		entry.data = data
+		s.setLatestData(entry, data)
 	}
 	s.mu.Unlock()
 
@@ -1352,7 +1355,7 @@ func (m *SharedPollManager) SharedPollRevokeKeys(channel string, keys []string, 
 		// is not orphaned.
 		if hub.subscriberCount(key) == 0 {
 			if entry := s.itemIndex[key]; entry != nil && entry.pendingHubJoin == 0 {
-				delete(s.itemIndex, key)
+				s.deleteEntry(key)
 				if publishEnabled {
 					brokerCleanupKeys = append(brokerCleanupKeys, key)
 				}
@@ -1374,6 +1377,11 @@ func (m *SharedPollManager) SharedPollRevokeKeys(channel string, keys []string, 
 // A zero delay means default (1s). Use a negative delay (e.g. -1) for immediate shutdown.
 func (s *sharedPollChannelState) scheduleShutdown(m *SharedPollManager, channel string, delay time.Duration) {
 	s.mu.Lock()
+	// A new track may have arrived after the caller removed the last key.
+	if len(s.itemIndex) > 0 {
+		s.mu.Unlock()
+		return
+	}
 
 	if s.shutdownTimer != nil {
 		s.shutdownTimer.Stop()
@@ -1468,6 +1476,7 @@ func (s *sharedPollChannelState) runRefreshWorker(ctx context.Context, node *Nod
 	if interval <= 0 {
 		interval = 10 * time.Second
 	}
+	baseInterval := interval
 	timer := time.NewTimer(interval)
 	defer timer.Stop()
 
@@ -1480,6 +1489,10 @@ func (s *sharedPollChannelState) runRefreshWorker(ctx context.Context, node *Nod
 		batchMaxDelay = interval
 	}
 	batchEnabled := batchMaxSize > 0 || batchMaxDelay > 0
+	// A delay-only batch also needs a memory bound during a sustained burst.
+	if batchMaxSize <= 0 || batchMaxSize > notifChCapacity {
+		batchMaxSize = notifChCapacity
+	}
 	var batchKeys map[string]struct{}
 	var batchTimer *time.Timer
 	var batchTimerC <-chan time.Time
@@ -1511,7 +1524,7 @@ func (s *sharedPollChannelState) runRefreshWorker(ctx context.Context, node *Nod
 			return
 		case <-timer.C:
 			cycleStart := time.Now()
-			spreadDelay := s.runRefreshCycle(ctx, node, channel, m.sem)
+			spreadDelay := s.runRefreshCycle(ctx, node, channel, m.sem, interval)
 			cycleDuration := time.Since(cycleStart)
 			cc := node.metrics.getSharedPollChannelCached(channel)
 			cc.cycleDuration.Observe(cycleDuration.Seconds())
@@ -1525,11 +1538,10 @@ func (s *sharedPollChannelState) runRefreshWorker(ctx context.Context, node *Nod
 				// so backpressure reacts to actual backend load.
 				interval = s.opts.RefreshIntervalFn(workTime)
 				if interval <= 0 {
-					interval = s.opts.RefreshInterval
-					if interval <= 0 {
-						interval = 10 * time.Second
-					}
+					interval = baseInterval
 				}
+			} else if s.opts.BackpressureMaxInterval > baseInterval {
+				interval = nextSharedPollInterval(baseInterval, s.opts.BackpressureMaxInterval, interval, workTime)
 			}
 			// Period-based timer: subtract cycle duration so the
 			// period stays close to the configured interval.
@@ -1548,7 +1560,7 @@ func (s *sharedPollChannelState) runRefreshWorker(ctx context.Context, node *Nod
 				batchKeys = make(map[string]struct{})
 			}
 			batchKeys[key] = struct{}{}
-			if batchMaxSize > 0 && len(batchKeys) >= batchMaxSize {
+			if len(batchKeys) >= batchMaxSize {
 				fireBatch()
 			} else if batchMaxDelay > 0 && batchTimerC == nil {
 				batchTimer = time.NewTimer(batchMaxDelay)
@@ -1651,7 +1663,21 @@ func (s *sharedPollChannelState) runNotifiedRefreshCycle(ctx context.Context, no
 	s.onNotifiedRefreshResponse(channel, result.Epoch, result.Items, hub, node)
 }
 
-func (s *sharedPollChannelState) runRefreshCycle(ctx context.Context, node *Node, channel string, sem chan struct{}) time.Duration {
+// nextSharedPollInterval targets 50% utilization between the recovery and
+// saturation thresholds. Arithmetic stays within the configured duration cap.
+func nextSharedPollInterval(base, ceiling, current, work time.Duration) time.Duration {
+	if work < current-work {
+		// Subtract a rounded-up quarter so recovery also advances below 4 ns.
+		return max(base, current-1-(current-1)/4)
+	}
+	load := min(work, current)
+	if load > ceiling/2 {
+		return ceiling
+	}
+	return max(base, 2*load)
+}
+
+func (s *sharedPollChannelState) runRefreshCycle(ctx context.Context, node *Node, channel string, sem chan struct{}, interval time.Duration) time.Duration {
 	// 1. Collect all item keys from itemIndex.
 	s.mu.Lock()
 	if len(s.itemIndex) == 0 {
@@ -1709,15 +1735,12 @@ func (s *sharedPollChannelState) runRefreshCycle(ctx context.Context, node *Node
 	// interval / num_chunks. The semaphore still limits actual concurrency.
 	var dispatchDelay time.Duration
 	if len(chunks) > 1 {
-		interval := s.opts.RefreshInterval
-		if interval <= 0 {
-			interval = 10 * time.Second
-		}
 		dispatchDelay = interval / time.Duration(len(chunks))
 	}
 
 	var wg sync.WaitGroup
 
+pollChunks:
 	for i, chunk := range chunks {
 		if ctx.Err() != nil {
 			break
@@ -1729,9 +1752,7 @@ func (s *sharedPollChannelState) runRefreshCycle(ctx context.Context, node *Node
 			timer := time.NewTimer(dispatchDelay)
 			select {
 			case <-ctx.Done():
-				if !timer.Stop() {
-					<-timer.C
-				}
+				timer.Stop()
 			case <-timer.C:
 			}
 			if ctx.Err() != nil {
@@ -1741,7 +1762,11 @@ func (s *sharedPollChannelState) runRefreshCycle(ctx context.Context, node *Node
 
 		hc := node.metrics.getSharedPollHandlerCached("timer", channel)
 		semStart := time.Now()
-		sem <- struct{}{}
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+			break pollChunks
+		}
 		wg.Add(1)
 		go func(chunk []string, semStart time.Time) {
 			defer func() {
@@ -1912,25 +1937,20 @@ func (s *sharedPollChannelState) applyRefreshResponse(channel string, respEpoch 
 		}
 
 		if isVersionless && e.Version == 0 {
-			// Versionless backend response: detect changes by content hash.
-			changed := false
-			if s.opts.KeepLatestData && entry.version > 0 {
+			// Compare cached bytes when available and content hashes otherwise.
+			var newHash uint64
+			var changed bool
+			if entry.data != nil {
 				changed = !bytes.Equal(entry.data, e.Data)
-			} else if entry.version > 0 {
-				newHash := xxHash64(e.Data)
-				changed = newHash != entry.dataHash
-				if changed {
-					entry.dataHash = newHash
-				}
 			} else {
-				// First data for this key.
-				changed = true
-				if !s.opts.KeepLatestData {
-					entry.dataHash = xxHash64(e.Data)
-				}
+				newHash = xxHash64(e.Data)
+				changed = entry.version == 0 || newHash != entry.dataHash
 			}
 			if !changed {
 				unchangedCount++
+				if s.opts.KeepLatestData && entry.data == nil {
+					s.setLatestData(entry, e.Data)
+				}
 				if entry.needsBroadcast && entry.version > 0 {
 					entry.needsBroadcast = false
 					updates = append(updates, pendingUpdate{
@@ -1947,7 +1967,13 @@ func (s *sharedPollChannelState) applyRefreshResponse(channel string, respEpoch 
 			var prevData []byte
 			if s.opts.KeepLatestData {
 				prevData = entry.data
-				entry.data = e.Data
+				s.setLatestData(entry, e.Data)
+			}
+			if entry.data == nil {
+				if prevData != nil {
+					newHash = xxHash64(e.Data)
+				}
+				entry.dataHash = newHash
 			}
 			entry.version = syntheticVersion
 			updates = append(updates, pendingUpdate{
@@ -1959,39 +1985,19 @@ func (s *sharedPollChannelState) applyRefreshResponse(channel string, respEpoch 
 		if e.Version <= entry.version {
 			unchangedCount++
 			if entry.needsBroadcast && entry.version > 0 {
-				// Choose (version, data) so the pair always matches. Without
-				// this, a concurrent SharedPollPublish that bumped
-				// entry.version while the backend response was in flight
-				// would have us emit (entry.version, e.Data) — the new
-				// (higher) version paired with the old bytes. The receiving
-				// client advances keyState.version to entry.version, then
-				// suppresses any later legitimate broadcast at the same
-				// version, pinning the client to wrong data until the next
-				// entry update.
-				//
-				// KeepLatestData: entry.data is the live publish payload at
-				// entry.version. Safe to broadcast both; clear needsBroadcast.
-				//
-				// !KeepLatestData: entry.data is empty. The only valid pair
-				// we can emit is the backend's (e.Version, e.Data). Emitting
-				// that pins the client to the backend's older version, which
-				// is fine — a future publish at any higher version will
-				// pass the keyState.version filter. But only do so when the
-				// versions match (no concurrent publish raced ahead); if
-				// they don't, leave needsBroadcast set so the next poll
-				// retries once the backend catches up.
-				if s.opts.KeepLatestData {
-					entry.needsBroadcast = false
-					updates = append(updates, pendingUpdate{
-						key: e.Key, version: entry.version, data: entry.data,
-					})
-				} else if e.Version == entry.version {
-					entry.needsBroadcast = false
-					updates = append(updates, pendingUpdate{
-						key: e.Key, version: e.Version, data: e.Data,
-					})
+				// A direct publish may have advanced the version during the
+				// poll. Only send the bytes paired with the current version.
+				data := entry.data
+				if data == nil && e.Version == entry.version {
+					data = e.Data
+					if s.opts.KeepLatestData {
+						s.setLatestData(entry, data)
+					}
 				}
-				// else: backend behind a concurrent publish; retry next poll.
+				if data != nil || e.Version == entry.version {
+					entry.needsBroadcast = false
+					updates = append(updates, pendingUpdate{key: e.Key, version: entry.version, data: data})
+				}
 			}
 			continue
 		}
@@ -2003,7 +2009,7 @@ func (s *sharedPollChannelState) applyRefreshResponse(channel string, respEpoch 
 		var prevData []byte
 		if s.opts.KeepLatestData {
 			prevData = entry.data
-			entry.data = e.Data
+			s.setLatestData(entry, e.Data)
 		}
 		if len(e.PrevData) > 0 && !s.opts.KeepLatestData {
 			prevData = e.PrevData
@@ -2049,7 +2055,7 @@ func (s *sharedPollChannelState) applyRefreshResponse(channel string, respEpoch 
 		s.mu.Lock()
 		for _, key := range removals {
 			hub.removeAllSubscribers(key)
-			delete(s.itemIndex, key)
+			s.deleteEntry(key)
 		}
 		s.mu.Unlock()
 	}

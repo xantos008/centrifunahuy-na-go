@@ -176,11 +176,12 @@ func TestAppAtMostOnceFossilReload(t *testing.T) {
 }
 
 type bandwidthDeltaClient struct {
-	ws          *websocket.Conn
-	encoder     protocol.CommandEncoder
-	decoder     protocol.ReplyDecoder
-	messageType int
-	json        bool
+	lastMessageBytes int
+	ws               *websocket.Conn
+	encoder          protocol.CommandEncoder
+	decoder          protocol.ReplyDecoder
+	messageType      int
+	json             bool
 }
 
 func connectBandwidthDelta(t *testing.T, a *App, format string) *bandwidthDeltaClient {
@@ -224,6 +225,7 @@ func (c *bandwidthDeltaClient) next(t *testing.T) *protocol.Reply {
 		messageType, data, err := c.ws.ReadMessage()
 		require.NoError(t, err)
 		require.Equal(t, c.messageType, messageType)
+		c.lastMessageBytes = len(data)
 		require.NoError(t, c.decoder.Reset(data))
 	}
 }

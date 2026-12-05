@@ -135,6 +135,12 @@ jobs:
           cat "$RUNNER_TEMP/compose-up.log"
           docker compose up -d --wait
 
+      - name: Shared Poll notification delivery on Redis and NATS
+        env:
+          CEDRAZEKA_TEST_REDIS_ADDR: 127.0.0.1:6379
+          CEDRAZEKA_TEST_NATS_URL: nats://127.0.0.1:4222
+        run: go test -race -count=1 -tags integration -run '^TestSharedPollNotificationsTwoNodes$' ./internal/app
+
       - name: Integration tests
         env:
           CEDRAZEKA_TEST_STATE_REDIS_PORT: "6379"
