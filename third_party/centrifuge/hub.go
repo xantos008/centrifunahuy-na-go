@@ -281,12 +281,24 @@ func (h *Hub) BroadcastPublicationDelta(ch string, pub *Publication, prevPub *Pu
 	return h.broadcastPublication(ch, sp, pub, prevPub, prevPub, ChannelBatchConfig{})
 }
 
+// BroadcastFullState delivers a snapshot only to local full-state subscribers.
+// The previous snapshot is the Fossil base for this channel.
+func (h *Hub) BroadcastFullState(ch string, data, previous []byte) error {
+	pub := &Publication{Data: data}
+	var prev *Publication
+	if previous != nil {
+		prev = &Publication{Data: previous}
+	}
+	return h.subShards[index(ch, numHubShards)].broadcastPublication(
+		ch, StreamPosition{}, pub, prev, prev, ChannelBatchConfig{}, true)
+}
+
 func (h *Hub) broadcastPublication(
 	ch string, sp StreamPosition, pub, prevPub, localPrevPub *Publication,
 	batchConfig ChannelBatchConfig,
 ) error {
 	return h.subShards[index(ch, numHubShards)].broadcastPublication(
-		ch, sp, pub, prevPub, localPrevPub, batchConfig)
+		ch, sp, pub, prevPub, localPrevPub, batchConfig, false)
 }
 
 // broadcastJoin sends message to all clients subscribed on channel.
@@ -794,6 +806,7 @@ type subInfo struct {
 	tagsFilter       *tagsFilter
 	serverTagsFilter *tagsFilter
 	isMap            bool // true for map subscriptions.
+	fullState        bool // receives only locally generated full-state frames.
 	// protoType and unidirectional mirror the client's transport. Both are fixed
 	// for the connection's lifetime, but reading them goes through two interface
 	// dispatches — a cost paid once per subscriber per broadcast. Snapshotting
@@ -901,11 +914,9 @@ func (s *subShard) addSub(ch string, sub subInfo) (int64, bool, error) {
 }
 
 // updateServerTagsFilter updates the server-side tags filter for a specific
-// client subscription. Returns (found, changed, usesDelta) where changed is true
-// only if the filter hash differs from the current one, and usesDelta is true if
-// the subscription negotiated delta compression. A subscription of another
-// generation than subGen is reported as not found: the filter was made for one
-// a concurrent resubscribe already replaced (see subInfo.subGen).
+// client subscription. The final result is true if the filter change invalidates
+// the subscription's delta base or if the subscription requires unfiltered data.
+// A subscription of another generation than subGen is reported as not found.
 func (s *subShard) updateServerTagsFilter(ch string, clientID string, subGen uint64, tf *tagsFilter) (bool, bool, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -917,16 +928,16 @@ func (s *subShard) updateServerTagsFilter(ch string, clientID string, subGen uin
 	if !ok || sub.subGen != subGen {
 		return false, false, false
 	}
-	usesDelta := sub.deltaType != deltaTypeNone
+	requiresResubscribe := sub.deltaType != deltaTypeNone || sub.fullState
 	if sub.serverTagsFilter != nil && sub.serverTagsFilter.hash == tf.hash {
-		return true, false, usesDelta
+		return true, false, requiresResubscribe
 	}
 	if sub.serverTagsFilter == nil && tf == nil {
-		return true, false, usesDelta
+		return true, false, requiresResubscribe
 	}
 	sub.serverTagsFilter = tf
 	chSubs[clientID] = sub
-	return true, true, usesDelta
+	return true, true, requiresResubscribe
 }
 
 func (s *subShard) removeSubID(ch string) {
@@ -1167,7 +1178,7 @@ func getDeltaData(sub subInfo, key preparedKey, channel string, deltaPub *protoc
 // broadcastPublication sends message to all clients subscribed on a channel.
 func (s *subShard) broadcastPublication(
 	channel string, sp StreamPosition, pub, prevPub, localPrevPub *Publication,
-	batchConfig ChannelBatchConfig,
+	batchConfig ChannelBatchConfig, fullState bool,
 ) error {
 	pubTime := pub.Time
 	// Check lag in PUB/SUB processing. We use it to notify subscribers with positioning enabled
@@ -1250,6 +1261,9 @@ func (s *subShard) broadcastPublication(
 	channelSubID, hasSubID := s.chanIDs[channel]
 
 	for _, sub := range channelSubscribers {
+		if sub.fullState != fullState || (fullState && sub.serverTagsFilter != nil) {
+			continue
+		}
 		useChannelID := sub.useID && hasSubID
 
 		wasFiltered := false

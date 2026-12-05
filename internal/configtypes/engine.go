@@ -102,6 +102,7 @@ type MapBroker struct {
 	Redis RedisMapBroker `mapstructure:"redis" json:"redis" envconfig:"redis" toml:"redis" yaml:"redis" doc:"Redis map broker configuration, used when type is <<redis>>."`
 	// Postgres is a configuration for "postgres" map broker.
 	Postgres PostgresMapBroker `mapstructure:"postgres" json:"postgres" envconfig:"postgres" toml:"postgres" yaml:"postgres" doc:"PostgreSQL map broker configuration, used when type is <<postgres>>."`
+	Cache    MapBrokerCache    `mapstructure:"cache" json:"cache" envconfig:"cache" toml:"cache" yaml:"cache" doc:"Node-local cache configuration for map channel state and stream reads. Requires a restart."`
 }
 
 // RedisMapBroker is a configuration for Redis-based map broker.

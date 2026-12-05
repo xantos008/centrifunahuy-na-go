@@ -32,7 +32,7 @@ const redisTopologyPartitions = 16
 
 type redisTopologyNode int
 
-func redisTopologyPorts(t *testing.T, count int) []redisTopologyNode {
+func redisTopologyPorts(t testing.TB, count int) []redisTopologyNode {
 	t.Helper()
 	listeners := make([]net.Listener, 0, count)
 	defer func() {
@@ -54,7 +54,7 @@ func (n redisTopologyNode) addr() string {
 	return fmt.Sprintf("%s:%d", redisTopologyHost, n)
 }
 
-func (n redisTopologyNode) run(t *testing.T, args ...string) (string, error) {
+func (n redisTopologyNode) run(t testing.TB, args ...string) (string, error) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
@@ -63,14 +63,14 @@ func (n redisTopologyNode) run(t *testing.T, args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), err
 }
 
-func (n redisTopologyNode) must(t *testing.T, args ...string) string {
+func (n redisTopologyNode) must(t testing.TB, args ...string) string {
 	t.Helper()
 	out, err := n.run(t, args...)
 	require.NoErrorf(t, err, "%s %v returned %s", n.addr(), args, out)
 	return out
 }
 
-func (n redisTopologyNode) start(t *testing.T, sentinel bool, config ...string) {
+func (n redisTopologyNode) start(t testing.TB, sentinel bool, config ...string) {
 	t.Helper()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "redis.conf")
@@ -110,7 +110,7 @@ func (n redisTopologyNode) start(t *testing.T, sentinel bool, config ...string) 
 	}, 10*time.Second, 100*time.Millisecond)
 }
 
-func redisTopologyEnabled(t *testing.T) {
+func redisTopologyEnabled(t testing.TB) {
 	t.Helper()
 	if os.Getenv("CEDRAZEKA_TEST_REDIS_TOPOLOGY") != "1" {
 		t.Skip("run test/integration/run-redis-topology.sh")
@@ -172,7 +172,7 @@ func redisTopologyPush(t *testing.T, ws *websocket.Conn, channel, marker string)
 	require.JSONEq(t, fmt.Sprintf(`{"marker":%q}`, marker), string(push.GetPub().GetData()))
 }
 
-func redisTopologyCommandCalls(t *testing.T, node redisTopologyNode, command string) int {
+func redisTopologyCommandCalls(t testing.TB, node redisTopologyNode, command string) int {
 	t.Helper()
 	prefix := "cmdstat_" + command + ":calls="
 	for line := range strings.SplitSeq(node.must(t, "INFO", "COMMANDSTATS"), "\n") {

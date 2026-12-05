@@ -9,6 +9,8 @@ Cedrazeka connects to Redis, NATS and PostgreSQL as external services. None of t
 | NATS server | Apache-2.0 | test compose files only: compat profiles `n`, `n-raw` (image pinned in `docs/ai/tooling-lock.md`) |
 | PostgreSQL | PostgreSQL License | test compose files only: compat profiles `p`, `p-notify` (image pinned in `docs/ai/tooling-lock.md`) |
 
+For per-node map caching, PostgreSQL replica interaction and derived full-state streams, see the [map cache operator guide](map-cache.md).
+
 ## Redis topologies tested
 
 Verified black-box against Centrifugo v6.10.3 in the compatibility suite (phase-2 step 2.4), Redis 8.10.3:

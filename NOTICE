@@ -34,6 +34,8 @@ origins are listed in docs/legal/provenance.md. Among them:
   Cedrazeka changes to metric label projection, namespace accounting,
   request coalescing, Redis replica reads, Redis Cluster subscriptions,
   connection and channel batching, grouped broker publications, and the
-  ownership and invalidation of historyless stream delta bases.
+  ownership and invalidation of historyless stream delta bases. The map
+  subscription paths also support node-local full-state frames and
+  distinguish primary and cache-eligible reads in coalescing keys.
   The original MIT license is in third_party/centrifuge/LICENSE.
 - protocol (Go module), Copyright (c) 2023 Centrifugal Labs LTD, MIT.

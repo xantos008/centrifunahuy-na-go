@@ -1304,6 +1304,9 @@ func (n *Node) addSubscription(ch string, sub subInfo) (int64, error) {
 	// one.
 	acceptedLabels := []string{sub.client.metricName, n.metrics.getChannelNamespaceLabel(ch)}
 	n.metrics.subscriptionsAccepted.WithLabelValues(n.metrics.appendClientLabels(acceptedLabels, sub.client)...).Inc()
+	if sub.fullState {
+		return chanID, nil
+	}
 	if first {
 		if n.config.GetChannelMediumOptions != nil {
 			mediumOptions := n.config.GetChannelMediumOptions(ch)
@@ -1403,6 +1406,10 @@ func (n *Node) unsubscribeFromBrokerWhenEmpty(ch string, wasMap bool) {
 		defer subMu.Unlock()
 		noSubscribers := n.hub.NumSubscribers(ch) == 0
 		if noSubscribers {
+			if resolve := n.config.Map.GetFullStateSnapshot; !wasMap && resolve != nil && resolve(ch) != nil {
+				n.hub.removeSubID(ch)
+				return nil
+			}
 			// Unsubscribe from appropriate broker based on channel type.
 			if wasMap {
 				if mapBroker := n.getMapBroker(ch); mapBroker != nil {
@@ -2276,13 +2283,13 @@ func (n *Node) MapStateRead(ctx context.Context, ch string, opts MapReadStateOpt
 
 func (n *Node) mapStateKey(ch string, opts MapReadStateOptions) string {
 	var builder strings.Builder
-	builder.WriteString(ch)
+	builder.WriteString(strconv.Quote(ch))
 	builder.WriteString(",cursor:")
-	builder.WriteString(opts.Cursor)
+	builder.WriteString(strconv.Quote(opts.Cursor))
 	builder.WriteString(",limit:")
 	builder.WriteString(strconv.Itoa(opts.Limit))
 	builder.WriteString(",key:")
-	builder.WriteString(opts.Key)
+	builder.WriteString(strconv.Quote(opts.Key))
 	if opts.Asc {
 		builder.WriteString(",asc:1")
 	}
@@ -2293,7 +2300,7 @@ func (n *Node) mapStateKey(ch string, opts MapReadStateOptions) string {
 		builder.WriteString(",rev_offset:")
 		builder.WriteString(strconv.FormatUint(opts.Revision.Offset, 10))
 		builder.WriteString(",rev_epoch:")
-		builder.WriteString(opts.Revision.Epoch)
+		builder.WriteString(strconv.Quote(opts.Revision.Epoch))
 	}
 	return builder.String()
 }
@@ -2345,17 +2352,20 @@ func (n *Node) MapStreamRead(ctx context.Context, ch string, opts MapReadStreamO
 
 func (n *Node) mapStreamKey(ch string, opts MapReadStreamOptions) string {
 	var builder strings.Builder
-	builder.WriteString(ch)
+	builder.WriteString(strconv.Quote(ch))
 	if opts.Filter.Since != nil {
 		builder.WriteString(",since_offset:")
 		builder.WriteString(strconv.FormatUint(opts.Filter.Since.Offset, 10))
 		builder.WriteString(",since_epoch:")
-		builder.WriteString(opts.Filter.Since.Epoch)
+		builder.WriteString(strconv.Quote(opts.Filter.Since.Epoch))
 	}
 	builder.WriteString(",limit:")
 	builder.WriteString(strconv.Itoa(opts.Filter.Limit))
 	builder.WriteString(",reverse:")
 	builder.WriteString(strconv.FormatBool(opts.Filter.Reverse))
+	if opts.AllowCached {
+		builder.WriteString(",cached:1")
+	}
 	return builder.String()
 }
 

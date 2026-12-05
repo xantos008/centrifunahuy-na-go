@@ -319,3 +319,16 @@ done
 ```
 
 [Operator settings and verification matrix](../operations/bandwidth-controls.md) · [Go fixture launcher](../../internal/app/publish_debounce_test.go) · [JavaScript assertions](../../test/compat/javascript/publish-debounce.cjs)
+
+### Map cache and full-state snapshots
+
+The opt-in `sut-bandwidth` service on the memory profile also enables a cached map source and a Fossil stream namespace. `CS-MAP-FULL-STATE-01` checks the initial key/value snapshot, patch reconstruction, removal and fresh state after reconnect. Its assertions target the public contract on Cedrazeka in diff and golden modes. The ordinary map scenarios retain their OSS comparisons. [Fixture configuration](../../test/compat/configs/m-bandwidth/config.json) · [Full-state scenario](../../test/compat/scenarios/map_full_state_test.go)
+
+```sh
+make compat-up PROFILE=m
+COMPAT_MODE=diff COMPAT_PROFILE=m go -C test/compat test ./scenarios -count=1 -run '^TestCS_MAP_FULL_STATE_01$'
+COMPAT_MODE=golden COMPAT_PROFILE=m go -C test/compat test ./scenarios -count=1 -run '^TestCS_MAP_FULL_STATE_01$'
+make compat-down PROFILE=m
+```
+
+For the JavaScript SDK test use the 5.8.0 package from the preceding example with `TEST_CENTRIFUGE_JS_PACKAGE` and run `go test ./internal/app -run '^TestAppMapFullStateJavaScript$' -count=1`. The two-node Redis and physical PostgreSQL fixtures cover primary reads, missed notifications and independent presentation on each server. [Stage commands](../plan/phase-7.md#reproducing-the-checks)

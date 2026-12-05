@@ -253,6 +253,9 @@ func (c Config) validate() error {
 	if err := c.validateChannelState(); err != nil {
 		return err
 	}
+	if err := c.validateMapFullState(); err != nil {
+		return err
+	}
 
 	if !validPersonalChannelNamespace {
 		return fmt.Errorf("namespace for user personal channel not found: %s", personalChannelNamespace)
@@ -337,8 +340,7 @@ func (c Config) validate() error {
 	if !slices.Contains(mapBrokerTypes, c.MapBroker.Type) {
 		return fmt.Errorf("unknown map broker type: %s", c.MapBroker.Type)
 	}
-
-	return nil
+	return validateMapBrokerCache("map_broker.cache", c.MapBroker.Cache)
 }
 
 var namePattern = "^[-a-zA-Z0-9_.]{2,}$"

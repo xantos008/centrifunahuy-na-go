@@ -120,6 +120,9 @@ func (c *Config) validateNamedEngines() error {
 		if !slices.Contains(mapBrokerTypes, item.Type) {
 			return fmt.Errorf("map_brokers %q: unsupported type %q, use memory, redis or postgres", item.Name, item.Type)
 		}
+		if err := validateMapBrokerCache(fmt.Sprintf("map_brokers %q cache", item.Name), item.Cache); err != nil {
+			return err
+		}
 		if item.Type == "postgres" && strings.TrimSpace(item.Postgres.DSN) == "" {
 			return fmt.Errorf("map_brokers %q: postgres.dsn is required", item.Name)
 		}

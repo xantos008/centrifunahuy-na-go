@@ -12,6 +12,7 @@ import (
 	"github.com/xantos008/centrifunahuy-na-go/internal/confighelpers"
 	"github.com/xantos008/centrifunahuy-na-go/internal/configtypes"
 	"github.com/xantos008/centrifunahuy-na-go/internal/controllers"
+	"github.com/xantos008/centrifunahuy-na-go/internal/mapcache"
 	"github.com/xantos008/centrifunahuy-na-go/internal/natsbroker"
 	"github.com/xantos008/centrifunahuy-na-go/internal/pgmapbroker"
 	"github.com/xantos008/centrifunahuy-na-go/internal/pgstreambroker"
@@ -464,6 +465,14 @@ func (a *App) newMapBroker(name string, cfg configtypes.MapBroker) (centrifuge.M
 		mapBrokerMode = "postgres"
 	default:
 		return nil, "", fmt.Errorf("unknown map broker type: %s", cfg.Type)
+	}
+	if err == nil && cfg.Cache.Enabled {
+		cache := mapcache.New(mapBroker, cfg.Cache, a.mapChannelOptions)
+		if a.mapCaches == nil {
+			a.mapCaches = make(map[string]*mapcache.Broker)
+		}
+		a.mapCaches[name] = cache
+		mapBroker = cache
 	}
 	return mapBroker, mapBrokerMode, err
 }

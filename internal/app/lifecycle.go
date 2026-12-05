@@ -870,6 +870,9 @@ func reloadConfig(
 	if namedEnginesChanged(old, &newCfg) {
 		return errors.New("named engine configuration or routing changed and requires a restart")
 	}
+	if err := checkMapCacheReload(old, &newCfg); err != nil {
+		return err
+	}
 	if !reflect.DeepEqual(old.Controller, newCfg.Controller) && (old.Controller.Enabled || newCfg.Controller.Enabled) {
 		return errors.New("controller configuration changed and requires a restart")
 	}

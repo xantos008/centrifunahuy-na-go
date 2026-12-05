@@ -3,6 +3,7 @@
 package centrifuge
 
 import (
+	"context"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -263,6 +264,9 @@ type Config struct {
 }
 
 type MapConfig struct {
+	// GetFullStateSnapshot resolves a derived stream channel after authorization.
+	// Return nil for a regular stream. Resolution itself must not perform I/O.
+	GetFullStateSnapshot func(channel string) FullStateSnapshot
 	// GetMapBroker when set allows returning a custom MapBroker to use for a specific channel.
 	// This enables sharding map state across multiple databases based on channel. If not set
 	// then the default Node's MapBroker (set via SetMapBroker) is always used for all channels.
@@ -278,6 +282,11 @@ type MapConfig struct {
 	// This is an EXPERIMENTAL API.
 	GetMapChannelOptions func(channel string) MapChannelOptions
 }
+
+// FullStateSnapshot loads the initial snapshot and locks the local stream until
+// release is called. The caller registers the subscription before releasing it.
+// deltaBase is true when data matches the base of the next live Fossil delta.
+type FullStateSnapshot func(ctx context.Context) (data []byte, deltaBase bool, release func(), err error)
 
 type SharedPollConfig struct {
 	// GetSharedPollChannelOptions returns per-channel options for shared poll

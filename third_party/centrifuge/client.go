@@ -3240,11 +3240,11 @@ func (c *Client) handleSubRefresh(req *protocol.SubRefreshRequest, cmd *protocol
 // released before the hub is, so a resubscribe in between must neither get
 // the filter nor be unsubscribed for it.
 func (c *Client) updateServerTagsFilter(channel string, subGen uint64, tf *tagsFilter, isMapSub bool) (Unsubscribe, bool) {
-	_, changed, usesDelta := c.node.hub.updateServerTagsFilter(channel, c.ID(), subGen, tf)
+	_, changed, requiresResubscribe := c.node.hub.updateServerTagsFilter(channel, c.ID(), subGen, tf)
 	if changed && isMapSub {
 		return Unsubscribe{Code: UnsubscribeCodeStateInvalidated, Reason: "server tags filter changed"}, false
 	}
-	if changed && usesDelta {
+	if changed && requiresResubscribe {
 		return Unsubscribe{Code: UnsubscribeCodeInsufficient, Reason: "server tags filter changed"}, false
 	}
 	return Unsubscribe{}, true
@@ -5227,6 +5227,21 @@ func (c *Client) subscribeCmd(req *protocol.SubscribeRequest, reply SubscribeRep
 	sub.serverTagsFilter = stf
 	hasServerTagsFilter := stf != nil
 
+	var fullStateSnapshot FullStateSnapshot
+	if resolve := c.node.config.Map.GetFullStateSnapshot; resolve != nil {
+		fullStateSnapshot = resolve(channel)
+	}
+	if fullStateSnapshot != nil {
+		// A full-state frame contains every value in the source map. A tags
+		// filter cannot safely be applied to this aggregate publication.
+		if sub.tagsFilter != nil || sub.serverTagsFilter != nil {
+			return errorDisconnectContext(ErrorPermissionDenied, nil)
+		}
+		sub.fullState = true
+		reply.Options.EnablePositioning = false
+		reply.Options.EnableRecovery = false
+	}
+
 	// Publications which come while the client subscribes are synced with the
 	// recovery (see recovery.PubSubSync). Every failure path below cancels the
 	// buffer. On success it is stopped after the result is written: here for
@@ -5263,7 +5278,25 @@ func (c *Client) subscribeCmd(req *protocol.SubscribeRequest, reply SubscribeRep
 		}
 		c.mu.Unlock()
 	}
+	var fullStateData []byte
+	var fullStateDeltaBase bool
+	var releaseFullState func()
+	if fullStateSnapshot != nil {
+		fullStateData, fullStateDeltaBase, releaseFullState, err = fullStateSnapshot(c.ctx)
+		if err != nil {
+			c.pubSubSync.CancelBuffering(pubSubBuf)
+			var clientErr *Error
+			if errors.As(err, &clientErr) {
+				return errorDisconnectContext(clientErr, nil)
+			}
+			c.node.logger.log(newErrorLogEntry(err, "error loading full-state snapshot", map[string]any{"channel": channel}))
+			return errorDisconnectContext(ErrorInternal, nil)
+		}
+	}
 	chanID, err := c.node.addSubscription(channel, sub)
+	if releaseFullState != nil {
+		releaseFullState()
+	}
 	if err != nil {
 		c.node.logger.log(newErrorLogEntry(err, "error adding subscription", map[string]any{"channel": channel, "user": c.user, "client": c.uid, "error": err.Error()}))
 		c.pubSubSync.CancelBuffering(pubSubBuf)
@@ -5526,7 +5559,14 @@ func (c *Client) subscribeCmd(req *protocol.SubscribeRequest, reply SubscribeRep
 	// mode via SubscribeOptions.AutoCacheRecover. This keeps the documented invariant that
 	// Recovered can only be true when WasRecovering is true, and makes a server-forced recovery
 	// look the same to the client as a client-initiated one.
-	res.WasRecovering = req.Recover || (reply.Options.EnableRecovery && autoCacheRecover)
+	res.WasRecovering = !sub.fullState && (req.Recover || (reply.Options.EnableRecovery && autoCacheRecover))
+
+	if sub.fullState {
+		reply.Publications = []*Publication{{Data: fullStateData}}
+		if fullStateDeltaBase && res.Delta {
+			channelFlags |= flagDeltaAllowed
+		}
+	}
 
 	// Append publications from subscribe reply (e.g., initial full state).
 	if len(reply.Publications) > 0 && len(res.Publications) == 0 {

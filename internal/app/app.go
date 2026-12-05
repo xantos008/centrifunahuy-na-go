@@ -31,6 +31,7 @@ import (
 	"github.com/xantos008/centrifunahuy-na-go/internal/database"
 	"github.com/xantos008/centrifunahuy-na-go/internal/jwtverify"
 	"github.com/xantos008/centrifunahuy-na-go/internal/logging"
+	"github.com/xantos008/centrifunahuy-na-go/internal/mapcache"
 	"github.com/xantos008/centrifunahuy-na-go/internal/metrics"
 	"github.com/xantos008/centrifunahuy-na-go/internal/notify"
 	"github.com/xantos008/centrifunahuy-na-go/internal/pro/revocation"
@@ -77,7 +78,9 @@ type App struct {
 	container            *config.Container
 	proxyMap             *client.ProxyMap
 	keepHeadersInContext bool
+	mapCaches            map[string]*mapcache.Broker
 	named                namedEngines
+	mapFullState         *mapFullState
 	nodeCfg              centrifuge.Config
 	node                 *centrifuge.Node
 	tokenVerifier        *jwtverify.VerifierJWT
@@ -474,6 +477,7 @@ func (a *App) setupProxies() error {
 func (a *App) setupNode() error {
 	cfg := a.cfg
 	a.named = newNamedEngines(a.container.ConfigRef())
+	a.mapFullState = newMapFullState(a.container, a.fullStateCache)
 	a.nodeCfg = a.centrifugeNodeConfig()
 	var err error
 	a.node, err = centrifuge.New(a.nodeCfg)
@@ -504,6 +508,9 @@ func (a *App) setupEngines() error {
 	}
 	if err = a.configureNamedEngines(); err != nil {
 		return a.fatal(err, "configure named engines")
+	}
+	if a.mapFullState != nil {
+		a.mapFullState.start(a.node, a.lifecycle)
 	}
 	return nil
 }

@@ -1895,13 +1895,13 @@ func TestNode_mapStateKey(t *testing.T) {
 		Cursor: "abc", Limit: 10, Key: "k1", Asc: true, AllowCached: true,
 		Revision: &StreamPosition{Offset: 42, Epoch: "e1"},
 	})
-	require.Contains(t, key, "cursor:abc")
+	require.Contains(t, key, `cursor:"abc"`)
 	require.Contains(t, key, "limit:10")
-	require.Contains(t, key, "key:k1")
+	require.Contains(t, key, `key:"k1"`)
 	require.Contains(t, key, "asc:1")
 	require.Contains(t, key, "cached:1")
 	require.Contains(t, key, "rev_offset:42")
-	require.Contains(t, key, "rev_epoch:e1")
+	require.Contains(t, key, `rev_epoch:"e1"`)
 }
 
 func TestNode_mapStreamKey(t *testing.T) {
@@ -1921,9 +1921,11 @@ func TestNode_mapStreamKey(t *testing.T) {
 		},
 	})
 	require.Contains(t, key, "since_offset:5")
-	require.Contains(t, key, "since_epoch:e2")
+	require.Contains(t, key, `since_epoch:"e2"`)
 	require.Contains(t, key, "limit:20")
 	require.Contains(t, key, "reverse:true")
+	require.NotEqual(t, n.mapStreamKey("ch1", MapReadStreamOptions{}),
+		n.mapStreamKey("ch1", MapReadStreamOptions{AllowCached: true}))
 }
 
 func TestNode_MapStats(t *testing.T) {

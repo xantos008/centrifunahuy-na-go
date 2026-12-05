@@ -34,6 +34,9 @@ func (a *App) centrifugeNodeConfig() centrifuge.Config {
 	appCfg := cfgContainer.Config()
 	cfg := centrifuge.Config{}
 	a.setNamedEngineSelectors(&cfg)
+	if a.mapFullState != nil {
+		cfg.Map.GetFullStateSnapshot = a.mapFullState.resolve
+	}
 	cfg.GetPublicationGrouping = func(channel string) (bool, time.Duration) {
 		opts, ok, err := cfgContainer.ChannelOptionsRef(channel)
 		if !ok || err != nil {
@@ -103,33 +106,7 @@ func (a *App) centrifugeNodeConfig() centrifuge.Config {
 			return channelBatchConfig(opts)
 		}
 	}
-	cfg.Map.GetMapChannelOptions = func(channel string) centrifuge.MapChannelOptions {
-		_, _, chOpts, ok, err := cfgContainer.ChannelOptions(channel)
-		if err != nil || !ok {
-			return centrifuge.MapChannelOptions{}
-		}
-		var mode centrifuge.MapMode
-		switch chOpts.Map.Mode {
-		case "ephemeral":
-			mode = centrifuge.MapModeEphemeral
-		case "recoverable":
-			mode = centrifuge.MapModeRecoverable
-		case "persistent":
-			mode = centrifuge.MapModePersistent
-		}
-		return centrifuge.MapChannelOptions{
-			Mode:                              mode,
-			KeyTTL:                            chOpts.Map.KeyTTL.ToDuration(),
-			StreamSize:                        chOpts.Map.StreamSize,
-			StreamTTL:                         chOpts.Map.StreamTTL.ToDuration(),
-			MetaTTL:                           chOpts.Map.MetaTTL.ToDuration(),
-			DefaultPageSize:                   chOpts.Map.DefaultPageSize,
-			MinPageSize:                       chOpts.Map.MinPageSize,
-			MaxPageSize:                       chOpts.Map.MaxPageSize,
-			LiveTransitionMaxPublicationLimit: chOpts.Map.LiveTransitionMaxPublicationLimit,
-			SubscribeCatchUpTimeout:           chOpts.Map.SubscribeCatchUpTimeout.ToDuration(),
-		}
-	}
+	cfg.Map.GetMapChannelOptions = a.mapChannelOptions
 	hasSharedPoll := appCfg.Channel.WithoutNamespace.SubscriptionType == "shared_poll"
 	if !hasSharedPoll {
 		for _, ns := range appCfg.Channel.Namespaces {
@@ -200,4 +177,32 @@ func nodeName(cfg config.Config) string {
 		hostname = "?"
 	}
 	return hostname + "_" + port
+}
+
+func (a *App) mapChannelOptions(channel string) centrifuge.MapChannelOptions {
+	_, _, chOpts, ok, err := a.container.ChannelOptions(channel)
+	if err != nil || !ok {
+		return centrifuge.MapChannelOptions{}
+	}
+	var mode centrifuge.MapMode
+	switch chOpts.Map.Mode {
+	case "ephemeral":
+		mode = centrifuge.MapModeEphemeral
+	case "recoverable":
+		mode = centrifuge.MapModeRecoverable
+	case "persistent":
+		mode = centrifuge.MapModePersistent
+	}
+	return centrifuge.MapChannelOptions{
+		Mode:                              mode,
+		KeyTTL:                            chOpts.Map.KeyTTL.ToDuration(),
+		StreamSize:                        chOpts.Map.StreamSize,
+		StreamTTL:                         chOpts.Map.StreamTTL.ToDuration(),
+		MetaTTL:                           chOpts.Map.MetaTTL.ToDuration(),
+		DefaultPageSize:                   chOpts.Map.DefaultPageSize,
+		MinPageSize:                       chOpts.Map.MinPageSize,
+		MaxPageSize:                       chOpts.Map.MaxPageSize,
+		LiveTransitionMaxPublicationLimit: chOpts.Map.LiveTransitionMaxPublicationLimit,
+		SubscribeCatchUpTimeout:           chOpts.Map.SubscribeCatchUpTimeout.ToDuration(),
+	}
 }

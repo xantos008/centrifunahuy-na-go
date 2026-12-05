@@ -404,3 +404,60 @@ The Linux arm64 binary had SHA-256 `b51a9cf4d29666baac49f85ea19f0a31c62d5df1f5a5
 The server passed `go test ./... -count=1`, vet, race tests for the four affected server packages, `make lint`, `make licenses-check` and `make vuln`. The channel-pattern and named-engine config fuzzers completed 115,571 and 87,141 executions in 30 seconds each. The compatibility module passed lint, vet and govulncheck. The new Go review helpers identified optional integration test skips, replacement of individual assertions by a table of expected bases, and three pre-existing log-and-return sites in the reload entry point. The isolated Redis and SDK tests ran with their dependencies present. The map/stream table also checks buffer reuse and base invalidation.
 
 Step 7.6 passed local acceptance on 2026-12-05. The isolated Linux library suite matched all 1,531 baseline entries byte for byte, including 1,526 passes and five expected skips. The final stream/map base table, including an injected broadcast failure, passed three additional race-enabled runs. [Library baseline](../testing/baseline-library-tests.md)
+
+## Step 7.7 results
+
+The node-local map cache owns its retained publications and broker subscriptions. Concurrent readers share a cold load. A broker-wide worker limit bounds bootstrap and reconciliation. The channel-count and idle settings apply to ordinary cached channels. A derived ticker pins its source and releases that pin after the idle grace period. Cedrazeka applies an independent estimated 128 MiB retention budget per broker cache even when a count or idle limit is disabled. See the [operator guide](../operations/map-cache.md) for all settings and overload behavior. [Cache](../../internal/mapcache/broker.go) · [Limits, lifetime and catch-up tests](../../internal/mapcache/broker_test.go)
+
+The cache reconciliation tests exercise overlapping paged bootstrap, publications and removals, bounded retained history, primary reads under replica lag, missed notifications and shutdown. Redis tests use two running nodes sharing a backend, subscribe with signed server-side tags filters, advance through state, stream pagination and live delivery, and change state without a notification. PostgreSQL tests pause physical standby replay and verify cache load and reconciliation against the primary. [Mounted cache tests](../../internal/app/map_cache_integration_test.go) · [Reconciliation](../../internal/mapcache/sync.go)
+
+The derived full-state stream requires separate authorization for the entire snapshot. An authorized subscribe receives the initial sorted JSON pairs in its reply. Subsequent local ticks skip unchanged frames and negotiate Fossil or full fallback. Tests exercise escaped keys, removal, invalid JSON, filter denial, late subscribers, reconnect and independent ticks on two nodes. The official JavaScript 5.8.0 SDK reconstructed successive states. The wire tests exercise JSON and Protobuf. [Wire and SDK tests](../../internal/app/map_full_state_test.go) · [Independent node ticks](../../internal/app/map_full_state_redis_integration_test.go) · [Mounted compat scenario](../../test/compat/scenarios/map_full_state_test.go)
+
+The additional singleflight regression checks distinguish primary-only stream reads from cache-eligible reads. Both map keys encode string components unambiguously, including the channel and cursor or epoch. [Library keys and tests](../../third_party/centrifuge/node_test.go)
+
+### Reproducing the checks
+
+```sh
+go test -race -count=5 ./internal/mapcache
+CEDRAZEKA_TEST_REDIS_TOPOLOGY=1 go test -race -tags=integration -count=3 \
+  -run '^TestRedisTopologyMap(Cache|FullStateLocalTicks)$' ./internal/app
+bash test/integration/run-postgres-topology.sh go test -race -tags=integration \
+  -run '^TestPostgresTopologyMapCacheReplicaLag$' -count=3 ./internal/app
+# Node 22+ and an extracted official centrifuge@5.8.0 npm package
+TEST_CENTRIFUGE_JS_PACKAGE=/path/to/package go test -race -count=3 -run '^TestAppMapFullState' ./internal/app
+CEDRAZEKA_TEST_REDIS_TOPOLOGY=1 go test -tags=integration -run '^$' -bench '^BenchmarkRedisMapCache$' \
+  -benchtime=500ms -count=3 -cpu=2 ./internal/app
+```
+
+The cache tests ran against host Redis 8.4.0 and the pinned isolated Redis 8.10.3. The mounted wire scenarios use Centrifugo OSS v6.10.3 for ordinary map subscriptions. The derived-stream scenario asserts the pinned public contract on the opt-in Cedrazeka fixture. [Compatibility harness](../testing/compatibility-suite.md)
+
+### Compatibility and quality gates
+
+The final Linux arm64 server binary had SHA-256 `9176bb85051db323d6e18aa4cc16c65637216eac5538957de987fc1493b6e93d`. All 32 applicable cases passed in each of differential and golden mode. The selection comprised 31 ordinary map, subscription and recovery scenarios plus the derived-stream scenario on memory. Each mode covered memory (10), Redis (11), Redis list history (3), PostgreSQL (7) and PostgreSQL notifications (1). The disposable runner was corrected to start the dedicated bandwidth service on memory and to omit an unrelated service dependency on the PostgreSQL notification profile. The dedicated derived-stream and channel-compaction scenarios also passed three times in each mode on the opt-in memory fixture.
+
+The root module passed `go test -p=2 -count=1 ./...`, vet, lint, license verification and vulnerability checks. Five affected packages passed `go test -p=2 -race -count=1`. The two configuration fuzzers completed 525,744 channel-pattern cases and 393,908 named-engine cases in 30 seconds each. One initial concurrent run missed the subscribe timing histogram in a scrape immediately after the map reply. The test now waits for the observation with a one-second deadline. One initial race run returned permission denied from the existing 10 ms CEL evaluation path. The full client package passed when rerun, the focused case passed ten consecutive race runs, and the final five-package race suite passed. The error-handling scanner found no issues in the cache or full-state scheduler. The review helper flagged the optional SDK dependency and SUT-only recording guards. Both feature fixtures ran with the required server and client.
+
+### Full-state snapshot cost
+
+On the Apple M3 Pro with Go 1.27.4, three trials used a persistent memory map with a pinned cache. A one-hour configured tick kept automatic ticks out of the measured loop. The benchmark measures the revision check or snapshot read and serialization. Fossil encoding and client delivery are outside the timed section. Other tests ran concurrently, so times are shown as observed ranges. [Snapshot benchmark](../../internal/app/map_full_state_test.go)
+
+| Entries | Frame bytes | Unchanged check | Full render | Allocations per render |
+|---:|---:|---:|---:|---:|
+| 50 | 2,950 | 54–153 ns | 13.0–20.1 µs | 103, 12,705–12,706 B |
+| 1,000 | 59,000 | 41.8–82.9 ns | 297.9–581.3 µs | 2,003, 257,947–257,959 B |
+
+Unchanged checks allocated zero bytes in all six measurements. Reproduce with `go test ./internal/app -run '^$' -bench '^BenchmarkMapFullStateSnapshot$' -benchmem -count=3`.
+
+### Redis cache measurements
+
+Go 1.27.4 darwin/arm64 on Apple M3 Pro, Redis 8.4.0, two logical CPUs, three sequential 500 ms trials per case. The baseline uses `4ed8386` with the same benchmark harness. The measured candidate corresponds to Linux build `58936f1e7ca6953d752d0deb724affe92d09734d7dece512213a0117be688ff0`, before the final correction to eviction on pin release. These workloads use unpinned reads. The fixture preloads two maps with 64 keys each. Hot requests read one channel repeatedly. Cold reads alternate channels with `max_channels=1`, forcing eviction and bootstrap on every request. The catch-up case asks for the last 16 updates. Values show median time in µs per operation with minimum and maximum across the three trials. [Redis benchmark](../../internal/app/map_cache_bench_test.go)
+
+| Workload | 7.6 | 7.7 cache off | 7.7 cache on | Redis script calls, off → on | Allocations, off → on |
+|---|---:|---:|---:|---:|---:|
+| Hot state | 128.695 [124.767–147.815] | 123.485 [117.773–145.874] | 3.899 [3.851–4.230] | 1 → 0 | 331 → 129 |
+| Cold state with eviction | 149.384 [134.412–165.979] | 142.312 [125.391–146.207] | 684.646 [670.612–760.883] | 1 → 2 | 331 → 1416 |
+| Hot stream catch-up | 132.745 [127.702–136.748] | 157.028 [140.271–184.465] | 1.004 [0.964–1.014] | 1 → 0 | 168 → 33 |
+
+The warm state and stream reads avoided Redis script calls. At a cache size below the working set, each alternating read loaded the primary state and seeded the retained stream tail. It took more time and allocated more memory than a direct Redis read.
+
+Step 7.7 passed local acceptance on 2026-12-05. The complete Linux library run reproduced all 1,531 baseline entries byte for byte, with 1,526 passes and five expected skips. The first run of the same frozen library exceeded the 400 ms wall-clock limit of the slow-presence scheduler test (440.712 ms). On the complete repeat the worst observed gap was 202.708 ms. The limit and the 302-file library snapshot were the same in both runs. The sorted source manifest SHA-256 was `626ada8b1f7a5b3bdcb0d53c0e99385368f8042b0e65328b765b6c2d17e1c8e9`. [Library baseline](../testing/baseline-library-tests.md)

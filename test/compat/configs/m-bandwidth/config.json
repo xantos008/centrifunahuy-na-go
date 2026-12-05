@@ -11,6 +11,10 @@
   "health": {
     "enabled": true
   },
+  "map_broker": {
+    "type": "memory",
+    "cache": {"enabled": true}
+  },
   "channel": {
     "namespaces": [
       {
@@ -20,6 +24,20 @@
       },
       {
         "name": "plain",
+        "allow_subscribe_for_client": true
+      },
+      {
+        "name": "positions",
+        "subscription_type": "map",
+        "map": {
+          "mode": "persistent",
+          "full_state_channel_prefix": "frames:",
+          "full_state_tick_interval": "10ms"
+        }
+      },
+      {
+        "name": "frames",
+        "allowed_delta_types": ["fossil"],
         "allow_subscribe_for_client": true
       }
     ]
