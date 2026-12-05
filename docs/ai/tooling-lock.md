@@ -159,3 +159,19 @@ Installed project-locally on 2026-12-05 from `h0rn3t/golang-skills` at commit `3
 | `go-security` | `go-security` | Inspect untrusted inputs, authorization and data isolation. |
 
 The installation includes each selected skill's references and helper files. Local adaptations rename the style skill, resolve links to the selected skills locally and to other upstream material at the pinned revision, and use the project's ordinary tool permissions. The review script reads Git diffs and invokes gofmt, vet and golangci-lint. The error scanner builds a standard-library AST helper in the local cache and reads Go sources. The guides and helpers have no upload destination. Go tool invocations use the repository's normal dependency and toolchain settings.
+
+#### Benchmarking, performance and context
+
+Three project-local adaptations use `samber/cc-skills-golang` at commit `545e9d9aaf00df6a5ac8ff6c7bb3f977a6621bbf` (MIT, Samuel Berthe). Each includes a reviewed excerpt from the indicated upstream reference. Claude reads the single copy in `.claude/skills/` and Codex follows the corresponding relative symlink in `.agents/skills/`. [Pinned catalogue](https://github.com/samber/cc-skills-golang/tree/545e9d9aaf00df6a5ac8ff6c7bb3f977a6621bbf/skills) · [MIT notice](../../.claude/skills/samber-cc-skills-golang.LICENSE)
+
+| Local skill | Upstream guide version and excerpt | Cedrazeka use |
+|---|---|---|
+| [golang-benchmark](../../.claude/skills/golang-benchmark/SKILL.md) | 1.3.2, `references/pprof.md` | Measure paired workloads using the existing fixtures and separate CPU, acknowledgement latency and delivery. |
+| [golang-performance](../../.claude/skills/golang-performance/SKILL.md) | 1.3.2, `references/memory.md` | Investigate measured allocation, retention, caching and broker round-trip costs while checking ordering and ownership. |
+| [golang-context](../../.claude/skills/golang-context/SKILL.md) | 1.3.1, `references/cancellation.md` | Carry deadlines and cancellation through requests and storage calls and assign ownership to background operations. |
+
+The existing Go skills cover style, errors, concurrency, tests, security and review. Project skills cover quality gates, CI, backend integration and observability. The selection adds measurement, optimization and context guidance to those routes. The adaptations consist of Markdown with local Go toolchain examples and pinned source links. They use the normal project permissions and require only the existing Go toolchain.
+
+To update, compare the three source guides and their reference excerpts at the new Git revision, review local adaptations against the current benchmark fixtures and module versions, and update the pin and license together. Check that the Claude and Codex paths resolve to the same file for each name.
+
+Validated project discovery with the Codex app server's `skills/list` and Claude Code's initialization command list. Each returned each selected name once. The existing `APIHistory100` benchmark and its heap profile ran locally. Isolated Go examples checked propagation of a canceled parent and ownership of a copied slice.

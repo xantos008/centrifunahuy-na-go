@@ -37,7 +37,7 @@ func putBuffer(b *bytes.Buffer) {
 ## Production Alternative
 
 For a measured allocation hot spot
-([go-performance](https://github.com/h0rn3t/golang-skills/blob/337727e86a39846695fa2ae09a69ec2b0e562740/skills/go-performance/SKILL.md#benchmarking-and-profiling)),
+([golang-benchmark](../../golang-benchmark/SKILL.md)),
 `sync.Pool` provides similar functionality with better integration into the
 garbage collector. Whatever leaves the function is copied out before the buffer
 goes back, because the next `getBuffer` reuses its array:

@@ -260,7 +260,7 @@ never pass.
 - [go-naming](https://github.com/h0rn3t/golang-skills/blob/337727e86a39846695fa2ae09a69ec2b0e562740/skills/go-naming/SKILL.md): identifiers and receiver names.
 - [go-error-handling](../go-error-handling/SKILL.md): error strategy, wrapping, log-vs-return.
 - [go-interfaces](https://github.com/h0rn3t/golang-skills/blob/337727e86a39846695fa2ae09a69ec2b0e562740/skills/go-interfaces/SKILL.md): type assertions, type switches, compile-time checks.
-- [go-data-structures](https://github.com/h0rn3t/golang-skills/blob/337727e86a39846695fa2ae09a69ec2b0e562740/skills/go-data-structures/SKILL.md): slices and maps; [go-performance](https://github.com/h0rn3t/golang-skills/blob/337727e86a39846695fa2ae09a69ec2b0e562740/skills/go-performance/SKILL.md): capacity hints.
+- [go-data-structures](https://github.com/h0rn3t/golang-skills/blob/337727e86a39846695fa2ae09a69ec2b0e562740/skills/go-data-structures/SKILL.md): slices and maps; [golang-performance](../golang-performance/SKILL.md): capacity hints.
 - [go-documentation](https://github.com/h0rn3t/golang-skills/blob/337727e86a39846695fa2ae09a69ec2b0e562740/skills/go-documentation/SKILL.md): exported API comments and examples.
 - [go-linting](https://github.com/h0rn3t/golang-skills/blob/337727e86a39846695fa2ae09a69ec2b0e562740/skills/go-linting/SKILL.md): the shared gate and CI configuration.
 - [go-code-review](../go-code-review/SKILL.md): systematic review; [go-code-refactor](https://github.com/h0rn3t/golang-skills/blob/337727e86a39846695fa2ae09a69ec2b0e562740/skills/go-code-refactor/SKILL.md): behavior-preserving restructuring.
