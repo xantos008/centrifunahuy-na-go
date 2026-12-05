@@ -4,6 +4,10 @@ Use [CLAUDE.md](CLAUDE.md) for repository workflow and [SPEC.md](SPEC.md) for pr
 
 Project skills are maintained in `.claude/skills` and exposed to Codex through `.agents/skills`. Read the relevant skill before changing a wire contract, test infrastructure, or product subsystem.
 
+## Graphify maintenance
+
+Refresh the local Graphify index after each accepted numbered step and again after the full phase is merged into `main`. Run the Graphify skill's incremental update from the repository root, including changed documentation and removed files. Verify a symbol or documented relationship from the step in the refreshed graph. Record the indexed commit in the local Graphify output and report it in the handoff. Keep generated graphs and caches local.
+
 ## Subagents and delegation
 
 GPT-6.2 Astra with high reasoning leads the work. It handles complex analysis, planning, investigation of subtle bugs, and authors new or complex code. It owns integration and final review.
