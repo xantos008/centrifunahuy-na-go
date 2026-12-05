@@ -14,6 +14,7 @@ import (
 	. "github.com/xantos008/centrifunahuy-na-go/internal/apiproto"
 	"github.com/xantos008/centrifunahuy-na-go/internal/config"
 	"github.com/xantos008/centrifunahuy-na-go/internal/configtypes"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestGroupedPublishBarriers(t *testing.T) {
@@ -61,6 +62,74 @@ func TestGroupedPublishBarriers(t *testing.T) {
 			}
 		})
 	}
+}
+
+type broadcastTestBroker struct {
+	*centrifuge.MemoryBroker
+}
+
+func (b *broadcastTestBroker) Publish(ch string, data []byte, opts centrifuge.PublishOptions) (centrifuge.PublishResult, error) {
+	if ch == "broken" {
+		return centrifuge.PublishResult{}, centrifuge.ErrorNotAvailable
+	}
+	return b.MemoryBroker.Publish(ch, data, opts)
+}
+
+func TestBroadcastResponseOwnership(t *testing.T) {
+	node, err := centrifuge.New(centrifuge.Config{})
+	require.NoError(t, err)
+	broker, err := centrifuge.NewMemoryBroker(node, centrifuge.MemoryBrokerConfig{})
+	require.NoError(t, err)
+	node.SetBroker(&broadcastTestBroker{MemoryBroker: broker})
+	require.NoError(t, node.Run())
+	t.Cleanup(func() { _ = node.Shutdown(context.WithoutCancel(t.Context())) })
+
+	cfg := config.DefaultConfig()
+	cfg.Channel.WithoutNamespace.HistorySize = 10
+	cfg.Channel.WithoutNamespace.HistoryTTL = configtypes.Duration(time.Minute)
+	container, err := config.NewContainer(cfg)
+	require.NoError(t, err)
+	executor := NewExecutor(node, container, &testSurveyCaller{}, ExecutorConfig{Protocol: "test"})
+	request := &BroadcastRequest{
+		Channels: []string{"hot", "missing:first", "hot", "broken", "hot"},
+		Data:     []byte("{}"),
+	}
+	response := executor.Broadcast(t.Context(), request)
+	require.Nil(t, response.Error)
+	entries := response.GetResult().GetResponses()
+	require.Len(t, entries, len(request.Channels))
+	require.Equal(t, ErrorUnknownChannel, entries[1].Error)
+	require.Equal(t, ErrorNotAvailable, entries[3].Error)
+	require.Nil(t, entries[1].Result)
+	require.Nil(t, entries[3].Result)
+
+	seenResponses := make(map[*PublishResponse]bool)
+	for i, entry := range entries {
+		require.False(t, seenResponses[entry], "duplicate response at index %d", i)
+		seenResponses[entry] = true
+	}
+	seenResults := make(map[*PublishResult]bool)
+	for i, index := range []int{0, 2, 4} {
+		entry := entries[index]
+		require.Nil(t, entry.Error)
+		require.NotNil(t, entry.Result)
+		require.False(t, seenResults[entry.Result], "duplicate result at index %d", index)
+		seenResults[entry.Result] = true
+		require.EqualValues(t, i+1, entry.Result.Offset)
+		require.NotEmpty(t, entry.Result.Epoch)
+		require.Equal(t, entries[0].Result.Epoch, entry.Result.Epoch)
+	}
+
+	encoded, err := proto.Marshal(response)
+	require.NoError(t, err)
+	var decoded BroadcastResponse
+	require.NoError(t, proto.Unmarshal(encoded, &decoded))
+	require.True(t, proto.Equal(response, &decoded), "protobuf round-trip changed the response")
+
+	next := executor.Broadcast(t.Context(), request)
+	require.Nil(t, next.Error)
+	require.EqualValues(t, 4, next.GetResult().GetResponses()[0].GetResult().GetOffset())
+	require.True(t, proto.Equal(response, &decoded), "a later broadcast modified the first response")
 }
 
 func TestParallelBatchPublishWhileRPCWaits(t *testing.T) {

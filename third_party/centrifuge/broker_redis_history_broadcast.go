@@ -6,6 +6,7 @@ import (
 	"context"
 	_ "embed"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -53,8 +54,7 @@ func (b *RedisBroker) publishHistoryBroadcast(items []BrokerPublication, results
 	shard := b.shards[0].shard
 	keys := make([]string, 0, len(items)*historyKeysPerItem)
 	args := make([]string, 0, len(items)*historyArgsPerItem)
-	var keyScratch [historyKeysPerItem]string
-	var argScratch [historyArgsPerItem]string
+	var scratch redisHistoryScratch
 	var start, size int
 	flush := func() {
 		n := len(keys) / historyKeysPerItem
@@ -68,7 +68,7 @@ func (b *RedisBroker) publishHistoryBroadcast(items []BrokerPublication, results
 	}
 	for i := range items {
 		item := &items[i]
-		pub, err := b.prepareRedisPublication(shard, item.Channel, item.Data, item.Options, keyScratch[:0], argScratch[:0])
+		pub, err := b.prepareRedisPublication(shard, item.Channel, item.Data, item.Options, &scratch)
 		if err != nil {
 			flush()
 			results[i].Err = err
@@ -93,10 +93,32 @@ func (b *RedisBroker) publishHistoryBroadcast(items []BrokerPublication, results
 	flush()
 }
 
+// A homogeneous group shares nine arguments. Channel and new-epoch candidate
+// stay per destination. Compare the encoded payload too: it includes the
+// publication timestamp and metadata. Keep the expanded arguments for ACL
+// fallback and for bounding the work done by each atomic script.
+func redisHistoryWireArgs(args []string) []string {
+	first := args[:historyArgsPerItem]
+	for i := historyArgsPerItem; i < len(args); i += historyArgsPerItem {
+		item := args[i : i+historyArgsPerItem]
+		if !slices.Equal(first[:3], item[:3]) || first[4] != item[4] || !slices.Equal(first[6:], item[6:]) {
+			return args
+		}
+	}
+	shared := make([]string, 0, 9+2*(len(args)/historyArgsPerItem))
+	shared = append(shared, first[:3]...)
+	shared = append(shared, first[4])
+	shared = append(shared, first[6:]...)
+	for i := 0; i < len(args); i += historyArgsPerItem {
+		shared = append(shared, args[i+3], args[i+5])
+	}
+	return shared
+}
+
 func sendRedisHistoryBroadcast(client rueidis.Client, keys, args []string, results []BrokerPublicationResult) {
 	ctx := context.Background()
 	if len(results) > 1 {
-		cmd := client.B().Eval().Script(historyBroadcastSource).Numkeys(int64(len(keys))).Key(keys...).Arg(args...).Build()
+		cmd := client.B().Eval().Script(historyBroadcastSource).Numkeys(int64(len(keys))).Key(keys...).Arg(redisHistoryWireArgs(args)...).Build()
 		replies, err := client.Do(ctx, cmd).ToArray()
 		if err == nil && len(replies) != len(results) {
 			err = errors.New("wrong Redis history broadcast reply count")

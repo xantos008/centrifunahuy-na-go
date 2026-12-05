@@ -16,6 +16,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/centrifugal/protocol"
 	"github.com/redis/rueidis"
@@ -26,6 +27,7 @@ type redisBroadcastRequest struct {
 	commands int
 	bytes    int
 	keys     int
+	args     int
 	command  string
 }
 
@@ -75,6 +77,7 @@ func (c *redisBroadcastRecorder) record(commands []rueidis.Completed) {
 		}
 	case "EVAL", "EVALSHA":
 		request.keys, _ = strconv.Atoi(first[2]) // Redis receives a builder-generated integer.
+		request.args = len(first) - 3 - request.keys
 	default:
 		return
 	}
@@ -309,6 +312,10 @@ func testRedisBroadcastRequests(t *testing.T, tt historyRedisTest) {
 		testRedisStreamBroadcastResults(t, node, recorder)
 		recorder.take() // Exclude the history reads from the next test's publish requests.
 	})
+	t.Run("history_wire_layout", func(t *testing.T) {
+		testRedisHistoryBroadcastWireLayout(t, node, recorder)
+	})
+	t.Run("encoder", testRedisBroadcastEncoder)
 	t.Run("history_suppression", func(t *testing.T) {
 		testRedisStreamBroadcastSuppression(t, node, recorder)
 		recorder.take()
@@ -317,6 +324,120 @@ func testRedisBroadcastRequests(t *testing.T, tt historyRedisTest) {
 		testRedisStreamBroadcastLostReply(t, node, recorder)
 		recorder.take()
 	})
+}
+
+func testRedisHistoryBroadcastWireLayout(t *testing.T, node *Node, recorder *redisBroadcastRecorder) {
+	t.Helper()
+	tests := []struct {
+		name        string
+		historySize int
+		wireArgs    int
+	}{
+		{name: "packed", historySize: 2, wireArgs: 15},
+		{name: "mixed", historySize: 1, wireArgs: 33},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repeated := "history-layout-repeat-" + tt.name
+			other := "history-layout-other-" + tt.name
+			history := PublishOptions{HistorySize: 2, HistoryTTL: time.Minute}
+			last := history
+			last.HistorySize = tt.historySize
+			data := []byte{0, '\n', 0xff}
+			items := []BrokerPublication{
+				{Channel: repeated, Data: data, Options: history},
+				{Channel: other, Data: data, Options: history},
+				{Channel: repeated, Data: data, Options: last},
+			}
+			broker := node.getBroker(repeated).(*RedisBroker)
+			shard := broker.getShard(repeated).shard
+			var keys, args []string
+			var encoder redisBroadcastEncoder
+			const millis int64 = 1700000000000
+			for _, item := range items {
+				prepared, err := broker.prepareRedisPublication(shard, item.Channel, item.Data, item.Options, nil)
+				require.NoError(t, err)
+				// Pin the encoded timestamp so ordinary elapsed time cannot select the mixed layout.
+				prepared.args[0], err = encoder.marshal(item.Data, item.Options, millis)
+				require.NoError(t, err)
+				keys = append(keys, prepared.keys...)
+				args = append(args, prepared.args...)
+			}
+			sink := redisBroadcastSubscriber(t, node, repeated, other)
+			results := make([]BrokerPublicationResult, len(items))
+			sendRedisHistoryBroadcast(recorder, keys, args, results)
+			requireRedisBroadcastResults(t, results, len(items))
+			request := requireRedisBroadcastRequests(t, recorder, []int{1})[0]
+			require.Equal(t, "EVAL", request.command)
+			require.Equal(t, 9, request.keys)
+			require.Equal(t, tt.wireArgs, request.args)
+			require.EqualValues(t, 1, results[0].Result.Offset)
+			require.EqualValues(t, 1, results[1].Result.Offset)
+			require.EqualValues(t, 2, results[2].Result.Offset)
+			require.NotEmpty(t, results[0].Result.Epoch)
+			require.NotEmpty(t, results[1].Result.Epoch)
+			require.Equal(t, results[0].Result.Epoch, results[2].Result.Epoch)
+			require.NotEqual(t, results[0].Result.Epoch, results[1].Result.Epoch)
+			requireRedisBroadcastDelivery(t, sink, items, results, []int{0, 1, 2})
+
+			stored, err := node.History(repeated, WithLimit(-1))
+			require.NoError(t, err)
+			require.Equal(t, results[2].Result.StreamPosition, stored.StreamPosition)
+			require.Len(t, stored.Publications, tt.historySize)
+			for _, publication := range stored.Publications {
+				require.Equal(t, data, publication.Data)
+				require.Equal(t, millis, publication.Time)
+			}
+			recorder.take()
+		})
+	}
+}
+
+func testRedisBroadcastEncoder(t *testing.T) {
+	var encoder redisBroadcastEncoder
+	const millis int64 = 1700000000000
+	payload := []byte("channel-one,channel-two")
+	data := payload[:11]
+	base, err := encoder.marshal(data, PublishOptions{}, millis)
+	require.NoError(t, err)
+	same, err := encoder.marshal(data, PublishOptions{}, millis)
+	require.NoError(t, err)
+	require.Same(t, unsafe.StringData(base), unsafe.StringData(same), "broadcast must reuse the encoded bytes")
+
+	tests := []struct {
+		name  string
+		data  []byte
+		opts  PublishOptions
+		time  int64
+		delta bool
+	}{
+		{name: "timestamp", data: data, time: millis + 1},
+		{name: "metadata", data: data, time: millis, opts: PublishOptions{
+			Tags: map[string]string{"source": "one"}, ClientInfo: &ClientInfo{UserID: "author"}, Version: 2,
+		}},
+		{name: "plain delta", data: data, time: millis, opts: PublishOptions{UseDelta: true}, delta: true},
+		{name: "history delta", data: data, time: millis, opts: PublishOptions{UseDelta: true, HistorySize: 1, HistoryTTL: time.Minute}},
+		{name: "shorter view", data: data[:7], time: millis},
+		{name: "different view", data: payload[12:], time: millis},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cached := encoder
+			message, err := cached.marshal(tt.data, tt.opts, tt.time)
+			require.NoError(t, err)
+			var publication protocol.Publication
+			require.NoError(t, publication.UnmarshalCF([]byte(message)))
+			require.Equal(t, protocol.Raw(tt.data), publication.Data)
+			require.Equal(t, tt.time, publication.Time)
+			require.Equal(t, tt.delta, publication.Delta)
+			require.Equal(t, tt.opts.Tags, publication.Tags)
+			require.Equal(t, tt.opts.Version, publication.Version)
+			if tt.opts.ClientInfo != nil {
+				require.NotNil(t, publication.Info)
+				require.Equal(t, tt.opts.ClientInfo.UserID, publication.Info.User)
+			}
+		})
+	}
 }
 
 func testRedisBroadcastFallback(t *testing.T, config RedisShardConfig) {

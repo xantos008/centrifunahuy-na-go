@@ -61,6 +61,7 @@ func (b *RedisBroker) publishPlainBroadcast(items []BrokerPublication, results [
 	client := shard.client
 	ctx := context.Background()
 	commands := make([]rueidis.Completed, 0, len(items))
+	var encoder redisBroadcastEncoder
 	var start, size int
 	flush := func() {
 		if len(commands) == 0 {
@@ -75,7 +76,7 @@ func (b *RedisBroker) publishPlainBroadcast(items []BrokerPublication, results [
 	}
 	for i := range items {
 		item := &items[i]
-		message, err := marshalRedisPublication(item.Data, item.Options)
+		message, err := encoder.marshal(item.Data, item.Options, time.Now().UnixMilli())
 		if err != nil {
 			flush()
 			results[i].Err = err
@@ -117,7 +118,7 @@ func (b *RedisBroker) publishMany(items []BrokerPublication, results []BrokerPub
 	routes := make(map[redisPublicationRoute]int)
 	for i, item := range items {
 		shard := b.getShard(item.Channel).shard
-		pub, err := b.prepareRedisPublication(shard, item.Channel, item.Data, item.Options, nil, nil)
+		pub, err := b.prepareRedisPublication(shard, item.Channel, item.Data, item.Options, nil)
 		if err != nil || pub.kind == redisPublishNoop {
 			results[i] = BrokerPublicationResult{Err: err}
 			continue
@@ -200,12 +201,30 @@ func (p redisPublication) pipelineCommand(builder rueidis.Builder, cluster bool)
 	return builder.Eval().Script(source).Numkeys(int64(len(p.keys))).Key(p.keys...).Arg(p.args...).Build()
 }
 
-func marshalRedisPublication(data []byte, opts PublishOptions) (string, error) {
+// redisBroadcastEncoder reuses the wire bytes of a basic publication while
+// consecutive destinations receive the same data and millisecond timestamp.
+// It lives inside one synchronous broadcast run.
+type redisBroadcastEncoder struct {
+	data    []byte
+	millis  int64
+	delta   bool
+	message string
+}
+
+func (e *redisBroadcastEncoder) marshal(data []byte, opts PublishOptions, millis int64) (string, error) {
+	delta := opts.UseDelta && (opts.HistorySize <= 0 || opts.HistoryTTL <= 0)
+	cacheable := e != nil && opts.ClientInfo == nil && len(opts.Tags) == 0 &&
+		opts.Key == "" && !opts.Removed && opts.score == 0 && opts.Offset == 0 &&
+		opts.Epoch == "" && len(opts.PrevData) == 0 && opts.Version == 0
+	if cacheable && e.message != "" && e.millis == millis && e.delta == delta &&
+		len(e.data) == len(data) && (len(data) == 0 || &e.data[0] == &data[0]) {
+		return e.message, nil
+	}
 	protoPub := &protocol.Publication{
 		Data:     data,
 		Info:     infoToProto(opts.ClientInfo),
 		Tags:     opts.Tags,
-		Time:     time.Now().UnixMilli(),
+		Time:     millis,
 		Key:      opts.Key,
 		Removed:  opts.Removed,
 		Score:    opts.score,
@@ -224,17 +243,32 @@ func marshalRedisPublication(data []byte, opts PublishOptions) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return convert.BytesToString(byteMessage), nil
+	message := convert.BytesToString(byteMessage)
+	if cacheable {
+		*e = redisBroadcastEncoder{data: data, millis: millis, delta: delta, message: message}
+	}
+	return message, nil
 }
 
-// historyKeys and historyArgs optionally provide scratch space for a history command.
-func (b *RedisBroker) prepareRedisPublication(shard *RedisShard, ch string, data []byte, opts PublishOptions, historyKeys, historyArgs []string) (redisPublication, error) {
+type redisHistoryScratch struct {
+	keys    [historyKeysPerItem]string
+	args    [historyArgsPerItem]string
+	encoder redisBroadcastEncoder
+}
+
+func (b *RedisBroker) prepareRedisPublication(shard *RedisShard, ch string, data []byte, opts PublishOptions, scratch *redisHistoryScratch) (redisPublication, error) {
 	if shard.isCluster && !b.useShardedPubSub(shard) {
 		if err := checkRedisChannelTag(ch); err != nil {
 			return redisPublication{}, err
 		}
 	}
-	message, err := marshalRedisPublication(data, opts)
+	var encoder *redisBroadcastEncoder
+	var historyKeys, historyArgs []string
+	if scratch != nil {
+		encoder = &scratch.encoder
+		historyKeys, historyArgs = scratch.keys[:0], scratch.args[:0]
+	}
+	message, err := encoder.marshal(data, opts, time.Now().UnixMilli())
 	if err != nil {
 		return redisPublication{}, err
 	}

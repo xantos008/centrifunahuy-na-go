@@ -322,10 +322,14 @@ func (h *Executor) preparePublish(ctx context.Context, cmd *PublishRequest, broa
 
 func publicationResult(channel string, result centrifuge.PublishResult, err error) (*PublishResult, *Error) {
 	if err != nil {
-		log.Error().Err(err).Str("channel", channel).Msg("error publishing data to channel")
-		return nil, toAPIErr(err)
+		return nil, publicationError(channel, err)
 	}
 	return &PublishResult{Offset: result.Offset, Epoch: result.Epoch}, nil
+}
+
+func publicationError(channel string, err error) *Error {
+	log.Error().Err(err).Str("channel", channel).Msg("error publishing data to channel")
+	return toAPIErr(err)
 }
 
 // Publish publishes data into channel.
@@ -355,6 +359,7 @@ func (h *Executor) Broadcast(ctx context.Context, cmd *BroadcastRequest) *Broadc
 	}
 	validation := &broadcastDataValidation{data: data}
 	responses := make([]*PublishResponse, len(cmd.Channels))
+	responseValues := make([]PublishResponse, len(cmd.Channels))
 	items := make([]centrifuge.BrokerPublication, 0, len(cmd.Channels))
 	indexes := make([]int, 0, len(cmd.Channels))
 	request := &PublishRequest{Data: data, SkipHistory: cmd.SkipHistory, Tags: cmd.Tags, IdempotencyKey: cmd.IdempotencyKey,
@@ -362,7 +367,8 @@ func (h *Executor) Broadcast(ctx context.Context, cmd *BroadcastRequest) *Broadc
 	for i, ch := range cmd.Channels {
 		request.Channel = ch
 		item, apiErr := h.preparePublish(ctx, request, validation)
-		responses[i] = &PublishResponse{Error: apiErr}
+		responseValues[i].Error = apiErr
+		responses[i] = &responseValues[i]
 		if apiErr == nil {
 			items, indexes = append(items, item), append(indexes, i)
 		}
@@ -371,9 +377,26 @@ func (h *Executor) Broadcast(ctx context.Context, cmd *BroadcastRequest) *Broadc
 		result, err := h.node.PublishPrepared(items[0])
 		responses[0].Result, responses[0].Error = publicationResult(items[0].Channel, result, err)
 	} else {
-		for i, outcome := range h.node.PublishBroadcast(items) {
+		outcomes := h.node.PublishBroadcast(items)
+		var successCount int
+		for i := range outcomes {
+			if outcomes[i].Err == nil {
+				successCount++
+			}
+		}
+		resultValues := make([]PublishResult, successCount)
+		var nextResult int
+		for i, outcome := range outcomes {
 			resp := responses[indexes[i]]
-			resp.Result, resp.Error = publicationResult(items[i].Channel, outcome.Result, outcome.Err)
+			if outcome.Err != nil {
+				resp.Error = publicationError(items[i].Channel, outcome.Err)
+				continue
+			}
+			result := &resultValues[nextResult]
+			result.Offset = outcome.Result.Offset
+			result.Epoch = outcome.Result.Epoch
+			resp.Result = result
+			nextResult++
 		}
 	}
 	for _, resp := range responses {
