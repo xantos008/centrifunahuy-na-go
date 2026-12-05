@@ -40,7 +40,7 @@ description: Use when reviewing Go code, checking community style, or preparing 
    [go-style-core](../go-idioms-and-style/SKILL.md) on every review, then, for each
    checklist section the diff touches, the owner its rows' arrows name —
    `go-http` for a handler, `go-database` for a query, `go-concurrency` for a
-   goroutine, `go-performance` for a cache, `go-resilience` for a retry,
+   goroutine, `golang-performance` for a cache, `go-resilience` for a retry,
    `go-security` for a handler, an HTTP client, input that reaches a
    query, command, path, or template, or code, HTTP or not, that checks who
    may act or handles secrets, tokens, or personal data. For security findings, read
@@ -136,7 +136,7 @@ description: Use when reviewing Go code, checking community style, or preparing 
 ## Concurrency
 
 - [ ] **Goroutine lifetimes**: Clear when/whether goroutines exit; document if not obvious → [go-concurrency](../go-concurrency/SKILL.md)
-- [ ] **Contexts**: the first parameter, passed through every call that can block or be cancelled; a `ctx` field in a struct (`containedctx`) or a custom Context type is a finding → [go-context](https://github.com/h0rn3t/golang-skills/blob/337727e86a39846695fa2ae09a69ec2b0e562740/skills/go-context/SKILL.md)
+- [ ] **Contexts**: the first parameter, passed through every call that can block or be cancelled; a `ctx` field in a struct (`containedctx`) or a custom Context type is a finding → [golang-context](../golang-context/SKILL.md)
 
 ## Resilience
 
@@ -184,7 +184,7 @@ go test -count=1 -overlay="$m/overlay.json" ./internal/pay/   # which test fails
 
 ## Performance
 
-- [ ] **Cache key and load**: only a measured expensive read-mostly value is cached; the key holds every input, the tenant or caller from `ctx` included; one stated expiry; a failed load is not kept; concurrent misses share one load and the lock is not held across it; growth is bounded → [go-performance](https://github.com/h0rn3t/golang-skills/blob/337727e86a39846695fa2ae09a69ec2b0e562740/skills/go-performance/SKILL.md#caching)
+- [ ] **Cache key and load**: only a measured expensive read-mostly value is cached; the key holds every input, the tenant or caller from `ctx` included; one stated expiry; a failed load is not kept; concurrent misses share one load and the lock is not held across it; growth is bounded → [golang-performance](../golang-performance/SKILL.md#caching)
 
 ## Design
 

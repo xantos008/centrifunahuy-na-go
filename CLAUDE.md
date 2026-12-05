@@ -79,7 +79,7 @@ For concurrency or performance changes, include benchmarks and compare before/af
 
 ## Claude Code skills and MCP setup
 
-The detailed curated catalogue and bootstrap requirements are in `SPEC.md`, section 10.
+The detailed curated catalogue and bootstrap requirements are in `SPEC.md`, section 10. Use the same [Go skill routing as Codex](AGENTS.md) for Go tasks. The [tooling lock](docs/ai/tooling-lock.md#go-development-skills) records which skills are installed locally.
 
 Do not blindly install “all skills” from an untrusted ecosystem. There is no authoritative finite set of all skills, and skills/MCP servers can execute code or receive repository context. Instead:
 1. Inspect `claude --version`, `claude mcp list`, project `.claude/` and user settings without revealing secrets.

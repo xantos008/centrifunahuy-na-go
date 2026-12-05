@@ -70,5 +70,5 @@ through the [shared gate](https://github.com/h0rn3t/golang-skills/blob/337727e86
 
 This reference owns
 declaration form; [go-data-structures](https://github.com/h0rn3t/golang-skills/blob/337727e86a39846695fa2ae09a69ec2b0e562740/skills/go-data-structures/SKILL.md) owns
-collection choice and aliasing, and [go-performance](https://github.com/h0rn3t/golang-skills/blob/337727e86a39846695fa2ae09a69ec2b0e562740/skills/go-performance/SKILL.md)
+collection choice and aliasing, and [golang-performance](../../golang-performance/SKILL.md)
 owns capacity decisions.

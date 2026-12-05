@@ -4,7 +4,7 @@ Use [CLAUDE.md](CLAUDE.md) for repository workflow and [SPEC.md](SPEC.md) for pr
 
 Project skills are maintained in `.claude/skills` and exposed to Codex through `.agents/skills`. Read the relevant skill before changing a wire contract, test infrastructure, or product subsystem.
 
-For Go changes use `go-idioms-and-style` and `go-error-handling` when writing code, `go-concurrency` for shared state and lifetimes, and `go-testing` for regression coverage. Use `go-security` when inputs, permissions or data boundaries change and `go-code-review` for the final review. Follow the module's declared Go version and the existing project quality gates. The six skills and their sources are recorded in [the tooling lock](docs/ai/tooling-lock.md#go-development-skills).
+For Go changes use `go-idioms-and-style` and `go-error-handling` when writing code, `go-concurrency` for shared state and lifetimes, and `go-testing` for regression coverage. Use `go-security` when inputs, permissions or data boundaries change and `go-code-review` for the final review. Follow the module's declared Go version and the existing project quality gates. For request cancellation and deadlines use `golang-context`. Use `golang-benchmark` to measure a workload and `golang-performance` to optimize a bottleneck identified in those measurements. The [tooling lock](docs/ai/tooling-lock.md#go-development-skills) records the project selections and sources.
 
 ## Graphify maintenance
 

@@ -1,6 +1,6 @@
 ---
 name: go-concurrency
-description: Use when writing concurrent Go code with goroutines, channels, mutexes, timers, or tickers; parallelizing work; fixing data races; or protecting shared state. Context cancellation belongs to go-context.
+description: Use when writing concurrent Go code with goroutines, channels, mutexes, timers, or tickers; parallelizing work; fixing data races; or protecting shared state. Context cancellation belongs to golang-context.
 ---
 
 <!-- Adapted by Cedrazeka for project-local skill discovery and references. -->
@@ -125,7 +125,7 @@ library.
 ## Related Skills
 
 - [go-resilience](https://github.com/h0rn3t/golang-skills/blob/337727e86a39846695fa2ae09a69ec2b0e562740/skills/go-resilience/SKILL.md): bulkhead admission, backpressure, rate scope, recovery budgets.
-- [go-context](https://github.com/h0rn3t/golang-skills/blob/337727e86a39846695fa2ae09a69ec2b0e562740/skills/go-context/SKILL.md): deriving contexts, deadlines, cancel causes, request-scoped values.
+- [golang-context](../golang-context/SKILL.md): deriving contexts, deadlines, cancel causes, request-scoped values.
 - [go-error-handling](../go-error-handling/SKILL.md): errors from goroutines, errgroup.
 - [go-defensive](https://github.com/h0rn3t/golang-skills/blob/337727e86a39846695fa2ae09a69ec2b0e562740/skills/go-defensive/SKILL.md): shared state at API boundaries, defer for cleanup.
 - [go-interfaces](https://github.com/h0rn3t/golang-skills/blob/337727e86a39846695fa2ae09a69ec2b0e562740/skills/go-interfaces/SKILL.md): receiver types for types holding sync primitives.
