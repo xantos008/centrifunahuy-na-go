@@ -132,6 +132,10 @@ Set `controller.enabled` with `controller.type` `redis`, `nats` or `postgres` to
 
 A controller outage can interrupt discovery and remote commands while healthy data brokers still deliver publications. The node list can retain peers until their discovery information expires. A data broker outage affects operations on its routes while discovery and commands on a healthy controller continue. Test those paths separately when diagnosing a disruption.
 
+With the PostgreSQL controller, set the optional Cedrazeka extension `controller.postgres.replica_dsn` to a single PostgreSQL connection string for outbox polling. For example, set it to `postgres://standby:5432/realtime?sslmode=verify-full`. Keyword/value DSNs are also supported. The corresponding environment variable is `CEDRAZEKA_CONTROLLER_POSTGRES_REPLICA_DSN` (`CENTRIFUGO_CONTROLLER_POSTGRES_REPLICA_DSN` in compatibility mode). An empty value keeps polling on the primary. Restart the server to apply a change.
+
+The replica uses a dedicated pool with the same `controller.postgres.pool_size` limit as the primary pool (eight connections per pool by default) and the controller's TLS settings. Schema and partition maintenance, startup cursor initialization, writes and LISTEN/NOTIFY stay on the primary. If you set `controller.postgres.notify_dsn`, point it at a direct connection to the primary for LISTEN. Allow for replay lag and provision the same controller tables and search path on the standby. A lagging standby delays delivery. An unavailable standby interrupts polling until it recovers or the server restarts with a different configuration. [Routing and compatibility decision](../architecture/adr/0024-undocumented-pro-scope.md)
+
 ## PostgreSQL read replicas and broker fan-out
 
 The default and named PostgreSQL stream and map brokers accept the following options inside their `postgres` object.

@@ -46,7 +46,7 @@ Record which connection and channel counts the test host sustains. SPEC stages l
 
 ## Open questions
 
-- **PRO-OQ-03 / PRO-40.02.** The PRO v6.8.0 release notes mention PostgreSQL controller replica reads, but the linked public configuration section is missing. Verify the public v6.10.3 contract before adding a key. If the details remain undocumented, record the scope decision under ADR-0024 and keep the inherited controller behavior covered.
+- **PRO-OQ-03 / PRO-40.02.** Cedrazeka uses `controller.postgres.replica_dsn` for standby polling. PRO v6.8.0 documents the behavior. Its configuration spelling is unverified at the pinned baseline. See the [7.4 addendum](#controller-read-replica-configuration-addendum).
 - **PRO-OQ-06 and PRO-OQ-07 / PRO-23.01–03.** Confirm the debounce field, compaction negotiation and JSON/protobuf representation, and the delta representation and full-payload fallback against the pinned public protocol and SDK. Record which transports and SDK versions have evidence.
 - **PRO-OQ-08 and PRO-OQ-20 / PRO-34.** The inventory records ambiguous runtime settings. Verify existing OSS WebSocket buffer settings before attributing them to Phase 7, and retain the documented scope for the queue options.
 - Confirm each eligible PostgreSQL replica read, lag or outage fallback, and metric dimension with pinned public sources. Record the dependencies of PRO-41 that require Phase 8 storage consumers. Resolve any documented configuration tension between unbounded sentinels and mandatory resource limits before accepting the affected path.
@@ -261,3 +261,11 @@ All 42 applicable `p` compatibility scenarios passed in both differential and go
 The routing/configuration fuzzer executed 255,668 cases in 30 seconds. Project lint, changed-line lint with integration tags, license and vulnerability checks passed. An unrestricted integration-tagged app lint run also reported two pre-existing unchecked channel receives in `internal/app/watch_config_test.go`. The real PostgreSQL race suite covered all inherited outbox, stream and map package tests. Mounted telemetry tests checked all eight pool families over Prometheus and OTLP in both product naming modes.
 
 Step 7.4 passed local acceptance on 2026-12-05. NATS fan-out also passed with replica polling and primary-side lock ownership combined. After Redis rejected a forward, the shard checkpoint stayed behind the affected row and the worker delivered it when relay access returned. The pinned library inventory matched all 1,531 baseline results byte for byte, with 1,526 passes and five expected skips. [Library baseline](../testing/baseline-library-tests.md)
+
+### Controller read replica configuration addendum
+
+The Cedrazeka extension `controller.postgres.replica_dsn` configures one optional poll pool with the controller's TLS settings and connection limit. An empty value keeps primary polling. Reloads that change the DSN require a restart. URL and keyword/value DSNs are redacted in the config viewer and validation errors. The Centrifugo PRO key remains open under PRO-OQ-03. [Operator settings](../operations/engines.md#independent-controller) · [Configuration decision](../architecture/adr/0024-undocumented-pro-scope.md)
+
+The mounted Docker fixture exercises a targeted survey between two nodes and observes primary writes, primary LISTEN/NOTIFY and standby polling. Pausing standby WAL replay delays delivery until replay resumes. The test also checks that stopping the receiving node closes the replica pool. [Mounted standby test](../../internal/app/controller_postgres_integration_test.go)
+
+The controller configuration and pool unit tests passed. The mounted primary/standby test passed under the race detector. The named-engine configuration fuzzer completed 414,775 executions in 30 seconds.

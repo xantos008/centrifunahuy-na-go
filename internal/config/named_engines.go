@@ -142,6 +142,11 @@ func (c *Config) validateController() error {
 		if strings.TrimSpace(c.Controller.Postgres.DSN) == "" {
 			return fmt.Errorf("controller.postgres.dsn is required")
 		}
+		if dsn := c.Controller.Postgres.ReplicaDSN; dsn != "" {
+			if _, err := configtypes.ParsePostgresControllerReplicaDSN(dsn); err != nil {
+				return err
+			}
+		}
 	default:
 		return fmt.Errorf("unknown controller type: %s", c.Controller.Type)
 	}

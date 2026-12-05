@@ -11,6 +11,7 @@ import (
 	"github.com/xantos008/centrifunahuy-na-go/internal/natsbroker"
 
 	"github.com/centrifugal/centrifuge"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/rs/zerolog/log"
 )
 
@@ -74,7 +75,7 @@ func (c *redisController) Close(ctx context.Context) error {
 }
 
 func newConfiguredPostgresController(node *centrifuge.Node, cfg configtypes.PostgresController) (*PostgresController, error) {
-	controller, err := NewPostgresController(node, PostgresControllerConfig{
+	conf := PostgresControllerConfig{
 		DSN:                      cfg.DSN,
 		TLS:                      cfg.TLS,
 		PoolSize:                 cfg.PoolSize,
@@ -87,8 +88,20 @@ func newConfiguredPostgresController(node *centrifuge.Node, cfg configtypes.Post
 		PartitionLookaheadDays:   cfg.PartitionLookaheadDays,
 		PartitionCleanupInterval: cfg.PartitionCleanupInterval.ToDuration(),
 		BatchSize:                cfg.BatchSize,
-	})
+	}
+	if cfg.ReplicaDSN != "" {
+		conf.setDefaults()
+		pool, err := newPostgresControllerReplicaPool(cfg.ReplicaDSN, conf)
+		if err != nil {
+			return nil, err
+		}
+		conf.ReadPool = pool
+	}
+	controller, err := NewPostgresController(node, conf)
 	if err != nil {
+		if conf.ReadPool != nil {
+			conf.ReadPool.Close()
+		}
 		return nil, fmt.Errorf("error initializing Postgres controller: %w", err)
 	}
 	if !cfg.SkipSchemaInit {
@@ -98,4 +111,34 @@ func newConfiguredPostgresController(node *centrifuge.Node, cfg configtypes.Post
 		}
 	}
 	return controller, nil
+}
+
+func newPostgresControllerReplicaPool(dsn string, conf PostgresControllerConfig) (*pgxpool.Pool, error) {
+	poolConfig, err := configtypes.ParsePostgresControllerReplicaDSN(dsn)
+	if err != nil {
+		return nil, err
+	}
+	poolConfig.MaxConns = int32(conf.PoolSize)
+	if conf.TLS.Enabled {
+		tlsConfig, err := conf.TLS.ToGoTLSConfig("postgres-controller")
+		if err != nil {
+			return nil, fmt.Errorf("postgres controller: replica TLS config: %w", err)
+		}
+		conn := poolConfig.ConnConfig
+		conn.TLSConfig = tlsConfig.Clone()
+		if conn.TLSConfig.ServerName == "" {
+			conn.TLSConfig.ServerName = conn.Host
+		}
+		for _, fallback := range conn.Fallbacks {
+			fallback.TLSConfig = tlsConfig.Clone()
+			if fallback.TLSConfig.ServerName == "" {
+				fallback.TLSConfig.ServerName = fallback.Host
+			}
+		}
+	}
+	pool, err := pgxpool.NewWithConfig(context.Background(), poolConfig)
+	if err != nil {
+		return nil, fmt.Errorf("error creating postgres controller replica pool: %w", err)
+	}
+	return pool, nil
 }

@@ -37,6 +37,17 @@ func TestNamedEngineReload(t *testing.T) {
 	require.Same(t, broker, current)
 }
 
+func TestPostgresControllerReplicaReload(t *testing.T) {
+	const cfg = `{"controller":{"enabled":true,"type":"postgres","postgres":{
+		"dsn":"postgres://primary/control","replica_dsn":%q,"skip_schema_init":true
+	}}}`
+	a, err := newTestApp(t, fmt.Sprintf(cfg, ""))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(a.configFile, fmt.Appendf(nil, cfg, "postgres://replica/control"), 0o600))
+	require.ErrorContains(t, a.reloadFromFile(), "controller configuration changed and requires a restart")
+	require.Empty(t, a.container.ConfigRef().Controller.Postgres.ReplicaDSN)
+}
+
 func TestNamedBrokerStartupFailureReleasesResources(t *testing.T) {
 	defer goleak.VerifyNone(t, leakOptions()...)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")

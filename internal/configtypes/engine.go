@@ -2,6 +2,13 @@
 
 package configtypes
 
+import (
+	"errors"
+	"strings"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
 type Engine struct {
 	// Type of broker to use. Can be `memory` or `redis` at this point.
 	Type string `mapstructure:"type" default:"memory" json:"type" envconfig:"type" yaml:"type" toml:"type" expose:"full" doc:"Engine type used for broker and presence manager. Can be <<memory>> or <<redis>>."`
@@ -251,6 +258,8 @@ type PostgresController struct {
 	// DSN is the primary PostgreSQL connection string.
 	// Example: "postgres://user:pass@localhost:5432/dbname?sslmode=disable".
 	DSN string `mapstructure:"dsn" json:"dsn" envconfig:"dsn" yaml:"dsn" toml:"dsn" expose:"url" doc:"Primary PostgreSQL connection string, e.g. <<postgres://user:pass@localhost:5432/dbname?sslmode=disable>>."`
+	// ReplicaDSN optionally routes polling to a PostgreSQL read replica.
+	ReplicaDSN string `mapstructure:"replica_dsn" json:"replica_dsn" envconfig:"replica_dsn" yaml:"replica_dsn" toml:"replica_dsn" doc:"Cedrazeka extension. Optional PostgreSQL replica connection string for controller outbox polling. Empty uses the primary. Changes require a restart."`
 	// TLS is an optional TLS configuration for all PostgreSQL connections.
 	TLS TLSConfig `mapstructure:"tls" json:"tls" envconfig:"tls" yaml:"tls" toml:"tls" doc:"Optional TLS configuration applied to all PostgreSQL connections."`
 	// PoolSize sets the maximum number of connections in the pool. Default: 8.
@@ -281,4 +290,14 @@ type PostgresController struct {
 	// SkipSchemaInit disables automatic schema initialization on startup.
 	// When true, the schema must be managed externally (e.g. via migrations).
 	SkipSchemaInit bool `mapstructure:"skip_schema_init" json:"skip_schema_init" envconfig:"skip_schema_init" yaml:"skip_schema_init" toml:"skip_schema_init" doc:"Disable automatic schema initialization on startup. When enabled, you must manage the schema externally (e.g. via migrations)."`
+}
+
+// ParsePostgresControllerReplicaDSN reports invalid settings without echoing credentials.
+func ParsePostgresControllerReplicaDSN(dsn string) (*pgxpool.Config, error) {
+	if strings.TrimSpace(dsn) != "" {
+		if cfg, err := pgxpool.ParseConfig(dsn); err == nil {
+			return cfg, nil
+		}
+	}
+	return nil, errors.New("controller.postgres.replica_dsn is invalid")
 }
