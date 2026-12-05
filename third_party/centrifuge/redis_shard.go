@@ -35,6 +35,9 @@ const (
 	// Sentinel connection at the same moment the master dies and Redis PUB/SUB
 	// does not replay the missed message.
 	sentinelTopologyRefreshInterval = 5 * time.Second
+	// A replacement replica can change without moving any primary slots.
+	// Replica clients refresh periodically so they also discover this change.
+	clusterReplicaTopologyRefreshInterval = 5 * time.Second
 )
 
 type RedisShard struct {
@@ -65,8 +68,8 @@ type fromAddressOptions struct {
 	ReplicaClientEnabled bool
 }
 
-func optionsFromAddress(address string, options rueidis.ClientOption) (fromAddressOptions, error) {
-	result := fromAddressOptions{ClientOption: options}
+func optionsFromAddress(address string, options rueidis.ClientOption, replicaClientEnabled bool) (fromAddressOptions, error) {
+	result := fromAddressOptions{ClientOption: options, ReplicaClientEnabled: replicaClientEnabled}
 
 	hasKnownURLPrefix := false
 	for _, prefix := range knownRedisURLPrefixes {
@@ -233,6 +236,7 @@ func NewRedisShard(_ *Node, conf RedisShardConfig) (*RedisShard, error) {
 		DisableCache:     true,
 		AlwaysPipelining: true,
 		AlwaysRESP2:      conf.ForceRESP2,
+		BlockingPoolSize: conf.BlockingPoolSize,
 		MaxFlushDelay:    100 * time.Microsecond,
 		// Centrifuge issues Redis commands without per-request context
 		// deadlines and relies on IOTimeout to bound every call. rueidis
@@ -293,7 +297,7 @@ func NewRedisShard(_ *Node, conf RedisShardConfig) (*RedisShard, error) {
 		options.InitAddress = conf.ClusterAddresses
 	} else {
 		var err error
-		addressOpts, err := optionsFromAddress(conf.Address, options)
+		addressOpts, err := optionsFromAddress(conf.Address, options, replicaClientEnabled)
 		if err != nil {
 			return nil, fmt.Errorf("error processing Redis address: %v", err)
 		}
@@ -312,7 +316,8 @@ func NewRedisShard(_ *Node, conf RedisShardConfig) (*RedisShard, error) {
 	if err != nil {
 		return nil, fmt.Errorf("error creating Redis client: %v", err)
 	}
-	if client.Mode() == rueidis.ClientModeCluster {
+	mode := client.Mode()
+	if mode == rueidis.ClientModeCluster {
 		// Cluster mode is not explicitly set but client is a cluster client – thus set isCluster to true.
 		// This scenario covered with tests for our main integrations: see TestNewRedisShard.
 		// Centrifuge need to know that it's working with Redis Cluster to construct proper keys.
@@ -330,12 +335,17 @@ func NewRedisShard(_ *Node, conf RedisShardConfig) (*RedisShard, error) {
 	shard.client = client
 
 	if replicaClientEnabled {
-		if !isCluster && !isSentinel {
+		if mode != rueidis.ClientModeCluster && mode != rueidis.ClientModeSentinel {
+			client.Close()
 			return nil, errors.New("replica client may be enabled only in cluster and sentinel mode")
 		}
 		options.ReplicaOnly = true
+		if mode == rueidis.ClientModeCluster {
+			options.ClusterOption.ShardsRefreshInterval = clusterReplicaTopologyRefreshInterval
+		}
 		replicaClient, err := rueidis.NewClient(options)
 		if err != nil {
+			client.Close()
 			return nil, fmt.Errorf("error creating Redis replica client: %w", err)
 		}
 		shard.replicaClient = replicaClient
@@ -412,6 +422,11 @@ type RedisShardConfig struct {
 	// be initialized with the same options as the main client but with ReplicaOnly option
 	// set to true.
 	ReplicaClientEnabled bool
+
+	// BlockingPoolSize bounds each Redis node's dedicated connection pool.
+	// Leave at zero for rueidis' default. A broker using one dedicated
+	// sharded PUB/SUB connection per partition may need a larger pool.
+	BlockingPoolSize int
 
 	// AuthCredentialsFn is an optional function to dynamically provide auth credentials.
 	// When set, it is called by the Redis client to obtain credentials for each new connection,

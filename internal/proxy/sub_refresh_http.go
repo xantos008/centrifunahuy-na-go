@@ -19,13 +19,13 @@ var _ SubRefreshProxy = (*HTTPSubRefreshProxy)(nil)
 
 // NewHTTPSubRefreshProxy ...
 func NewHTTPSubRefreshProxy(p Config) (*HTTPSubRefreshProxy, error) {
-	httpClient, err := proxyHTTPClient(p, "sub_refresh_proxy")
+	caller, err := newProxyHTTPCaller(p, "sub_refresh_proxy")
 	if err != nil {
 		return nil, fmt.Errorf("error creating HTTP client: %w", err)
 	}
 	return &HTTPSubRefreshProxy{
 		config:     p,
-		httpCaller: NewHTTPCaller(httpClient),
+		httpCaller: caller,
 	}, nil
 }
 

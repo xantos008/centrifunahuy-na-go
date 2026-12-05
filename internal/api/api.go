@@ -12,7 +12,6 @@ import (
 	. "github.com/xantos008/centrifunahuy-na-go/internal/apiproto"
 	"github.com/xantos008/centrifunahuy-na-go/internal/brand"
 	"github.com/xantos008/centrifunahuy-na-go/internal/config"
-	"github.com/xantos008/centrifunahuy-na-go/internal/configtypes"
 	"github.com/xantos008/centrifunahuy-na-go/internal/metrics"
 	"github.com/xantos008/centrifunahuy-na-go/internal/pro/labels"
 	"github.com/xantos008/centrifunahuy-na-go/internal/pro/processstats"
@@ -209,232 +208,180 @@ func (h *Executor) Batch(ctx context.Context, req *BatchRequest) *BatchResponse 
 	}
 
 	var wg sync.WaitGroup
-	for i, cmd := range req.Commands {
+	for i := 0; i < len(req.Commands); {
+		cmd := req.Commands[i]
 		replies[i] = new(Reply)
+		if cmd != nil && cmd.Publish != nil {
+			// Complete this run before launching later commands. In parallel mode
+			// an earlier independent command may still be running.
+			end := i + 1
+			for end < len(req.Commands) && req.Commands[end] != nil && req.Commands[end].Publish != nil {
+				replies[end] = new(Reply)
+				end++
+			}
+			h.publishCommands(ctx, req.Commands[i:end], replies[i:end])
+			i = end
+			continue
+		}
 		if !req.Parallel {
 			h.processCmd(ctx, cmd, i, replies)
 		} else {
 			sem <- struct{}{}
 			wg.Add(1)
-			go func(i int, cmd *Command) {
-				defer func() { <-sem }()
+			go func(index int) {
 				defer wg.Done()
-				h.processCmd(ctx, cmd, i, replies)
-			}(i, cmd)
+				defer func() { <-sem }()
+				h.processCmd(ctx, cmd, index, replies)
+			}(i)
 		}
+		i++
 	}
 	wg.Wait()
-
 	return &BatchResponse{Replies: replies}
+}
+
+func (h *Executor) publishCommands(ctx context.Context, cmds []*Command, replies []*Reply) {
+	started := time.Now()
+	items := make([]centrifuge.BrokerPublication, 0, len(cmds))
+	indexes := make([]int, 0, len(cmds))
+	for i, cmd := range cmds {
+		item, apiErr := h.preparePublish(ctx, cmd.Publish, nil)
+		if apiErr != nil {
+			replies[i].Error = apiErr
+			continue
+		}
+		items, indexes = append(items, item), append(indexes, i)
+	}
+	for i, outcome := range h.node.PublishMany(items) {
+		reply := replies[indexes[i]]
+		reply.Publish, reply.Error = publicationResult(items[i].Channel, outcome.Result, outcome.Err)
+	}
+	for _, reply := range replies {
+		metrics.ObserveAPICommand(started, h.config.Protocol, "publish")
+		if reply.Error != nil {
+			metrics.IncAPIError(h.config.Protocol, "publish", reply.Error.Code)
+		}
+	}
+}
+
+func decodePublicationData(data []byte, b64 string) ([]byte, error) {
+	if b64 != "" {
+		return base64.StdEncoding.DecodeString(b64)
+	}
+	return data, nil
+}
+
+func (h *Executor) preparePublish(ctx context.Context, cmd *PublishRequest, broadcast *broadcastDataValidation) (centrifuge.BrokerPublication, *Error) {
+	var item centrifuge.BrokerPublication
+	ch := cmd.Channel
+	if broadcast == nil && h.config.UseOpenTelemetry {
+		trace.SpanFromContext(ctx).SetAttributes(attribute.String(brand.Ident()+".channel", ch))
+	}
+	if ch == "" {
+		log.Error().Msg("channel required for publication")
+		return item, ErrorBadRequest
+	}
+	data := cmd.Data
+	if broadcast == nil {
+		var err error
+		data, err = decodePublicationData(data, cmd.B64Data)
+		if err != nil {
+			return item, ErrorBadRequest
+		}
+	}
+	opts, found, err := h.cfgContainer.ChannelOptionsRef(ch)
+	if err != nil {
+		return item, ErrorInternal
+	}
+	if !found {
+		return item, ErrorUnknownChannel
+	}
+	if broadcast != nil {
+		err = broadcast.validate(opts.PublicationDataFormat)
+	} else {
+		if opts.SubscriptionType != "" && opts.SubscriptionType != "stream" {
+			log.Warn().Str("channel", ch).Str("subscription_type", opts.SubscriptionType).Msg("publish called on non-stream namespace")
+			return item, ErrorBadRequest
+		}
+		err = config.ValidatePublicationData(data, opts.PublicationDataFormat)
+	}
+	if err != nil {
+		log.Error().Err(err).Str("channel", ch).Msg("invalid publication data")
+		return item, ErrorBadRequest
+	}
+	item = centrifuge.BrokerPublication{Channel: ch, Data: data, Options: centrifuge.PublishOptions{
+		HistoryMetaTTL: opts.HistoryMetaTTL.ToDuration(), Tags: cmd.Tags,
+		IdempotencyKey: cmd.IdempotencyKey, UseDelta: cmd.Delta || opts.DeltaPublish,
+		Version: cmd.Version, VersionEpoch: cmd.VersionEpoch,
+	}}
+	if !cmd.SkipHistory {
+		item.Options.HistorySize, item.Options.HistoryTTL = opts.HistorySize, opts.HistoryTTL.ToDuration()
+	}
+	return item, nil
+}
+
+func publicationResult(channel string, result centrifuge.PublishResult, err error) (*PublishResult, *Error) {
+	if err != nil {
+		log.Error().Err(err).Str("channel", channel).Msg("error publishing data to channel")
+		return nil, toAPIErr(err)
+	}
+	return &PublishResult{Offset: result.Offset, Epoch: result.Epoch}, nil
 }
 
 // Publish publishes data into channel.
 func (h *Executor) Publish(ctx context.Context, cmd *PublishRequest) *PublishResponse {
 	defer metrics.ObserveAPICommand(time.Now(), h.config.Protocol, "publish")
-
-	ch := cmd.Channel
-
-	if h.config.UseOpenTelemetry {
-		span := trace.SpanFromContext(ctx)
-		span.SetAttributes(attribute.String(brand.Ident()+".channel", ch))
+	item, apiErr := h.preparePublish(ctx, cmd, nil)
+	if apiErr != nil {
+		return &PublishResponse{Error: apiErr}
 	}
-
-	resp := &PublishResponse{}
-
-	if ch == "" {
-		log.Error().Err(errors.New("channel required for publish")).Msg("bad publish request")
-		resp.Error = ErrorBadRequest
-		return resp
-	}
-
-	var data []byte
-	if cmd.B64Data != "" {
-		byteInfo, err := base64.StdEncoding.DecodeString(cmd.B64Data)
-		if err != nil {
-			resp.Error = ErrorBadRequest
-			return resp
-		}
-		data = byteInfo
-	} else {
-		data = cmd.Data
-	}
-
-	_, _, chOpts, found, err := h.cfgContainer.ChannelOptions(ch)
-	if err != nil {
-		resp.Error = ErrorInternal
-		return resp
-	}
-	if !found {
-		resp.Error = ErrorUnknownChannel
-		return resp
-	}
-	// Stream-only API. Map channels must use map_publish; shared poll channels
-	// must use shared_poll_publish. Empty subscription_type defaults to stream.
-	switch chOpts.SubscriptionType {
-	case "", "stream":
-		// ok
-	default:
-		log.Warn().Str("channel", ch).Str("subscription_type", chOpts.SubscriptionType).Msg("publish called on non-stream namespace")
-		resp.Error = ErrorBadRequest
-		return resp
-	}
-
-	// Data format validation
-	if err := config.ValidatePublicationData(data, chOpts.PublicationDataFormat); err != nil {
-		log.Error().Err(err).Str("channel", ch).Msg("bad publish request")
-		resp.Error = ErrorBadRequest
-		return resp
-	}
-
-	historySize := chOpts.HistorySize
-	historyTTL := chOpts.HistoryTTL
-	historyMetaTTL := chOpts.HistoryMetaTTL
-	if cmd.SkipHistory {
-		historySize = 0
-		historyTTL = configtypes.Duration(0)
-	}
-
-	delta := cmd.Delta
-	if chOpts.DeltaPublish {
-		delta = true
-	}
-
-	result, err := h.node.Publish(
-		cmd.Channel, data,
-		centrifuge.WithHistory(historySize, historyTTL.ToDuration(), historyMetaTTL.ToDuration()),
-		centrifuge.WithTags(cmd.GetTags()),
-		centrifuge.WithIdempotencyKey(cmd.GetIdempotencyKey()),
-		centrifuge.WithDelta(delta),
-		centrifuge.WithVersion(cmd.Version, cmd.VersionEpoch),
-	)
-	if err != nil {
-		log.Error().Err(err).Str("channel", cmd.Channel).Msg("error publishing data to channel")
-		resp.Error = toAPIErr(err)
-		return resp
-	}
-	resp.Result = &PublishResult{
-		Offset: result.StreamPosition.Offset,
-		Epoch:  result.StreamPosition.Epoch,
-	}
-	return resp
+	result, err := h.node.PublishPrepared(item)
+	value, apiErr := publicationResult(item.Channel, result, err)
+	return &PublishResponse{Result: value, Error: apiErr}
 }
-
-const broadcastRequestMaxConcurrency = 1024
 
 // Broadcast publishes the same data into many channels.
 func (h *Executor) Broadcast(ctx context.Context, cmd *BroadcastRequest) *BroadcastResponse {
 	defer metrics.ObserveAPICommand(time.Now(), h.config.Protocol, "broadcast")
-
-	resp := &BroadcastResponse{}
-
-	channels := cmd.Channels
-
 	if h.config.UseOpenTelemetry {
-		span := trace.SpanFromContext(ctx)
-		span.SetAttributes(attribute.Int(brand.Ident()+".num_channels", len(channels)))
+		trace.SpanFromContext(ctx).SetAttributes(attribute.Int(brand.Ident()+".num_channels", len(cmd.Channels)))
 	}
-
-	if len(channels) == 0 {
-		log.Error().Err(errors.New("channels required for broadcast")).Msg("bad broadcast request")
-		resp.Error = ErrorBadRequest
-		return resp
+	if len(cmd.Channels) == 0 {
+		return &BroadcastResponse{Error: ErrorBadRequest}
 	}
-
-	var data []byte
-	if cmd.B64Data != "" {
-		byteInfo, err := base64.StdEncoding.DecodeString(cmd.B64Data)
-		if err != nil {
-			resp.Error = ErrorBadRequest
-			return resp
-		}
-		data = byteInfo
-	} else {
-		data = cmd.Data
+	data, err := decodePublicationData(cmd.Data, cmd.B64Data)
+	if err != nil {
+		return &BroadcastResponse{Error: ErrorBadRequest}
 	}
-
-	sem := make(chan struct{}, broadcastRequestMaxConcurrency)
-
-	responses := make([]*PublishResponse, len(channels))
 	validation := &broadcastDataValidation{data: data}
-	var wg sync.WaitGroup
-	wg.Add(len(channels))
-	for i, ch := range channels {
-		sem <- struct{}{}
-		go func(i int, ch string) {
-			defer func() { <-sem }()
-			defer wg.Done()
-			if ch == "" {
-				respError := ErrorBadRequest
-				metrics.IncAPIError(h.config.Protocol, "broadcast_publish", respError.Code)
-				log.Error().Err(errors.New("channel can not be blank in broadcast")).Msg("bad broadcast request")
-				responses[i] = &PublishResponse{Error: respError}
-				return
-			}
-
-			_, _, chOpts, found, err := h.cfgContainer.ChannelOptions(ch)
-			if err != nil {
-				respError := ErrorInternal
-				metrics.IncAPIError(h.config.Protocol, "broadcast_publish", respError.Code)
-				log.Error().Err(err).Str("channel", ch).Msg("error getting options for channel")
-				responses[i] = &PublishResponse{Error: respError}
-				return
-			}
-			if !found {
-				respError := ErrorUnknownChannel
-				metrics.IncAPIError(h.config.Protocol, "broadcast_publish", respError.Code)
-				log.Error().Err(errors.New("channel not found")).Str("channel", ch).Msg("error getting options for channel")
-				responses[i] = &PublishResponse{Error: respError}
-				return
-			}
-
-			// Data format validation
-			if err := validation.validate(chOpts.PublicationDataFormat); err != nil {
-				respError := ErrorBadRequest
-				metrics.IncAPIError(h.config.Protocol, "broadcast_publish", respError.Code)
-				log.Error().Err(err).Str("channel", ch).Msg("bad broadcast request")
-				responses[i] = &PublishResponse{Error: respError}
-				return
-			}
-
-			historySize := chOpts.HistorySize
-			historyTTL := chOpts.HistoryTTL
-			historyMetaTTL := chOpts.HistoryMetaTTL
-			if cmd.SkipHistory {
-				historySize = 0
-				historyTTL = configtypes.Duration(0)
-			}
-
-			delta := cmd.Delta
-			if chOpts.DeltaPublish {
-				delta = true
-			}
-
-			result, err := h.node.Publish(
-				ch, data,
-				centrifuge.WithHistory(historySize, historyTTL.ToDuration(), historyMetaTTL.ToDuration()),
-				centrifuge.WithTags(cmd.GetTags()),
-				centrifuge.WithIdempotencyKey(cmd.GetIdempotencyKey()),
-				centrifuge.WithDelta(delta),
-				centrifuge.WithVersion(cmd.Version, cmd.VersionEpoch),
-			)
-			resp := &PublishResponse{}
-			if err == nil {
-				resp.Result = &PublishResult{
-					Offset: result.StreamPosition.Offset,
-					Epoch:  result.StreamPosition.Epoch,
-				}
-			} else {
-				respError := toAPIErr(err)
-				metrics.IncAPIError(h.config.Protocol, "broadcast_publish", respError.Code)
-				log.Error().Err(err).Str("channel", ch).Msg("error publishing data to channel during broadcast")
-				resp.Error = respError
-			}
-			responses[i] = resp
-		}(i, ch)
+	responses := make([]*PublishResponse, len(cmd.Channels))
+	items := make([]centrifuge.BrokerPublication, 0, len(cmd.Channels))
+	indexes := make([]int, 0, len(cmd.Channels))
+	request := &PublishRequest{Data: data, SkipHistory: cmd.SkipHistory, Tags: cmd.Tags, IdempotencyKey: cmd.IdempotencyKey,
+		Delta: cmd.Delta, Version: cmd.Version, VersionEpoch: cmd.VersionEpoch}
+	for i, ch := range cmd.Channels {
+		request.Channel = ch
+		item, apiErr := h.preparePublish(ctx, request, validation)
+		responses[i] = &PublishResponse{Error: apiErr}
+		if apiErr == nil {
+			items, indexes = append(items, item), append(indexes, i)
+		}
 	}
-	wg.Wait()
-	resp.Result = &BroadcastResult{Responses: responses}
-	return resp
+	if len(cmd.Channels) == 1 && len(items) == 1 {
+		result, err := h.node.PublishPrepared(items[0])
+		responses[0].Result, responses[0].Error = publicationResult(items[0].Channel, result, err)
+	} else {
+		for i, outcome := range h.node.PublishMany(items) {
+			resp := responses[indexes[i]]
+			resp.Result, resp.Error = publicationResult(items[i].Channel, outcome.Result, outcome.Err)
+		}
+	}
+	for _, resp := range responses {
+		if resp.Error != nil {
+			metrics.IncAPIError(h.config.Protocol, "broadcast_publish", resp.Error.Code)
+		}
+	}
+	return &BroadcastResponse{Result: &BroadcastResult{Responses: responses}}
 }
 
 // Subscribe subscribes user to a channel and sends subscribe

@@ -53,11 +53,13 @@ func NameForEnv(input string) string {
 // ChannelOptions represent channel specific configuration for namespace
 // or global channel options if set on top level of configuration.
 type ChannelOptions struct {
-	PresenceCEL  string `mapstructure:"presence_cel" json:"presence_cel" envconfig:"presence_cel" yaml:"presence_cel" toml:"presence_cel" doc:"Additional CEL permission for presence requests. A true boolean result grants access after other checks."`
-	HistoryCEL   string `mapstructure:"history_cel" json:"history_cel" envconfig:"history_cel" yaml:"history_cel" toml:"history_cel" doc:"Additional CEL permission for history requests. A true boolean result grants access after other checks."`
-	PublishCEL   string `mapstructure:"publish_cel" json:"publish_cel" envconfig:"publish_cel" yaml:"publish_cel" toml:"publish_cel" doc:"Additional CEL permission for publish requests. A true boolean result grants access after other checks."`
-	SubscribeCEL string `mapstructure:"subscribe_cel" json:"subscribe_cel" envconfig:"subscribe_cel" yaml:"subscribe_cel" toml:"subscribe_cel" doc:"Additional CEL permission for subscribe requests. A true boolean result grants access after other checks."`
-	Pattern      string `mapstructure:"pattern" json:"pattern" envconfig:"pattern" yaml:"pattern" toml:"pattern" expose:"full" doc:"Slash-prefixed pattern selecting this namespace when channel.patterns is enabled."`
+	BrokerName          string `mapstructure:"broker_name" json:"broker_name" envconfig:"broker_name" yaml:"broker_name" toml:"broker_name" expose:"full" doc:"Selects an enabled entry in brokers. Empty uses the default broker."`
+	PresenceManagerName string `mapstructure:"presence_manager_name" json:"presence_manager_name" envconfig:"presence_manager_name" yaml:"presence_manager_name" toml:"presence_manager_name" expose:"full" doc:"Selects an enabled entry in presence_managers. Empty uses the default presence manager."`
+	PresenceCEL         string `mapstructure:"presence_cel" json:"presence_cel" envconfig:"presence_cel" yaml:"presence_cel" toml:"presence_cel" doc:"Additional CEL permission for presence requests. A true boolean result grants access after other checks."`
+	HistoryCEL          string `mapstructure:"history_cel" json:"history_cel" envconfig:"history_cel" yaml:"history_cel" toml:"history_cel" doc:"Additional CEL permission for history requests. A true boolean result grants access after other checks."`
+	PublishCEL          string `mapstructure:"publish_cel" json:"publish_cel" envconfig:"publish_cel" yaml:"publish_cel" toml:"publish_cel" doc:"Additional CEL permission for publish requests. A true boolean result grants access after other checks."`
+	SubscribeCEL        string `mapstructure:"subscribe_cel" json:"subscribe_cel" envconfig:"subscribe_cel" yaml:"subscribe_cel" toml:"subscribe_cel" doc:"Additional CEL permission for subscribe requests. A true boolean result grants access after other checks."`
+	Pattern             string `mapstructure:"pattern" json:"pattern" envconfig:"pattern" yaml:"pattern" toml:"pattern" expose:"full" doc:"Slash-prefixed pattern selecting this namespace when channel.patterns is enabled."`
 	// Presence turns on presence information for channel. Presence has
 	// information about all clients currently subscribed to a channel.
 	Presence          bool `mapstructure:"presence" json:"presence" envconfig:"presence" yaml:"presence" toml:"presence" doc:"Enables presence information for channels in this namespace — the set of clients currently subscribed. Adds storage and CPU overhead, so avoid on channels with very many subscribers."`
@@ -96,6 +98,9 @@ type ChannelOptions struct {
 	// grows it's important to remove history for inactive channels.
 	HistoryTTL Duration `mapstructure:"history_ttl" json:"history_ttl" envconfig:"history_ttl" yaml:"history_ttl" toml:"history_ttl" doc:"How long messages are retained in channel history, e.g. <<300s>>. Keep it bounded so history for inactive channels is freed."`
 
+	// ClientPublishDebounceInterval is advertised to supporting clients when they subscribe.
+	ClientPublishDebounceInterval Duration `mapstructure:"client_publish_debounce_interval" json:"client_publish_debounce_interval" envconfig:"client_publish_debounce_interval" yaml:"client_publish_debounce_interval" toml:"client_publish_debounce_interval" doc:"Advertises a client-side publish debounce interval for stream and map subscriptions, e.g. <<50ms>>. Use whole milliseconds, up to 2147483647ms. Zero disables it."`
+
 	// HistoryMetaTTL is a time to live for history stream meta information. Must be
 	// much larger than HistoryTTL in common scenario. If zero, then we use global value
 	// set over default_history_meta_ttl on configuration top level.
@@ -119,6 +124,12 @@ type ChannelOptions struct {
 
 	// AllowPositioning allows positioning when client asks about it.
 	AllowPositioning bool `mapstructure:"allow_positioning" json:"allow_positioning" envconfig:"allow_positioning" yaml:"allow_positioning" toml:"allow_positioning" doc:"Allows clients to enable positioning on their own when subscribing. Requires reasonable history_size and history_ttl."`
+	// SharedPositionSync coalesces periodic stream position checks for a channel.
+	SharedPositionSync bool `mapstructure:"shared_position_sync" json:"shared_position_sync" envconfig:"shared_position_sync" yaml:"shared_position_sync" toml:"shared_position_sync" doc:"Shares periodic stream position checks across local subscribers of a channel that use positioning. Default false. Requires a restart."`
+
+	BatchMaxSize     int64    `mapstructure:"batch_max_size" json:"batch_max_size" envconfig:"batch_max_size" yaml:"batch_max_size" toml:"batch_max_size" doc:"Flushes a channel batch once it collects this many pushes. Zero disables the size trigger. Requires a restart."`
+	BatchMaxDelay    Duration `mapstructure:"batch_max_delay" json:"batch_max_delay" envconfig:"batch_max_delay" yaml:"batch_max_delay" toml:"batch_max_delay" doc:"Maximum time before flushing a channel batch. Zero disables the time trigger. Requires a restart."`
+	BatchFlushLatest bool     `mapstructure:"batch_flush_latest" json:"batch_flush_latest" envconfig:"batch_flush_latest" yaml:"batch_flush_latest" toml:"batch_flush_latest" doc:"Keeps only the latest publication in a channel batch, or the latest per key for map subscriptions. Requires a size or time trigger to take effect. Incompatible with allowed_delta_types. Requires a restart."`
 
 	// ForceRecovery enables recovery mechanism for channels. This means that
 	// server will try to recover missed messages for resubscribing client.
@@ -143,9 +154,19 @@ type ChannelOptions struct {
 	// AllowedDeltaTypes is non-empty contains slice of allowed delta types for subscribers to use.
 	AllowedDeltaTypes []centrifuge.DeltaType `mapstructure:"allowed_delta_types" json:"allowed_delta_types" envconfig:"allowed_delta_types" yaml:"allowed_delta_types" toml:"allowed_delta_types" doc:"Delta types subscribers may request in this namespace, e.g. <<[\"fossil\"]>>. Empty disables delta compression."`
 
+	// KeepLatestPublication gives at-most-once stream subscriptions a local delta base.
+	KeepLatestPublication bool `mapstructure:"keep_latest_publication" json:"keep_latest_publication" envconfig:"keep_latest_publication" yaml:"keep_latest_publication" toml:"keep_latest_publication" doc:"Keeps the latest stream publication in node memory while local subscribers are active, so subscribers that negotiate Fossil delta compression can receive deltas without positioning or recovery. Default false. Requires a restart."`
+
 	// AllowTagsFilter enables tags filtering for channels in namespace. Clients can pass tags filter in subscribe request.
 	// When tags filter is set only messages with matching tags will be delivered to the client.
 	AllowTagsFilter bool `mapstructure:"allow_tags_filter" json:"allow_tags_filter" envconfig:"allow_tags_filter" yaml:"allow_tags_filter" toml:"allow_tags_filter" doc:"Allows clients to pass a tags filter on subscribe so only publications with matching tags are delivered to them."`
+
+	// AllowChannelCompaction allows clients to negotiate numeric channel IDs in subscription pushes.
+	AllowChannelCompaction bool `mapstructure:"allow_channel_compaction" json:"allow_channel_compaction" envconfig:"allow_channel_compaction" yaml:"allow_channel_compaction" toml:"allow_channel_compaction" doc:"Beta. Allows supporting SDKs to negotiate numeric channel IDs in subscription pushes. Defaults to false."`
+
+	PublicationGroupingDisabled bool `mapstructure:"publication_grouping_disabled" json:"publication_grouping_disabled" envconfig:"publication_grouping_disabled" yaml:"publication_grouping_disabled" toml:"publication_grouping_disabled" doc:"Send each publication to the broker separately."`
+
+	PublicationGroupingMaxDelay Duration `mapstructure:"publication_grouping_max_delay" json:"publication_grouping_max_delay" envconfig:"publication_grouping_max_delay" yaml:"publication_grouping_max_delay" toml:"publication_grouping_max_delay" doc:"Maximum wait to group single publications on memory and Redis brokers."`
 
 	// DeltaPublish enables delta publish mechanism for all messages published in namespace channels
 	// without explicit flag usage in publish API request. Setting this option does not guarantee that
@@ -243,6 +264,9 @@ type ChannelOptions struct {
 
 // MapConfig contains configuration for map subscription types (map, map_clients, map_users).
 type MapConfig struct {
+	BrokerName                        string   `mapstructure:"broker_name" json:"broker_name" envconfig:"broker_name" yaml:"broker_name" toml:"broker_name" expose:"full" doc:"Selects an enabled entry in map_brokers. Empty uses the default map broker."`
+	FullStateChannelPrefix            string   `mapstructure:"full_state_channel_prefix" json:"full_state_channel_prefix" envconfig:"full_state_channel_prefix" yaml:"full_state_channel_prefix" toml:"full_state_channel_prefix" doc:"Prefix prepended to the complete map channel name to address its full-state stream. Requires an enabled cache and a stream namespace allowing Fossil deltas. Requires a restart."`
+	FullStateTickInterval             Duration `mapstructure:"full_state_tick_interval" json:"full_state_tick_interval" envconfig:"full_state_tick_interval" yaml:"full_state_tick_interval" toml:"full_state_tick_interval" default:"250ms" doc:"How often an active derived stream checks for a changed map snapshot. Zero uses the default <<250ms>>. Requires a restart."`
 	Mode                              string   `mapstructure:"mode" json:"mode" envconfig:"mode" yaml:"mode" toml:"mode" expose:"full" doc:"Map mode controlling how keys are stored and delivered. See map subscription docs for supported values."`
 	KeyTTL                            Duration `mapstructure:"key_ttl" json:"key_ttl" envconfig:"key_ttl" yaml:"key_ttl" toml:"key_ttl" doc:"How long a key is retained in the map after its last update, e.g. <<300s>>. Zero means no expiration."`
 	StreamSize                        int      `mapstructure:"stream_size" json:"stream_size" envconfig:"stream_size" yaml:"stream_size" toml:"stream_size" doc:"Maximum number of updates kept in the per-channel change stream used to bring subscribers up to date."`
@@ -269,14 +293,23 @@ type MapConfig struct {
 
 // SharedPollConfig contains configuration for shared poll subscription type.
 type SharedPollConfig struct {
-	ProxyName              string   `mapstructure:"proxy_name" json:"proxy_name" envconfig:"proxy_name" yaml:"proxy_name" toml:"proxy_name" expose:"full" doc:"Name of the configured proxy used to poll state for shared-poll channels in this namespace."`
-	RefreshInterval        Duration `mapstructure:"refresh_interval" json:"refresh_interval" envconfig:"refresh_interval" yaml:"refresh_interval" toml:"refresh_interval" doc:"How often Centrifugo polls the backend for fresh state, e.g. <<5s>>. Lower values reduce latency but increase backend load."`
-	RefreshBatchSize       int      `mapstructure:"refresh_batch_size" json:"refresh_batch_size" envconfig:"refresh_batch_size" yaml:"refresh_batch_size" toml:"refresh_batch_size" doc:"Number of keys polled from the backend per refresh request."`
-	MaxKeysPerConnection   int      `mapstructure:"max_keys_per_connection" json:"max_keys_per_connection" envconfig:"max_keys_per_connection" yaml:"max_keys_per_connection" toml:"max_keys_per_connection" doc:"Maximum number of shared-poll keys a single connection may subscribe to."`
-	Mode                   string   `mapstructure:"mode" json:"mode" envconfig:"mode" yaml:"mode" toml:"mode" expose:"full" doc:"Shared poll mode controlling how state is fetched and delivered. See shared poll docs for supported values."`
-	ChannelShutdownDelay   Duration `mapstructure:"channel_shutdown_delay" json:"channel_shutdown_delay" envconfig:"channel_shutdown_delay" yaml:"channel_shutdown_delay" toml:"channel_shutdown_delay" doc:"Delay before a channel with no subscribers stops polling and shuts down, e.g. <<10s>>. Avoids churn from quick resubscribes."`
-	TrackExpiredExtraDelay Duration `mapstructure:"track_expired_extra_delay" json:"track_expired_extra_delay" envconfig:"track_expired_extra_delay" yaml:"track_expired_extra_delay" toml:"track_expired_extra_delay" doc:"Extra time an expired key keeps being tracked before removal, e.g. <<5s>>."`
-	PublishEnabled         bool     `mapstructure:"publish_enabled" json:"publish_enabled" envconfig:"publish_enabled" yaml:"publish_enabled" toml:"publish_enabled" doc:"Allows publishing into shared-poll channels in addition to backend polling."`
+	ProxyName               string                      `mapstructure:"proxy_name" json:"proxy_name" envconfig:"proxy_name" yaml:"proxy_name" toml:"proxy_name" expose:"full" doc:"Name of the configured proxy used to poll state for shared-poll channels in this namespace."`
+	RefreshInterval         Duration                    `mapstructure:"refresh_interval" json:"refresh_interval" envconfig:"refresh_interval" yaml:"refresh_interval" toml:"refresh_interval" doc:"How often Centrifugo polls the backend for fresh state, e.g. <<5s>>. Lower values reduce latency but increase backend load."`
+	RefreshBatchSize        int                         `mapstructure:"refresh_batch_size" json:"refresh_batch_size" envconfig:"refresh_batch_size" yaml:"refresh_batch_size" toml:"refresh_batch_size" doc:"Number of keys polled from the backend per refresh request."`
+	MaxKeysPerConnection    int                         `mapstructure:"max_keys_per_connection" json:"max_keys_per_connection" envconfig:"max_keys_per_connection" yaml:"max_keys_per_connection" toml:"max_keys_per_connection" doc:"Maximum number of shared-poll keys a single connection may subscribe to."`
+	Mode                    string                      `mapstructure:"mode" json:"mode" envconfig:"mode" yaml:"mode" toml:"mode" expose:"full" doc:"Shared poll mode controlling how state is fetched and delivered. See shared poll docs for supported values."`
+	ChannelShutdownDelay    Duration                    `mapstructure:"channel_shutdown_delay" json:"channel_shutdown_delay" envconfig:"channel_shutdown_delay" yaml:"channel_shutdown_delay" toml:"channel_shutdown_delay" doc:"Delay before a channel with no subscribers stops polling and shuts down, e.g. <<10s>>. Avoids churn from quick resubscribes."`
+	TrackExpiredExtraDelay  Duration                    `mapstructure:"track_expired_extra_delay" json:"track_expired_extra_delay" envconfig:"track_expired_extra_delay" yaml:"track_expired_extra_delay" toml:"track_expired_extra_delay" doc:"Extra time an expired key keeps being tracked before removal, e.g. <<5s>>."`
+	PublishEnabled          bool                        `mapstructure:"publish_enabled" json:"publish_enabled" envconfig:"publish_enabled" yaml:"publish_enabled" toml:"publish_enabled" doc:"Allows publishing into shared-poll channels in addition to backend polling."`
+	KeepLatestData          bool                        `mapstructure:"keep_latest_data" json:"keep_latest_data" envconfig:"keep_latest_data" yaml:"keep_latest_data" toml:"keep_latest_data" expose:"full" doc:"Experimentally retains the latest data for active keys. Enables instant data in versioned mode and Fossil deltas when allowed."`
+	BackpressureMaxInterval Duration                    `mapstructure:"backpressure_max_interval" json:"backpressure_max_interval" envconfig:"backpressure_max_interval" default:"0s" yaml:"backpressure_max_interval" toml:"backpressure_max_interval" expose:"full" doc:"Maximum refresh interval under experimental adaptive backpressure. Zero disables adaptation."`
+	Notification            SharedPollNotificationBatch `mapstructure:"notification" json:"notification" envconfig:"notification" yaml:"notification" toml:"notification" doc:"Per-namespace overrides for the experimental notification batching defaults."`
+}
+
+// SharedPollNotificationBatch uses nil to inherit the respective global default.
+type SharedPollNotificationBatch struct {
+	BatchMaxSize  *int      `mapstructure:"batch_max_size" json:"batch_max_size,omitempty" envconfig:"batch_max_size" yaml:"batch_max_size,omitempty" toml:"batch_max_size,omitempty" expose:"full" doc:"Maximum number of notified keys per batch. Omit to inherit the global default. Zero disables the size threshold."`
+	BatchMaxDelay *Duration `mapstructure:"batch_max_delay" json:"batch_max_delay,omitempty" envconfig:"batch_max_delay" yaml:"batch_max_delay,omitempty" toml:"batch_max_delay,omitempty" expose:"full" doc:"Maximum notification batching delay. Omit to inherit the global default. Zero uses the refresh interval for size-only batching, or dispatches immediately if size is also zero."`
 }
 
 type Compiled struct {

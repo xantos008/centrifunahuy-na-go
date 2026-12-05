@@ -426,7 +426,7 @@ func buildDoc(f reflect.StructField, path string) *Doc {
 	// a single environment variable — their keys are set separately. They are also
 	// only derivable where path is known (not under a map or a non-named array
 	// element). This mirrors the env-var rules of the `centrifugo configdoc` tool.
-	if path != envSuppressed && !configtypes.IsComplexType(f.Type) {
+	if path != envSuppressed && f.Tag.Get("envconfig") != "-" && !configtypes.IsComplexType(f.Type) {
 		d.Env = brand.EnvVar("") + strings.ToUpper(strings.ReplaceAll(path, ".", "_"))
 	}
 	if def := brand.MapDefault(f.Tag.Get("default")); def != "" {
@@ -468,6 +468,12 @@ func structChildren(opts Options, val, def reflect.Value, path string) []Node {
 		}
 		childPath := joinEnvPath(path, key)
 		n := node(opts, key, childPath, expose, defaultTag, fv, fd)
+		// A configured optional scalar overrides an unset default even when it
+		// points to zero. The rendered node itself contains the dereferenced value.
+		if fv.Kind() == reflect.Pointer && !fv.IsNil() && !configtypes.IsComplexType(f.Type) &&
+			defaultTag == "" && (!fd.IsValid() || fd.Kind() == reflect.Pointer && fd.IsNil()) {
+			n.Overridden = true
+		}
 		if !opts.OmitDocs {
 			n.Doc = buildDoc(f, childPath)
 			if opts.admin {

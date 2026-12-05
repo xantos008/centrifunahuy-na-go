@@ -85,7 +85,7 @@ func gatherInfo(prefix string, spec interface{}) ([]VarInfo, error) {
 	for i := 0; i < s.NumField(); i++ {
 		f := s.Field(i)
 		ftype := typeOfSpec.Field(i)
-		if !f.CanSet() || isTrue(ftype.Tag.Get("ignored")) {
+		if !f.CanSet() || ftype.Tag.Get("envconfig") == "-" || isTrue(ftype.Tag.Get("ignored")) {
 			continue
 		}
 

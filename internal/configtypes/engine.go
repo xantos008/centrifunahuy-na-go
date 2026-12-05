@@ -2,6 +2,13 @@
 
 package configtypes
 
+import (
+	"errors"
+	"strings"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
 type Engine struct {
 	// Type of broker to use. Can be `memory` or `redis` at this point.
 	Type string `mapstructure:"type" default:"memory" json:"type" envconfig:"type" yaml:"type" toml:"type" expose:"full" doc:"Engine type used for broker and presence manager. Can be <<memory>> or <<redis>>."`
@@ -10,6 +17,7 @@ type Engine struct {
 }
 
 type RedisBrokerCommon struct {
+	RedisPubSub `mapstructure:",squash" yaml:",inline"`
 	// UseLists enables usage of Redis Lists for history storage. Lists do not support pagination,
 	// idempotent publish and reverse order history retrieval.
 	UseLists bool `mapstructure:"history_use_lists" json:"history_use_lists" envconfig:"history_use_lists" yaml:"history_use_lists" toml:"history_use_lists" doc:"Use Redis Lists for history storage. Lists do not support history pagination, idempotent publishing or reverse-order history retrieval."`
@@ -28,7 +36,8 @@ type RedisPresenceManagerCommon struct {
 	// PresenceTTL is a period of time while presence information is considered valid.
 	PresenceTTL Duration `mapstructure:"presence_ttl" json:"presence_ttl" envconfig:"presence_ttl" default:"60s" yaml:"presence_ttl" toml:"presence_ttl" doc:"How long presence information stays valid before it expires. Default <<60s>>."`
 	// PresenceHashFieldTTL enables using hash per-field expiration for presence.
-	PresenceHashFieldTTL bool `mapstructure:"presence_hash_field_ttl" json:"presence_hash_field_ttl" envconfig:"presence_hash_field_ttl" yaml:"presence_hash_field_ttl" toml:"presence_hash_field_ttl" doc:"Use Redis hash per-field expiration for presence (requires Redis 7.4+)."`
+	PresenceHashFieldTTL    bool `mapstructure:"presence_hash_field_ttl" json:"presence_hash_field_ttl" envconfig:"presence_hash_field_ttl" yaml:"presence_hash_field_ttl" toml:"presence_hash_field_ttl" doc:"Use Redis hash per-field expiration for presence (requires Redis 7.4+)."`
+	PresenceReadFromReplica bool `mapstructure:"presence_read_from_replica" json:"presence_read_from_replica" envconfig:"presence_read_from_replica" yaml:"presence_read_from_replica" toml:"presence_read_from_replica" expose:"full" doc:"Read presence from replicas in Redis Cluster or Sentinel. Requires <<replica_client.enabled>> and <<presence_hash_field_ttl>> (Redis 7.4+). Restart after changing this setting."`
 	// PresenceUserMapping enables optimization for presence stats keeping a separate hash of subscribed users in Redis.
 	PresenceUserMapping bool         `mapstructure:"presence_user_mapping" json:"presence_user_mapping" envconfig:"presence_user_mapping" yaml:"presence_user_mapping" toml:"presence_user_mapping" doc:"Optimize presence stats by keeping a separate Redis hash of subscribed users."`
 	ChannelState        ChannelState `mapstructure:"channel_state" json:"channel_state" envconfig:"channel_state" yaml:"channel_state" toml:"channel_state" doc:"Configures occupied and vacated events for the Redis presence manager. Restart after changing these settings."`
@@ -93,6 +102,7 @@ type MapBroker struct {
 	Redis RedisMapBroker `mapstructure:"redis" json:"redis" envconfig:"redis" toml:"redis" yaml:"redis" doc:"Redis map broker configuration, used when type is <<redis>>."`
 	// Postgres is a configuration for "postgres" map broker.
 	Postgres PostgresMapBroker `mapstructure:"postgres" json:"postgres" envconfig:"postgres" toml:"postgres" yaml:"postgres" doc:"PostgreSQL map broker configuration, used when type is <<postgres>>."`
+	Cache    MapBrokerCache    `mapstructure:"cache" json:"cache" envconfig:"cache" toml:"cache" yaml:"cache" doc:"Node-local cache configuration for map channel state and stream reads. Requires a restart."`
 }
 
 // RedisMapBroker is a configuration for Redis-based map broker.
@@ -104,6 +114,7 @@ type RedisMapBroker struct {
 // RedisMapBrokerCommon contains common Redis map broker settings shared between
 // standalone and engine-level configurations.
 type RedisMapBrokerCommon struct {
+	RedisPubSub `mapstructure:",squash" yaml:",inline"`
 	// CleanupInterval defines how often to run the cleanup worker that generates
 	// remove events for expired keyed state entries. Default: "1s".
 	// Set to "-1" to disable cleanup.
@@ -122,6 +133,7 @@ type RedisMapBrokerCommon struct {
 
 // PostgresMapBroker is a configuration for PostgreSQL-based map broker.
 type PostgresMapBroker struct {
+	PostgresBrokerScaling `mapstructure:",squash" yaml:",inline"`
 	// DSN is the primary PostgreSQL connection string.
 	// Example: "postgres://user:pass@localhost:5432/dbname?sslmode=disable".
 	DSN string `mapstructure:"dsn" json:"dsn" envconfig:"dsn" yaml:"dsn" toml:"dsn" expose:"url" doc:"Primary PostgreSQL connection string, e.g. <<postgres://user:pass@localhost:5432/dbname?sslmode=disable>>."`
@@ -185,6 +197,7 @@ type PostgresMapBrokerOutbox struct {
 // It implements centrifuge.Broker for stream subscriptions, providing
 // transactional publishing alongside business writes in the same SQL transaction.
 type PostgresStreamBroker struct {
+	PostgresBrokerScaling `mapstructure:",squash" yaml:",inline"`
 	// DSN is the primary PostgreSQL connection string.
 	DSN string `mapstructure:"dsn" json:"dsn" envconfig:"dsn" yaml:"dsn" toml:"dsn" expose:"url" doc:"Primary PostgreSQL connection string, e.g. <<postgres://user:pass@localhost:5432/dbname?sslmode=disable>>."`
 	// TLS is an optional TLS configuration for all PostgreSQL connections
@@ -230,11 +243,11 @@ type PostgresStreamBroker struct {
 }
 
 // Controller is a configuration for custom Centrifugo Controller.
-// Only "postgres" type is supported.
 type Controller struct {
-	Enabled bool `mapstructure:"enabled" json:"enabled" envconfig:"enabled" yaml:"enabled" toml:"enabled" doc:"Enables the Centrifugo controller used for multi-node cluster coordination."`
-	// Type of controller to use, for example "postgres".
-	Type string `mapstructure:"type" json:"type" envconfig:"type" yaml:"type" toml:"type" expose:"full" doc:"Controller backend type, for example <<postgres>>."`
+	Enabled bool          `mapstructure:"enabled" json:"enabled" envconfig:"enabled" yaml:"enabled" toml:"enabled" doc:"Enables the Centrifugo controller used for multi-node cluster coordination."`
+	Type    string        `mapstructure:"type" json:"type" envconfig:"type" yaml:"type" toml:"type" expose:"full" doc:"Controller backend type. Can be <<redis>>, <<nats>> or <<postgres>>."`
+	Redis   RedisPrefixed `mapstructure:"redis" json:"redis" envconfig:"redis" yaml:"redis" toml:"redis" doc:"Redis controller configuration, used when type is <<redis>>."`
+	Nats    NatsPrefixed  `mapstructure:"nats" json:"nats" envconfig:"nats" yaml:"nats" toml:"nats" doc:"NATS controller configuration, used when type is <<nats>>."`
 	// Postgres is a configuration for "postgres" controller.
 	Postgres PostgresController `mapstructure:"postgres" json:"postgres" envconfig:"postgres" toml:"postgres" yaml:"postgres" doc:"PostgreSQL controller configuration, used when type is <<postgres>>."`
 }
@@ -246,6 +259,8 @@ type PostgresController struct {
 	// DSN is the primary PostgreSQL connection string.
 	// Example: "postgres://user:pass@localhost:5432/dbname?sslmode=disable".
 	DSN string `mapstructure:"dsn" json:"dsn" envconfig:"dsn" yaml:"dsn" toml:"dsn" expose:"url" doc:"Primary PostgreSQL connection string, e.g. <<postgres://user:pass@localhost:5432/dbname?sslmode=disable>>."`
+	// ReplicaDSN optionally routes polling to a PostgreSQL read replica.
+	ReplicaDSN string `mapstructure:"replica_dsn" json:"replica_dsn" envconfig:"replica_dsn" yaml:"replica_dsn" toml:"replica_dsn" doc:"Cedrazeka extension. Optional PostgreSQL replica connection string for controller outbox polling. Empty uses the primary. Changes require a restart."`
 	// TLS is an optional TLS configuration for all PostgreSQL connections.
 	TLS TLSConfig `mapstructure:"tls" json:"tls" envconfig:"tls" yaml:"tls" toml:"tls" doc:"Optional TLS configuration applied to all PostgreSQL connections."`
 	// PoolSize sets the maximum number of connections in the pool. Default: 8.
@@ -276,4 +291,14 @@ type PostgresController struct {
 	// SkipSchemaInit disables automatic schema initialization on startup.
 	// When true, the schema must be managed externally (e.g. via migrations).
 	SkipSchemaInit bool `mapstructure:"skip_schema_init" json:"skip_schema_init" envconfig:"skip_schema_init" yaml:"skip_schema_init" toml:"skip_schema_init" doc:"Disable automatic schema initialization on startup. When enabled, you must manage the schema externally (e.g. via migrations)."`
+}
+
+// ParsePostgresControllerReplicaDSN reports invalid settings without echoing credentials.
+func ParsePostgresControllerReplicaDSN(dsn string) (*pgxpool.Config, error) {
+	if strings.TrimSpace(dsn) != "" {
+		if cfg, err := pgxpool.ParseConfig(dsn); err == nil {
+			return cfg, nil
+		}
+	}
+	return nil, errors.New("controller.postgres.replica_dsn is invalid")
 }

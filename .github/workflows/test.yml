@@ -135,10 +135,25 @@ jobs:
           cat "$RUNNER_TEMP/compose-up.log"
           docker compose up -d --wait
 
+      - name: Shared Poll notification delivery on Redis and NATS
+        env:
+          CEDRAZEKA_TEST_REDIS_ADDR: 127.0.0.1:6379
+          CEDRAZEKA_TEST_NATS_URL: nats://127.0.0.1:4222
+        run: go test -race -count=1 -tags integration -run '^TestSharedPollNotificationsTwoNodes$' ./internal/app
+
       - name: Integration tests
         env:
           CEDRAZEKA_TEST_STATE_REDIS_PORT: "6379"
         run: make test-integration TEST_PACKAGES="${{ steps.packages.outputs.integration }}"
+
+      - name: Namespace engines and independent controllers
+        run: bash test/integration/run-namespace-engines.sh
+
+      - name: Redis replica routing and Cluster topology changes
+        run: bash test/integration/run-redis-topology.sh
+
+      - name: PostgreSQL replica routing and broker fan-out
+        run: bash test/integration/run-postgres-topology.sh
 
   analytics:
     name: ClickHouse analytics and snapshot storage

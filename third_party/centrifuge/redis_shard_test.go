@@ -208,7 +208,7 @@ func TestOptionsFromAddress(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			opts, err := optionsFromAddress(tt.address, tt.inputOptions)
+			opts, err := optionsFromAddress(tt.address, tt.inputOptions, false)
 			if tt.expectedError != nil {
 				require.Error(t, err)
 				require.EqualError(t, err, tt.expectedError.Error())
@@ -222,10 +222,11 @@ func TestOptionsFromAddress(t *testing.T) {
 			}
 		})
 	}
+	t.Run("configured replica client", testOptionsFromAddressReplicaClient)
 }
 
 func TestOptionsFromAddressUnix(t *testing.T) {
-	opts, err := optionsFromAddress("unix:///tmp/redis.sock", rueidis.ClientOption{})
+	opts, err := optionsFromAddress("unix:///tmp/redis.sock", rueidis.ClientOption{}, false)
 	require.NoError(t, err)
 	require.Equal(t, opts.ClientOption.InitAddress, []string{"/tmp/redis.sock"})
 	require.NotNil(t, opts.ClientOption.DialFn)
@@ -233,6 +234,25 @@ func TestOptionsFromAddressUnix(t *testing.T) {
 		MinVersion: tls.VersionTLS12,
 	})
 	require.Error(t, err)
+}
+
+func testOptionsFromAddressReplicaClient(t *testing.T) {
+	for _, tc := range []struct {
+		address string
+		want    bool
+	}{
+		{"127.0.0.1:7000", true},
+		{"redis://127.0.0.1:7000", true},
+		{"redis+cluster://127.0.0.1:7000", true},
+		{"redis+sentinel://127.0.0.1:26379?sentinel_master_name=primary", true},
+		{"redis+cluster://127.0.0.1:7000?replica_client_enabled=false", false},
+	} {
+		t.Run(tc.address, func(t *testing.T) {
+			opts, err := optionsFromAddress(tc.address, rueidis.ClientOption{}, true)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, opts.ReplicaClientEnabled)
+		})
+	}
 }
 
 // TestRedisShardModeStandalone covers the three branches of Mode (standalone,

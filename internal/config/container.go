@@ -55,6 +55,15 @@ func buildNamespaceOptions(config *Config) map[string]*configtypes.ChannelOption
 		if chOpts.PublicationDataFormat == "" {
 			chOpts.PublicationDataFormat = config.Channel.PublicationDataFormat
 		}
+		if chOpts.SubscriptionType == "shared_poll" {
+			notification := &chOpts.SharedPoll.Notification
+			if notification.BatchMaxSize == nil {
+				notification.BatchMaxSize = &config.SharedPoll.Notification.BatchMaxSize
+			}
+			if notification.BatchMaxDelay == nil {
+				notification.BatchMaxDelay = &config.SharedPoll.Notification.BatchMaxDelay
+			}
+		}
 		options[name] = &chOpts
 	}
 	add("", config.Channel.WithoutNamespace)

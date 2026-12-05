@@ -83,10 +83,22 @@ type SubscriptionToken struct {
 
 // SharedPoll contains configuration for shared poll subscriptions.
 type SharedPoll struct {
-	HMACSecretKey                   string `mapstructure:"hmac_secret_key" json:"hmac_secret_key" envconfig:"hmac_secret_key" yaml:"hmac_secret_key" toml:"hmac_secret_key" doc:"HMAC secret key used to verify shared poll subscription tokens."`
-	HMACPreviousSecretKey           string `mapstructure:"hmac_previous_secret_key" json:"hmac_previous_secret_key" envconfig:"hmac_previous_secret_key" yaml:"hmac_previous_secret_key" toml:"hmac_previous_secret_key" doc:"Previous HMAC secret key for shared poll tokens, accepted during key rotation alongside the current hmac_secret_key."`
-	HMACPreviousSecretKeyValidUntil int64  `mapstructure:"hmac_previous_secret_key_valid_until" json:"hmac_previous_secret_key_valid_until" envconfig:"hmac_previous_secret_key_valid_until" yaml:"hmac_previous_secret_key_valid_until" toml:"hmac_previous_secret_key_valid_until" doc:"Unix timestamp until which the previous shared poll HMAC secret key remains valid."`
-	ConcurrencyLimit                int    `mapstructure:"concurrency_limit" json:"concurrency_limit" envconfig:"concurrency_limit" yaml:"concurrency_limit" toml:"concurrency_limit" doc:"Maximum number of concurrent shared poll subscription requests processed simultaneously. Zero means no limit."`
+	HMACSecretKey                   string                 `mapstructure:"hmac_secret_key" json:"hmac_secret_key" envconfig:"hmac_secret_key" yaml:"hmac_secret_key" toml:"hmac_secret_key" doc:"HMAC secret key used to verify shared poll subscription tokens."`
+	HMACPreviousSecretKey           string                 `mapstructure:"hmac_previous_secret_key" json:"hmac_previous_secret_key" envconfig:"hmac_previous_secret_key" yaml:"hmac_previous_secret_key" toml:"hmac_previous_secret_key" doc:"Previous HMAC secret key for shared poll tokens, accepted during key rotation alongside the current hmac_secret_key."`
+	HMACPreviousSecretKeyValidUntil int64                  `mapstructure:"hmac_previous_secret_key_valid_until" json:"hmac_previous_secret_key_valid_until" envconfig:"hmac_previous_secret_key_valid_until" yaml:"hmac_previous_secret_key_valid_until" toml:"hmac_previous_secret_key_valid_until" doc:"Unix timestamp until which the previous shared poll HMAC secret key remains valid."`
+	ConcurrencyLimit                int                    `mapstructure:"concurrency_limit" json:"concurrency_limit" envconfig:"concurrency_limit" yaml:"concurrency_limit" toml:"concurrency_limit" doc:"Maximum number of concurrent shared poll subscription requests processed simultaneously. Zero means no limit."`
+	Notification                    SharedPollNotification `mapstructure:"notification" json:"notification" envconfig:"notification" yaml:"notification" toml:"notification" doc:"Experimental notification-driven polling over Redis or NATS."`
+}
+
+// SharedPollNotification configures the subscriber and global batching defaults.
+type SharedPollNotification struct {
+	Enabled       bool               `mapstructure:"enabled" json:"enabled" envconfig:"enabled" yaml:"enabled" toml:"enabled" expose:"full" doc:"Enables the experimental notification fast path. Regular polling continues."`
+	Type          string             `mapstructure:"type" json:"type" envconfig:"type" default:"redis" yaml:"type" toml:"type" expose:"full" doc:"Notification backend, either <<redis>> or <<nats>>."`
+	Channel       string             `mapstructure:"channel" json:"channel" envconfig:"channel" default:"shared_poll_notify" yaml:"channel" toml:"channel" expose:"full" doc:"Notification Redis channel or NATS subject. The backend prefix, if set, is prepended."`
+	Redis         RedisEmptyPrefixed `mapstructure:"redis" json:"redis" envconfig:"redis" yaml:"redis" toml:"redis" doc:"Redis connection settings for notifications."`
+	Nats          NatsEmptyPrefixed  `mapstructure:"nats" json:"nats" envconfig:"nats" yaml:"nats" toml:"nats" doc:"NATS connection settings for notifications."`
+	BatchMaxSize  int                `mapstructure:"batch_max_size" json:"batch_max_size" envconfig:"batch_max_size" default:"0" yaml:"batch_max_size" toml:"batch_max_size" expose:"full" doc:"Default maximum number of notified keys per batch. Zero disables the size threshold."`
+	BatchMaxDelay Duration           `mapstructure:"batch_max_delay" json:"batch_max_delay" envconfig:"batch_max_delay" default:"0s" yaml:"batch_max_delay" toml:"batch_max_delay" expose:"full" doc:"Default notification batching delay. Zero uses the refresh interval for size-only batching, or dispatches immediately if size is also zero."`
 }
 
 // HTTP3 is EXPERIMENTAL.
@@ -96,16 +108,18 @@ type HTTP3 struct {
 
 // WebSocket client real-time transport configuration.
 type WebSocket struct {
-	Disabled           bool     `mapstructure:"disabled" json:"disabled" envconfig:"disabled" yaml:"disabled" toml:"disabled" doc:"Disables the WebSocket transport endpoint."`
-	HandlerPrefix      string   `mapstructure:"handler_prefix" json:"handler_prefix" envconfig:"handler_prefix" default:"/connection/websocket" yaml:"handler_prefix" toml:"handler_prefix" expose:"full" doc:"URL prefix for the WebSocket handler. Default <</connection/websocket>>."`
-	Compression        bool     `mapstructure:"compression" json:"compression" envconfig:"compression" yaml:"compression" toml:"compression" doc:"Enables permessage-deflate WebSocket compression. Adds CPU overhead."`
-	CompressionMinSize int      `mapstructure:"compression_min_size" json:"compression_min_size" envconfig:"compression_min_size" yaml:"compression_min_size" toml:"compression_min_size" doc:"Minimum message size in bytes before compression is applied. Zero compresses all messages when compression is enabled."`
-	CompressionLevel   int      `mapstructure:"compression_level" json:"compression_level" envconfig:"compression_level" default:"1" yaml:"compression_level" toml:"compression_level" doc:"Compression level for permessage-deflate (1=fastest, 9=best compression). Default <<1>>."`
-	ReadBufferSize     int      `mapstructure:"read_buffer_size" json:"read_buffer_size" envconfig:"read_buffer_size" yaml:"read_buffer_size" toml:"read_buffer_size" doc:"WebSocket read buffer size in bytes. Zero uses the default gorilla/websocket buffer size."`
-	UseWriteBufferPool bool     `mapstructure:"use_write_buffer_pool" json:"use_write_buffer_pool" envconfig:"use_write_buffer_pool" yaml:"use_write_buffer_pool" toml:"use_write_buffer_pool" doc:"Enables a buffer pool for WebSocket write operations to reduce allocations."`
-	WriteBufferSize    int      `mapstructure:"write_buffer_size" json:"write_buffer_size" envconfig:"write_buffer_size" yaml:"write_buffer_size" toml:"write_buffer_size" doc:"WebSocket write buffer size in bytes. Zero uses the default gorilla/websocket buffer size."`
-	WriteTimeout       Duration `mapstructure:"write_timeout" json:"write_timeout" envconfig:"write_timeout" default:"1000ms" yaml:"write_timeout" toml:"write_timeout" doc:"Timeout for a single write operation to a WebSocket connection. Default <<1000ms>>."`
-	MessageSizeLimit   int      `mapstructure:"message_size_limit" json:"message_size_limit" envconfig:"message_size_limit" default:"65536" yaml:"message_size_limit" toml:"message_size_limit" doc:"Maximum allowed WebSocket message size in bytes. Default <<65536>>."`
+	CompressionPreparedMessageCacheSize int64    `mapstructure:"compression_prepared_message_cache_size" json:"compression_prepared_message_cache_size" envconfig:"compression_prepared_message_cache_size" yaml:"compression_prepared_message_cache_size" toml:"compression_prepared_message_cache_size" expose:"full" doc:"Byte budget for reusing compressed WebSocket frames across connections. Zero disables the cache."`
+	ProcessCommandsOffReadLoop          bool     `mapstructure:"process_commands_off_read_loop" json:"process_commands_off_read_loop" envconfig:"process_commands_off_read_loop" yaml:"process_commands_off_read_loop" toml:"process_commands_off_read_loop" expose:"full" doc:"Runs command processing on a short-lived goroutine per frame, preserving connection order."`
+	Disabled                            bool     `mapstructure:"disabled" json:"disabled" envconfig:"disabled" yaml:"disabled" toml:"disabled" doc:"Disables the WebSocket transport endpoint."`
+	HandlerPrefix                       string   `mapstructure:"handler_prefix" json:"handler_prefix" envconfig:"handler_prefix" default:"/connection/websocket" yaml:"handler_prefix" toml:"handler_prefix" expose:"full" doc:"URL prefix for the WebSocket handler. Default <</connection/websocket>>."`
+	Compression                         bool     `mapstructure:"compression" json:"compression" envconfig:"compression" yaml:"compression" toml:"compression" doc:"Enables permessage-deflate WebSocket compression. Adds CPU overhead."`
+	CompressionMinSize                  int      `mapstructure:"compression_min_size" json:"compression_min_size" envconfig:"compression_min_size" yaml:"compression_min_size" toml:"compression_min_size" doc:"Minimum message size in bytes before compression is applied. Zero compresses all messages when compression is enabled."`
+	CompressionLevel                    int      `mapstructure:"compression_level" json:"compression_level" envconfig:"compression_level" default:"1" yaml:"compression_level" toml:"compression_level" doc:"Compression level for permessage-deflate (1=fastest, 9=best compression). Default <<1>>."`
+	ReadBufferSize                      int      `mapstructure:"read_buffer_size" json:"read_buffer_size" envconfig:"read_buffer_size" yaml:"read_buffer_size" toml:"read_buffer_size" doc:"WebSocket read buffer size in bytes. Zero uses the default gorilla/websocket buffer size."`
+	UseWriteBufferPool                  bool     `mapstructure:"use_write_buffer_pool" json:"use_write_buffer_pool" envconfig:"use_write_buffer_pool" yaml:"use_write_buffer_pool" toml:"use_write_buffer_pool" doc:"Enables a buffer pool for WebSocket write operations to reduce allocations."`
+	WriteBufferSize                     int      `mapstructure:"write_buffer_size" json:"write_buffer_size" envconfig:"write_buffer_size" yaml:"write_buffer_size" toml:"write_buffer_size" doc:"WebSocket write buffer size in bytes. Zero uses the default gorilla/websocket buffer size."`
+	WriteTimeout                        Duration `mapstructure:"write_timeout" json:"write_timeout" envconfig:"write_timeout" default:"1000ms" yaml:"write_timeout" toml:"write_timeout" doc:"Timeout for a single write operation to a WebSocket connection. Default <<1000ms>>."`
+	MessageSizeLimit                    int      `mapstructure:"message_size_limit" json:"message_size_limit" envconfig:"message_size_limit" default:"65536" yaml:"message_size_limit" toml:"message_size_limit" doc:"Maximum allowed WebSocket message size in bytes. Default <<65536>>."`
 	// DecompressedMessageSizeLimit bounds the size of a message after permessage-deflate decompression.
 	// Only effective when Compression is enabled. message_size_limit alone bounds only the compressed bytes
 	// received on the wire, so without this limit a small compressed frame could be inflated into a much
@@ -452,6 +466,8 @@ type Client struct {
 	DisallowAnonymousConnectionTokens bool `mapstructure:"disallow_anonymous_connection_tokens" json:"disallow_anonymous_connection_tokens" envconfig:"disallow_anonymous_connection_tokens" yaml:"disallow_anonymous_connection_tokens" toml:"disallow_anonymous_connection_tokens" doc:"Rejects JWT connection tokens with an empty user ID claim. Useful to enforce authenticated connections only when tokens are in use."`
 	// PingPong allows configuring application level ping-pong behavior for client connections.
 	PingPong `mapstructure:",squash" yaml:",inline"`
+	// BatchPeriodicEvents groups client timer callbacks across connections.
+	BatchPeriodicEvents bool `mapstructure:"batch_periodic_events" json:"batch_periodic_events" envconfig:"batch_periodic_events" yaml:"batch_periodic_events" toml:"batch_periodic_events" doc:"Experimental. Batches periodic client events such as pings and presence updates across connections. Defaults to false. Changes require a restart."`
 	// ExpiredConnectionCloseDelay is a delay before closing connection after it becomes expired.
 	ExpiredCloseDelay Duration `mapstructure:"expired_close_delay" json:"expired_close_delay" envconfig:"expired_close_delay" default:"25s" yaml:"expired_close_delay" toml:"expired_close_delay" doc:"Delay before closing an expired client connection. Default <<25s>>."`
 	// ExpiredSubCloseDelay is a delay before closing subscription after it becomes expired.
@@ -461,7 +477,12 @@ type Client struct {
 	// ChannelLimit is a maximum number of channels client can subscribe to.
 	ChannelLimit int `mapstructure:"channel_limit" json:"channel_limit" envconfig:"channel_limit" default:"128" yaml:"channel_limit" toml:"channel_limit" doc:"Maximum number of channels a single client can subscribe to simultaneously. Default <<128>>."`
 	// QueueMaxSize is a maximum size of message queue for client connection in bytes.
-	QueueMaxSize int `mapstructure:"queue_max_size" json:"queue_max_size" envconfig:"queue_max_size" default:"1048576" yaml:"queue_max_size" toml:"queue_max_size" doc:"Maximum size of the outgoing message queue per client connection in bytes. Default <<1048576>> (1 MB)."`
+	QueueMaxSize       int      `mapstructure:"queue_max_size" json:"queue_max_size" envconfig:"queue_max_size" default:"1048576" yaml:"queue_max_size" toml:"queue_max_size" doc:"Maximum size of the outgoing message queue per client connection in bytes. Default <<1048576>> (1 MB)."`
+	WriteDelay         Duration `mapstructure:"write_delay" json:"write_delay" envconfig:"write_delay" yaml:"write_delay" toml:"write_delay" doc:"Time to collect messages for each client connection before writing a frame. Zero adds no delay."`
+	WriteWithTimer     bool     `mapstructure:"write_with_timer" json:"write_with_timer" envconfig:"write_with_timer" yaml:"write_with_timer" toml:"write_with_timer" doc:"Schedules batched writes using a timer instead of a dedicated writer goroutine. Requires a positive write_delay."`
+	QueueShrinkDelay   Duration `mapstructure:"queue_shrink_delay" json:"queue_shrink_delay" envconfig:"queue_shrink_delay" yaml:"queue_shrink_delay" toml:"queue_shrink_delay" doc:"Time to wait before shrinking the message queue after a batched write. Zero uses one second when batching writes. A negative duration shrinks immediately. A positive duration requires a positive write_delay."`
+	MaxMessagesInFrame int      `mapstructure:"max_messages_in_frame" json:"max_messages_in_frame" envconfig:"max_messages_in_frame" default:"16" yaml:"max_messages_in_frame" toml:"max_messages_in_frame" doc:"Maximum number of messages in a transport frame. Default <<16>>. Use <<-1>> for no limit."`
+	ReplyWithoutQueue  bool     `mapstructure:"reply_without_queue" json:"reply_without_queue" envconfig:"reply_without_queue" yaml:"reply_without_queue" toml:"reply_without_queue" doc:"Writes command replies directly to the transport without waiting in the connection message queue."`
 	// PresenceUpdateInterval is a period of time how often to update presence info for subscriptions of connected client.
 	PresenceUpdateInterval Duration `mapstructure:"presence_update_interval" json:"presence_update_interval" envconfig:"presence_update_interval" default:"27s" yaml:"presence_update_interval" toml:"presence_update_interval" doc:"How often a client updates its presence information in subscribed channels. Default <<27s>>."`
 	// Concurrency is a maximum number of concurrent operations for client connection. If not set only one operation can be processed at a time.
@@ -698,6 +719,8 @@ func (d *HttpStatusToCodeTransforms) Decode(value string) error {
 }
 
 type ProxyCommonHTTP struct {
+	// UseFastClient enables the optimized HTTP/1.1 client for this proxy.
+	UseFastClient bool `mapstructure:"use_fast_client" json:"use_fast_client" envconfig:"use_fast_client" yaml:"use_fast_client" toml:"use_fast_client" expose:"full" doc:"Use the optimized HTTP/1.1 client for this proxy. Defaults to false. The optimized client accepts up to 16 MiB per decoded response body. Changes require a restart."`
 	// TLS for HTTP client.
 	TLS TLSConfig `mapstructure:"tls" json:"tls" envconfig:"tls" yaml:"tls" toml:"tls" doc:"TLS configuration for the HTTP proxy client."`
 	// StaticHeaders is a static set of key/value pairs to attach to HTTP proxy request as

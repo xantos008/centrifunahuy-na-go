@@ -315,6 +315,11 @@ services:
     <<: *sut
     ports: ["127.0.0.1:28100:8000"]
     profiles: [r, rs, rc, rsh, n, p]
+  sut-bandwidth:
+    <<: *sut
+    profiles: [m]
+    volumes: ["./configs/m-bandwidth:/etc/compat:ro", "./.build:/opt/cedrazeka:ro"]
+    ports: ["127.0.0.1:28012:8000"]
   sut-default:
     # Same binary in default mode (Cedrazeka names), for CS-NAME-01/02
     # and the connection claim scenarios CS-LABEL-02/06 and CS-META-01.

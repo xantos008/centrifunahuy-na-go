@@ -15,5 +15,11 @@
 - For a documented PRO feature with undocumented details, the undocumented part becomes an open question (`PRO-OQ-*`). It is never guessed. If we still need behavior there, we choose it and label it **EXTENSION**, never "compatible".
 - Re-check at each re-baseline (baseline.md §Re-baselining). A feature that becomes documented moves into scope through an ADR.
 
+## PostgreSQL controller configuration (step 7.4)
+
+The v6.8.0 release notes establish primary-side writes and LISTEN/NOTIFY and optional standby polling. The linked configuration section is absent at the pinned docs revision. PRO-OQ-03 remains open for the upstream key, defaults and opt-in validation. [Release notes](https://github.com/centrifugal/centrifugo-pro/releases/tag/v6.8.0)
+
+The Step 7.4 addendum exposes `controller.postgres.replica_dsn` as a Cedrazeka extension. The optional string creates a dedicated poll pool with the controller's TLS settings and connection limit. An empty value retains primary polling. Changes require a restart. [Operator settings](../../operations/engines.md#independent-controller) · [Mounted standby test](../../../internal/app/controller_postgres_integration_test.go)
+
 ## Sources
 User decision DEC-06; pro-feature-inventory.md §gaps; PRO-OQ-01, PRO-OQ-23.

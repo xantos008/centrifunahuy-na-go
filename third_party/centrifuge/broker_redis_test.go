@@ -1,5 +1,7 @@
 //go:build integration
 
+// Modified by the Cedrazeka authors, 2026. See NOTICE.
+
 package centrifuge
 
 import (
@@ -338,6 +340,8 @@ func TestRedisBroker(t *testing.T) {
 			require.NoError(t, b.PublishJoin("channel", &ClientInfo{}))
 			require.NoError(t, b.PublishLeave("channel", &ClientInfo{}))
 
+			t.Run("publication_grouping", func(t *testing.T) { testRedisPublicationGrouping(t, b) })
+
 			// TODO: test resubscribe upon broker temporary unavailability.
 			logResubscribed(b.node, 3, time.Second, map[string]any{"test": "case"})
 		})
@@ -375,6 +379,20 @@ func TestRedisBrokerPublishNoPubSub(t *testing.T) {
 		_, err = b.Publish("channel", []byte(`{}`), PublishOptions{IdempotencyKey: "key"})
 		require.NoError(t, err, "attempt %d", i)
 	}
+	t.Run("publication_grouping", func(t *testing.T) {
+		items := []BrokerPublication{
+			{Channel: "channel", Data: []byte(`{}`)},
+			{Channel: "channel", Data: []byte(`{}`), Options: PublishOptions{IdempotencyKey: "grouped"}},
+			{Channel: "channel", Data: []byte(`{}`), Options: PublishOptions{HistorySize: 4, HistoryTTL: time.Minute}},
+			{Channel: "channel", Data: []byte(`{}`), Options: PublishOptions{IdempotencyKey: "grouped"}},
+		}
+		results := make([]BrokerPublicationResult, len(items))
+		b.publishMany(items, results)
+		for _, result := range results {
+			require.NoError(t, result.Err)
+		}
+		require.EqualValues(t, res.Offset+1, results[2].Result.Offset)
+	})
 }
 
 func TestRedisBrokerPublishIdempotent(t *testing.T) {
@@ -1358,6 +1376,12 @@ func TestRedisClusterShardedPubSub(t *testing.T) {
 	var numPublications int64
 	var numJoins int64
 	var numLeaves int64
+	type groupedDelivery struct {
+		payload string
+		delta   bool
+		prev    string
+	}
+	grouped := make(chan groupedDelivery, redisPublicationBatchLimit+4)
 	pubCh := make(chan struct{})
 	joinCh := make(chan struct{})
 	leaveCh := make(chan struct{})
@@ -1366,6 +1390,14 @@ func TestRedisClusterShardedPubSub(t *testing.T) {
 			return nil
 		},
 		HandlePublicationFunc: func(ch string, pub *Publication, sp StreamPosition, delta bool, prevPub *Publication) error {
+			if ch == "grouped" {
+				delivery := groupedDelivery{payload: string(pub.Data), delta: delta}
+				if prevPub != nil {
+					delivery.prev = string(prevPub.Data)
+				}
+				grouped <- delivery
+				return nil
+			}
 			c := atomic.AddInt64(&numPublications, 1)
 			if c == int64(msgNum) {
 				close(pubCh)
@@ -1433,6 +1465,28 @@ func TestRedisClusterShardedPubSub(t *testing.T) {
 	case <-time.After(time.Second):
 		require.Fail(t, "timeout waiting for PUB/SUB leave message")
 	}
+	t.Run("publication_grouping", func(t *testing.T) {
+		require.NoError(t, b1.Subscribe("grouped"))
+		testRedisPublicationGrouping(t, b2)
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		expected := []string{"plain", "one", "second"}
+		for i := range redisPublicationBatchLimit {
+			expected = append(expected, fmt.Sprintf("item-%d", i))
+		}
+		for i, payload := range expected {
+			select {
+			case delivery := <-grouped:
+				require.Equal(t, payload, delivery.payload)
+				if i == 2 {
+					require.True(t, delivery.delta)
+					require.Equal(t, "one", delivery.prev)
+				}
+			case <-ctx.Done():
+				t.Fatalf("missing grouped publication %q", payload)
+			}
+		}
+	})
 }
 
 func waitAllNodes(tb testing.TB, node *Node, numNodes int) {

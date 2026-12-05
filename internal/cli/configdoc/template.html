@@ -786,32 +786,6 @@
       return example;
     }
 
-    function getEnvVar(doc) {
-      if (doc.field.includes('[]')) {
-        // Check if field contains namespaced arrays (e.g., "consumers[]", "channel.namespaces[]", etc.)
-        const hasNamespacedArray = doc.field.match(/\bnamespaces\[\]/) ||
-                                    doc.field.match(/\bproxies\[\]/) ||
-                                    doc.field.match(/\bconsumers\[\]/);
-
-        if (!doc.field.endsWith('.name') &&
-            hasNamespacedArray &&
-            (!doc.is_complex_type || doc.default === '[]')) {
-          // For array fields in named sections, replace [] with <NAME>
-          let field = doc.field.replace(/\[\]/g, '_<NAME>');
-          let envVar = 'CENTRIFUGO_' + field.toUpperCase().replace(/\./g, '_');
-          return envVar;
-        }
-        // For other arrays or complex types that aren't arrays, return empty
-        return '';
-      } else if (!doc.is_complex_type) {
-        return 'CENTRIFUGO_' + doc.field.toUpperCase().replace(/\./g, '_');
-      } else if (doc.field.includes('namespaces') || doc.field.includes('proxies') ||
-                 doc.field.includes('consumers') || doc.default === '[]') {
-        return 'CENTRIFUGO_' + doc.field.toUpperCase().replace(/\./g, '_');
-      }
-      return '';
-    }
-
     function renderConfigCard(doc, parent) {
       const fieldId = generateFieldId(doc.field);
       const card = document.createElement('div');
@@ -885,7 +859,7 @@
         }
       }
 
-      const envVar = getEnvVar(doc);
+      const envVar = doc.env;
       if (envVar) {
         const escapedEnvVar = envVar.replace(/</g, '&lt;').replace(/>/g, '&gt;');
         metaHTML += `

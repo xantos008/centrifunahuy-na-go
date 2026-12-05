@@ -1,3 +1,5 @@
+// Modified by the Cedrazeka authors, 2026. See NOTICE.
+
 package centrifuge
 
 import (
@@ -7,6 +9,7 @@ import (
 	"os"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/centrifugal/centrifuge/internal/queue"
@@ -92,10 +95,11 @@ func BenchmarkWriteMerge(b *testing.B) {
 	transport := newBenchmarkTransport()
 	defer func() { _ = transport.close() }()
 	writer := newWriter(writerConfig{
-		WriteFn:     transport.writeSingle,
-		WriteManyFn: transport.writeCombined,
+		MaxMessagesInFrame: 4,
+		WriteFn:            transport.writeSingle,
+		WriteManyFn:        transport.writeCombined,
 	}, 0)
-	go writer.run(0, 4, 0, false)
+	go writer.run(0, 0, false)
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
@@ -108,10 +112,11 @@ func BenchmarkWriteMergeDisabled(b *testing.B) {
 	transport := newBenchmarkTransport()
 	defer func() { _ = transport.close() }()
 	writer := newWriter(writerConfig{
-		WriteFn:     transport.writeSingle,
-		WriteManyFn: transport.writeCombined,
+		MaxMessagesInFrame: 1,
+		WriteFn:            transport.writeSingle,
+		WriteManyFn:        transport.writeCombined,
 	}, 0)
-	go writer.run(0, 1, 0, false)
+	go writer.run(0, 0, false)
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
@@ -161,10 +166,11 @@ func TestWriter(t *testing.T) {
 	t.Parallel()
 	transport := newFakeTransport(nil)
 	w := newWriter(writerConfig{
-		WriteFn:     transport.write,
-		WriteManyFn: transport.writeMany,
+		MaxMessagesInFrame: 4,
+		WriteFn:            transport.write,
+		WriteManyFn:        transport.writeMany,
 	}, 0)
-	go w.run(0, 4, 0, false)
+	go w.run(0, 0, false)
 
 	disconnect := w.enqueue(queue.Item{Data: []byte("test")})
 	require.Nil(t, disconnect)
@@ -182,20 +188,19 @@ func TestWriterWriteMany(t *testing.T) {
 	t.Parallel()
 	transport := newFakeTransport(nil)
 
+	const maxMessagesInFrame = 4
 	w := newWriter(writerConfig{
-		MaxQueueSize: 10 * 1024,
-		WriteFn:      transport.write,
-		WriteManyFn:  transport.writeMany,
+		MaxMessagesInFrame: maxMessagesInFrame,
+		MaxQueueSize:       10 * 1024,
+		WriteFn:            transport.write,
+		WriteManyFn:        transport.writeMany,
 	}, 0)
 
-	maxMessagesInFrame := 4
 	numMessages := 4 * maxMessagesInFrame
-	// A timer flush writes under the writer lock, which enqueue below waits for:
-	// the transport must not block until all messages are enqueued.
 	transport.ch = make(chan struct{}, numMessages)
 
 	// Timer-driven mode: run() is non-blocking when writeDelay > 0 and useWriteTimer is true.
-	w.run(10*time.Millisecond, maxMessagesInFrame, 0, true)
+	w.run(10*time.Millisecond, 0, true)
 
 	// Enqueue messages - this will trigger the timer
 	for i := 0; i < numMessages; i++ {
@@ -245,17 +250,40 @@ func TestWriterWriteRemaining(t *testing.T) {
 
 func TestWriterDisconnectSlow(t *testing.T) {
 	t.Parallel()
-	transport := newFakeTransport(nil)
+	synctest.Test(t, func(t *testing.T) {
+		started := make(chan struct{})
+		release := make(chan struct{})
+		w := newWriter(writerConfig{
+			MaxQueueSize: 1,
+			WriteFn: func(queue.Item) error {
+				close(started)
+				<-release
+				return nil
+			},
+		}, 0)
+		w.run(time.Millisecond, 0, true)
+		defer func() {
+			close(release)
+			_ = w.close(false)
+		}()
+		msg := queue.Item{Data: []byte("a")}
+		require.Nil(t, w.enqueue(msg))
+		<-started
 
-	w := newWriter(writerConfig{
-		MaxQueueSize: 1,
-		WriteFn:      transport.write,
-		WriteManyFn:  transport.writeMany,
-	}, 0)
-	defer func() { _ = w.close(true) }()
-
-	disconnect := w.enqueue(queue.Item{Data: []byte("test")})
-	require.Equal(t, DisconnectSlow.Code, disconnect.Code)
+		// Once the first message is being written, producers must still be able
+		// to enqueue and detect a full queue before that transport is released.
+		queued := make(chan *Disconnect, 2)
+		go func() {
+			queued <- w.enqueue(msg)
+			queued <- w.enqueueMany(msg)
+		}()
+		synctest.Wait()
+		require.Len(t, queued, 2)
+		require.Nil(t, <-queued)
+		disconnect := <-queued
+		require.NotNil(t, disconnect)
+		require.Equal(t, DisconnectSlow.Code, disconnect.Code)
+	})
 }
 
 func TestWriterDisconnectNormalOnClosedQueue(t *testing.T) {
@@ -267,7 +295,7 @@ func TestWriterDisconnectNormalOnClosedQueue(t *testing.T) {
 		WriteFn:      transport.write,
 		WriteManyFn:  transport.writeMany,
 	}, 0)
-	go w.run(0, 0, 0, false)
+	go w.run(0, 0, false)
 	_ = w.close(true)
 
 	disconnect := w.enqueue(queue.Item{Data: []byte("test")})
@@ -289,7 +317,7 @@ func TestWriterWriteError(t *testing.T) {
 
 	go func() {
 		defer close(doneCh)
-		w.run(0, 0, 0, false)
+		w.run(0, 0, false)
 	}()
 
 	defer func() { _ = w.close(true) }()
@@ -319,11 +347,12 @@ func TestWriterEnqueueMany(t *testing.T) {
 	t.Parallel()
 	transport := newFakeTransport(nil)
 	w := newWriter(writerConfig{
-		MaxQueueSize: 10 * 1024,
-		WriteFn:      transport.write,
-		WriteManyFn:  transport.writeMany,
+		MaxMessagesInFrame: 8,
+		MaxQueueSize:       10 * 1024,
+		WriteFn:            transport.write,
+		WriteManyFn:        transport.writeMany,
 	}, 0)
-	go w.run(0, 8, 0, false)
+	go w.run(0, 0, false)
 	defer func() { _ = w.close(true) }()
 
 	dis := w.enqueueMany(
@@ -351,7 +380,7 @@ func TestWriterEnqueueManyClosed(t *testing.T) {
 		WriteFn:      transport.write,
 		WriteManyFn:  transport.writeMany,
 	}, 0)
-	go w.run(0, 0, 0, false)
+	go w.run(0, 0, false)
 	_ = w.close(true)
 
 	dis := w.enqueueMany(queue.Item{Data: []byte("x")})
@@ -382,11 +411,12 @@ func TestWriterEnqueueManyTimerMode(t *testing.T) {
 	t.Parallel()
 	transport := newFakeTransport(nil)
 	w := newWriter(writerConfig{
-		MaxQueueSize: 10 * 1024,
-		WriteFn:      transport.write,
-		WriteManyFn:  transport.writeMany,
+		MaxMessagesInFrame: 16,
+		MaxQueueSize:       10 * 1024,
+		WriteFn:            transport.write,
+		WriteManyFn:        transport.writeMany,
 	}, 0)
-	w.run(20*time.Millisecond, 16, 0, true) // useWriteTimer=true → timer mode
+	w.run(20*time.Millisecond, 0, true) // useWriteTimer=true → timer mode
 	defer func() { _ = w.close(true) }()
 
 	dis := w.enqueueMany(
@@ -459,13 +489,14 @@ func TestWriter_WriteDelay_SingleMessage(t *testing.T) {
 	t.Parallel()
 	transport := newFakeTransport(nil)
 	w := newWriter(writerConfig{
-		MaxQueueSize: 10 * 1024,
-		WriteFn:      transport.write,
-		WriteManyFn:  transport.writeMany,
+		MaxMessagesInFrame: 16,
+		MaxQueueSize:       10 * 1024,
+		WriteFn:            transport.write,
+		WriteManyFn:        transport.writeMany,
 	}, 0)
 	// Goroutine mode (useWriteTimer=false) with writeDelay > 0 — exercises the
 	// writeDelay branch in waitSendMessage.
-	go w.run(20*time.Millisecond, 16, 0, false)
+	go w.run(20*time.Millisecond, 0, false)
 	defer func() { _ = w.close(true) }()
 
 	dis := w.enqueue(queue.Item{Data: []byte("only-one")})
@@ -485,11 +516,12 @@ func TestWriter_WriteDelay_Unlimited(t *testing.T) {
 	t.Parallel()
 	transport := newFakeTransport(nil)
 	w := newWriter(writerConfig{
-		MaxQueueSize: 10 * 1024,
-		WriteFn:      transport.write,
-		WriteManyFn:  transport.writeMany,
+		MaxMessagesInFrame: -1,
+		MaxQueueSize:       10 * 1024,
+		WriteFn:            transport.write,
+		WriteManyFn:        transport.writeMany,
 	}, 0)
-	go w.run(20*time.Millisecond, -1, 0, false)
+	go w.run(20*time.Millisecond, 0, false)
 	defer func() { _ = w.close(true) }()
 
 	for i := 0; i < 4; i++ {
@@ -510,13 +542,14 @@ func TestWriter_WriteDelay_WriteError(t *testing.T) {
 	t.Parallel()
 	transport := newFakeTransport(errors.New("boom"))
 	w := newWriter(writerConfig{
-		MaxQueueSize: 10 * 1024,
-		WriteFn:      transport.write,
-		WriteManyFn:  transport.writeMany,
+		MaxMessagesInFrame: 16,
+		MaxQueueSize:       10 * 1024,
+		WriteFn:            transport.write,
+		WriteManyFn:        transport.writeMany,
 	}, 0)
 	done := make(chan struct{})
 	go func() {
-		w.run(20*time.Millisecond, 16, 0, false)
+		w.run(20*time.Millisecond, 0, false)
 		close(done)
 	}()
 	defer func() { _ = w.close(false) }()
@@ -541,11 +574,12 @@ func TestWriter_TimerFlush_Unlimited(t *testing.T) {
 	t.Parallel()
 	transport := newFakeTransport(nil)
 	w := newWriter(writerConfig{
-		MaxQueueSize: 10 * 1024,
-		WriteFn:      transport.write,
-		WriteManyFn:  transport.writeMany,
+		MaxMessagesInFrame: -1,
+		MaxQueueSize:       10 * 1024,
+		WriteFn:            transport.write,
+		WriteManyFn:        transport.writeMany,
 	}, 0)
-	w.run(20*time.Millisecond, -1, 0, true) // timer mode + unlimited frame
+	w.run(20*time.Millisecond, 0, true) // timer mode + unlimited frame
 	defer func() { _ = w.close(true) }()
 
 	require.Nil(t, w.enqueueMany(
@@ -562,27 +596,24 @@ func TestWriter_TimerFlush_Unlimited(t *testing.T) {
 	}
 }
 
-// TestWriter_ScheduleFlushLocked_AlreadyScheduled covers the early-return
-// branches in scheduleFlushLocked and scheduleFlushImmediateLocked when a
-// timer is already scheduled.
+// TestWriter_ScheduleFlushLocked_AlreadyScheduled checks that a pending flush is retained.
 func TestWriter_ScheduleFlushLocked_AlreadyScheduled(t *testing.T) {
 	t.Parallel()
 	transport := newFakeTransport(nil)
 	w := newWriter(writerConfig{
-		MaxQueueSize: 10 * 1024,
-		WriteFn:      transport.write,
-		WriteManyFn:  transport.writeMany,
+		MaxMessagesInFrame: 1,
+		MaxQueueSize:       10 * 1024,
+		WriteFn:            transport.write,
+		WriteManyFn:        transport.writeMany,
 	}, 0)
-	w.run(time.Hour, 1, 0, true) // timer mode with very long delay
+	w.run(time.Hour, 0, true) // timer mode with very long delay
 	defer func() { _ = w.close(false) }()
 
-	w.mu.Lock()
-	w.scheduleFlushLocked()
+	w.timerMu.Lock()
+	w.scheduleFlushLocked(time.Hour)
 	require.True(t, w.timerScheduled)
-	// Second call must early-return (no panic, no double-Reset).
-	w.scheduleFlushLocked()
-	w.scheduleFlushImmediateLocked()
-	w.mu.Unlock()
+	w.scheduleFlushLocked(0)
+	w.timerMu.Unlock()
 }
 
 func TestEffectiveShrinkDelay(t *testing.T) {
@@ -593,6 +624,24 @@ func TestEffectiveShrinkDelay(t *testing.T) {
 	require.Equal(t, time.Duration(0), effectiveShrinkDelay(-1))
 	require.Equal(t, time.Duration(0), effectiveShrinkDelay(-time.Second))
 	require.Equal(t, 5*time.Second, effectiveShrinkDelay(5*time.Second))
+
+	for _, delay := range []time.Duration{-time.Second, time.Minute} {
+		synctest.Test(t, func(t *testing.T) {
+			w := newWriter(writerConfig{WriteManyFn: func(...queue.Item) error { return nil }}, 0)
+			w.run(time.Millisecond, delay, true)
+			defer func() { _ = w.close(false) }()
+			require.Nil(t, w.enqueueMany(make([]queue.Item, 16)...))
+			time.Sleep(time.Millisecond)
+			synctest.Wait()
+			require.Zero(t, w.messages.Len())
+			if delay > 0 {
+				require.Equal(t, 16, w.messages.Cap())
+				time.Sleep(delay)
+				synctest.Wait()
+			}
+			require.Equal(t, 2, w.messages.Cap())
+		})
+	}
 }
 
 // TestQueueReclaimsCapacityWhenIdle pins the property the shrink delay exists

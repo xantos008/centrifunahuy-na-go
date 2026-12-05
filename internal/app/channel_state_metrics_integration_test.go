@@ -104,3 +104,33 @@ func TestChannelStateMetricScrape(t *testing.T) {
 		})
 	}
 }
+
+func TestNamedStatePresenceIntegration(t *testing.T) {
+	port := os.Getenv("CEDRAZEKA_TEST_STATE_REDIS_PORT")
+	if port == "" {
+		t.Skip("set CEDRAZEKA_TEST_STATE_REDIS_PORT to the disposable loopback Redis port")
+	}
+	var notified atomic.Bool
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		notified.Store(true)
+		_, _ = io.WriteString(w, `{"result":{}}`)
+	}))
+	t.Cleanup(hook.Close)
+	cfg := fmt.Sprintf(`{"http_server":{"address":"127.0.0.1","port":"0"},
+		"client":{"token":{"hmac_secret_key":"test-key"}},"usage_stats":{"disabled":true},
+		"presence_managers":[{"name":"events","enabled":true,"type":"redis","redis":{
+			"address":%q,"prefix":"named-state-%d","channel_state":{"num_partitions":1}}}],
+		"channel":{"proxy":{"state":{"endpoint":%q,"timeout":"1s"}},
+			"namespaces":[{"name":"room","presence":true,"state_proxy_enabled":true,
+			"allow_subscribe_for_client":true,"presence_manager_name":"events"}]}}`,
+		"127.0.0.1:"+port, time.Now().UnixNano(), hook.URL)
+	a, err := newTestApp(t, cfg)
+	require.NoError(t, err)
+	require.NoError(t, a.Start())
+	ws := connectRateLimitClient(t, a)
+	require.NotNil(t, rateLimitCommand(t, ws, `{"id":2,"subscribe":{"channel":"room:one"}}`).Subscribe)
+	stats, err := a.node.PresenceStats("room:one")
+	require.NoError(t, err)
+	require.Equal(t, 1, stats.NumClients)
+	require.Eventually(t, notified.Load, 8*time.Second, 50*time.Millisecond)
+}

@@ -1,3 +1,5 @@
+// Modified by the Cedrazeka authors, 2026. See NOTICE.
+
 package centrifuge
 
 import (
@@ -1206,6 +1208,8 @@ func TestErrors(t *testing.T) {
 
 func TestSingleFlightHistory(t *testing.T) {
 	t.Parallel()
+	t.Run("query identity", testHistoryFlightKey)
+	t.Run("node isolation and retry", testHistoryIsolationAndRetry)
 	node := defaultNodeNoHandlers()
 	node.config.UseSingleFlight = true
 	defer func() { _ = node.Shutdown(context.Background()) }()
@@ -1226,6 +1230,7 @@ func TestSingleFlightHistory(t *testing.T) {
 
 func TestSingleFlightPresence(t *testing.T) {
 	t.Parallel()
+	t.Run("overlapping presence and stats", testReadSingleFlightPresence)
 	node := defaultNodeNoHandlers()
 	node.config.UseSingleFlight = true
 
@@ -1890,13 +1895,13 @@ func TestNode_mapStateKey(t *testing.T) {
 		Cursor: "abc", Limit: 10, Key: "k1", Asc: true, AllowCached: true,
 		Revision: &StreamPosition{Offset: 42, Epoch: "e1"},
 	})
-	require.Contains(t, key, "cursor:abc")
+	require.Contains(t, key, `cursor:"abc"`)
 	require.Contains(t, key, "limit:10")
-	require.Contains(t, key, "key:k1")
+	require.Contains(t, key, `key:"k1"`)
 	require.Contains(t, key, "asc:1")
 	require.Contains(t, key, "cached:1")
 	require.Contains(t, key, "rev_offset:42")
-	require.Contains(t, key, "rev_epoch:e1")
+	require.Contains(t, key, `rev_epoch:"e1"`)
 }
 
 func TestNode_mapStreamKey(t *testing.T) {
@@ -1916,9 +1921,11 @@ func TestNode_mapStreamKey(t *testing.T) {
 		},
 	})
 	require.Contains(t, key, "since_offset:5")
-	require.Contains(t, key, "since_epoch:e2")
+	require.Contains(t, key, `since_epoch:"e2"`)
 	require.Contains(t, key, "limit:20")
 	require.Contains(t, key, "reverse:true")
+	require.NotEqual(t, n.mapStreamKey("ch1", MapReadStreamOptions{}),
+		n.mapStreamKey("ch1", MapReadStreamOptions{AllowCached: true}))
 }
 
 func TestNode_MapStats(t *testing.T) {
@@ -2134,6 +2141,7 @@ func TestNodeMapStreamReadWithSingleFlight(t *testing.T) {
 // TestNodeMapStatsWithSingleFlight covers the UseSingleFlight branch for stats.
 func TestNodeMapStatsWithSingleFlight(t *testing.T) {
 	t.Parallel()
+	t.Run("server read coalescing preserves independent contexts", testIndependentMapCancellation)
 	node, broker := newTestNodeWithMapBroker(t)
 	node.config.UseSingleFlight = true
 

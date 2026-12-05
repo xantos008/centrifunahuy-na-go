@@ -19,6 +19,7 @@ func revocationSettings(cfg *config.Config) map[revocation.Kind]configtypes.Revo
 func (a *App) configureRevocation() error {
 	cfg := a.container.ConfigRef()
 	stores := map[revocation.Kind]revocation.Store{}
+	postgresReady := false
 	for k, setting := range revocationSettings(cfg) {
 		if !setting.Active() {
 			continue
@@ -29,13 +30,20 @@ func (a *App) configureRevocation() error {
 		case "redis":
 			store, err = revocation.NewRedis(setting.Redis, k)
 		case "database":
-			store, err = revocation.NewPostgres(a.lifecycle.Context(), cfg.Database.PostgreSQL.DSN, k)
+			pool := a.database.Primary()
+			if !postgresReady {
+				if err := revocation.InitPostgresSchema(a.lifecycle.Context(), pool); err != nil {
+					return err
+				}
+				postgresReady = true
+			}
+			store = revocation.UsePostgres(pool, k)
 		}
 		if err != nil {
 			return err
 		}
 		stores[k] = store
-		if store != nil {
+		if setting.StorageType == "redis" && store != nil {
 			a.lifecycle.OnStop(string(k)+" rule storage", func(context.Context) error { store.Close(); return nil })
 		}
 	}
@@ -61,7 +69,7 @@ func checkRevocationReload(old, next *config.Config) error {
 		if !a.Active() && !b.Active() {
 			continue
 		}
-		if !reflect.DeepEqual(a, b) || a.StorageType == "database" && old.Database != next.Database {
+		if !reflect.DeepEqual(a, b) || a.StorageType == "database" && !old.Database.Equal(next.Database) {
 			return errors.New("access revocation storage changed and requires a restart")
 		}
 	}

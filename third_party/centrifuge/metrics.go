@@ -160,8 +160,10 @@ type metrics struct {
 	// brokerPubSub and mapBrokerPubSub bundle the Redis PUB/SUB metric vectors per
 	// broker kind so the shared pub/sub loop reports under each broker's own
 	// subsystem: broker_* for RedisBroker, map_broker_* for RedisMapBroker.
-	brokerPubSub    redisPubSubMetrics
-	mapBrokerPubSub redisPubSubMetrics
+	brokerPubSub     redisPubSubMetrics
+	mapBrokerPubSub  redisPubSubMetrics
+	brokerGrouped    redisGroupedMetrics
+	mapBrokerGrouped redisGroupedMetrics
 
 	// Shared poll metrics.
 	sharedPollCycleDurationHistogram     *prometheus.HistogramVec
@@ -1017,6 +1019,8 @@ func newMetricsRegistry(config MetricsConfig) (*metrics, error) {
 			Help:      "Number of messages buffered in Redis PUB/SUB.",
 		}, []string{"broker_name", "channel_type", "pub_sub_processor"}),
 	}
+	m.brokerGrouped = newRedisGroupedMetrics(metricsNamespace, "broker", config.EnableNativeHistograms)
+	m.mapBrokerGrouped = newRedisGroupedMetrics(metricsNamespace, "map_broker", config.EnableNativeHistograms)
 
 	// Register every collector before deriving anything from it: when a
 	// collector is already registered (a second Node in the same process),
@@ -1066,6 +1070,8 @@ func newMetricsRegistry(config MetricsConfig) (*metrics, error) {
 		registerCollector(registerer, &m.mapBrokerPubSub.errors),
 		registerCollector(registerer, &m.mapBrokerPubSub.dropped),
 		registerCollector(registerer, &m.mapBrokerPubSub.buffered),
+		m.brokerGrouped.register(registerer),
+		m.mapBrokerGrouped.register(registerer),
 		registerCollector(registerer, &m.sharedPollCycleDurationHistogram),
 		registerCollector(registerer, &m.sharedPollCycleWorkDurationHistogram),
 		registerCollector(registerer, &m.sharedPollHandlerDurationHistogram),

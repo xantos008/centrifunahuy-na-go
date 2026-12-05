@@ -9,6 +9,7 @@ import (
 	"github.com/xantos008/centrifunahuy-na-go/internal/configtypes"
 
 	"github.com/centrifugal/centrifuge"
+	"github.com/redis/rueidis"
 	"github.com/stretchr/testify/require"
 )
 
@@ -20,7 +21,7 @@ func TestGetRedisShardConfigsAWSIAMAuth(t *testing.T) {
 		ClusterAddress: []string{"127.0.0.1:7000,127.0.0.1:7001"},
 		User:           "iam-user-01",
 		AWSIAMAuth:     configtypes.RedisAWSIAMAuth{Enabled: true, ServerlessCacheName: "cache-01", Region: "us-east-1"},
-	})
+	}, configtypes.RedisPubSub{})
 	require.NoError(t, err)
 	require.Len(t, shardConfigs, 1)
 	require.NotNil(t, shardConfigs[0].AuthCredentialsFn)
@@ -35,8 +36,48 @@ func TestGetRedisShardConfigsBadIAMAuth(t *testing.T) {
 	_, err := getRedisShardConfigs(configtypes.Redis{
 		Password:   "pass",
 		GCPIAMAuth: configtypes.RedisGCPIAMAuth{Enabled: true},
-	})
+	}, configtypes.RedisPubSub{})
 	require.ErrorContains(t, err, "password must not be set")
+}
+
+func TestGetRedisShardConfigsReplicaClient(t *testing.T) {
+	for _, cfg := range []configtypes.Redis{
+		{Address: []string{"localhost:7000", "redis+cluster://localhost:7001"}},
+		{ClusterAddress: []string{"localhost:7000", "localhost:7001"}},
+		{SentinelAddress: []string{"localhost:26379", "localhost:26380"}, SentinelMasterName: "primary"},
+	} {
+		cfg.ReplicaClient.Enabled = true
+		shards, err := getRedisShardConfigs(cfg, configtypes.RedisPubSub{})
+		require.NoError(t, err)
+		require.Len(t, shards, 2)
+		for _, shard := range shards {
+			require.True(t, shard.ReplicaClientEnabled)
+		}
+	}
+}
+
+func TestGetRedisShardConfigsPubSubConnectionBudget(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		partitions int
+		group      bool
+		pool       int
+	}{
+		{"default", 0, false, 0},
+		{"small", 16, false, rueidis.DefaultPoolSize},
+		{"maximum", 4096, false, 4100},
+		{"grouped maximum", 4096, true, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			shards, err := getRedisShardConfigs(configtypes.Redis{ClusterAddress: []string{"localhost:7000"}}, configtypes.RedisPubSub{
+				ShardedPubSubPartitions:  tt.partitions,
+				GroupShardedPubSubByNode: tt.group,
+			})
+			require.NoError(t, err)
+			require.Len(t, shards, 1)
+			require.Equal(t, tt.pool, shards[0].BlockingPoolSize)
+		})
+	}
 }
 
 func TestMergeModes(t *testing.T) {

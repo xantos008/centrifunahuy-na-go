@@ -62,3 +62,36 @@ func TestChannelStateConfiguration(t *testing.T) {
 	cfg.PresenceManager.Redis.ChannelState.NumPartitions = 0
 	require.ErrorContains(t, cfg.Validate(), "presence_manager.redis.channel_state.num_partitions")
 }
+
+func TestNamedChannelStateConfiguration(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Channel.Proxy.State.Endpoint = "http://localhost:3000/channel_state"
+	cfg.Channel.Namespaces = configtypes.ChannelNamespaces{{
+		Name: "chat",
+		ChannelOptions: configtypes.ChannelOptions{
+			Presence: true, StateProxyEnabled: true, PresenceManagerName: "named",
+		},
+	}}
+	cfg.PresenceManagers = configtypes.NamedPresenceManagers{{
+		Name: "named",
+		PresenceManager: configtypes.PresenceManager{
+			Enabled: true, Type: "redis",
+			Redis: configtypes.RedisPresenceManager{
+				RedisPresenceManagerCommon: configtypes.RedisPresenceManagerCommon{
+					ChannelState: configtypes.ChannelState{NumPartitions: 3},
+				},
+			},
+		},
+	}}
+
+	require.NoError(t, cfg.Validate(), "named route works with the default memory presence manager")
+	require.True(t, cfg.HasChannelState())
+	require.True(t, cfg.HasChannelStateFor("named"))
+	require.False(t, cfg.HasChannelStateFor(""))
+	presence, ok := cfg.ChannelStatePresenceFor("named")
+	require.True(t, ok)
+	require.Equal(t, 3, presence.ChannelState.NumPartitions)
+
+	cfg.PresenceManagers[0].Redis.ChannelState.NumPartitions = 0
+	require.ErrorContains(t, cfg.Validate(), "presence_managers \"named\" redis.channel_state.num_partitions")
+}

@@ -22,12 +22,12 @@ import (
 	"github.com/xantos008/centrifunahuy-na-go/internal/proxyproto"
 )
 
-func (a *App) configureChannelState(fallback centrifuge.PresenceManager) (centrifuge.PresenceManager, error) {
+func (a *App) configureChannelState(name string, fallback centrifuge.PresenceManager) (centrifuge.PresenceManager, error) {
 	cfg := a.container.ConfigRef()
-	if !cfg.HasChannelState() {
+	if !cfg.HasChannelStateFor(name) {
 		return fallback, nil
 	}
-	presence, ok := cfg.ChannelStatePresence()
+	presence, ok := cfg.ChannelStatePresenceFor(name)
 	if !ok {
 		return nil, errors.New("channel state events require Redis presence")
 	}
@@ -40,10 +40,14 @@ func (a *App) configureChannelState(fallback centrifuge.PresenceManager) (centri
 	summary := metrics.ProxyCallDurationSummary.WithLabelValues(labels...)
 	histogram := metrics.ProxyCallDurationHistogram.WithLabelValues(labels...)
 	failures := metrics.ProxyCallErrorCount.WithLabelValues(labels...)
+	queueName := config.DefaultProxyName
+	if name != "" {
+		queueName = "presence:" + name
+	}
 	lag := prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Namespace: brand.Ident(), Name: "channel_state_events_queue_consuming_lag_milliseconds",
 		Help:        "Age in milliseconds of the oldest queued channel state event at the last Redis poll.",
-		ConstLabels: prometheus.Labels{"name": config.DefaultProxyName},
+		ConstLabels: prometheus.Labels{"name": queueName},
 	}, []string{"partition"})
 	if err := a.metricsRegistry.Register(lag); err != nil {
 		return nil, fmt.Errorf("register channel state queue metric: %w", err)
@@ -64,7 +68,7 @@ func (a *App) configureChannelState(fallback centrifuge.PresenceManager) (centri
 		Partitions:   presence.ChannelState.NumPartitions,
 		Enabled: func(channel string) bool {
 			opts, found, err := a.container.ChannelOptionsRef(channel)
-			return err == nil && found && opts.StateProxyEnabled
+			return err == nil && found && opts.StateProxyEnabled && opts.PresenceManagerName == name
 		},
 		Fallback: fallback,
 		Notify: func(ctx context.Context, events []*proxyproto.ChannelEvent) error {
@@ -92,7 +96,7 @@ func checkChannelStateReload(old, next *config.Config) error {
 	if !oldEnabled && !nextEnabled {
 		return nil
 	}
-	if oldEnabled != nextEnabled || channelStateRoutesChanged(old.Channel, next.Channel) {
+	if oldEnabled != nextEnabled || channelFlagRoutesChanged(old.Channel, next.Channel, func(opts *configtypes.ChannelOptions) bool { return opts.StateProxyEnabled }) {
 		return errors.New("channel state routing changed and requires a restart")
 	}
 	oldProxy, nextProxy := old.Channel.Proxy.State, next.Channel.Proxy.State
@@ -106,25 +110,26 @@ func checkChannelStateReload(old, next *config.Config) error {
 	return nil
 }
 
-func channelStateRoutesChanged(old, next configtypes.Channel) bool {
-	if old.WithoutNamespace.StateProxyEnabled != next.WithoutNamespace.StateProxyEnabled || old.Patterns != next.Patterns ||
+func channelFlagRoutesChanged(old, next configtypes.Channel, enabled func(*configtypes.ChannelOptions) bool) bool {
+	if enabled(&old.WithoutNamespace) != enabled(&next.WithoutNamespace) || old.Patterns != next.Patterns ||
 		old.PrivatePrefix != next.PrivatePrefix || old.NamespaceBoundary != next.NamespaceBoundary {
 		return true
 	}
-	// An unmonitored slash pattern can take precedence over a monitored one.
+	// An opted-out slash pattern can take precedence over an opted-in one.
 	type route struct {
 		pattern string
-		state   bool
+		enabled bool
 	}
 	routes := func(c configtypes.Channel) map[string]route {
 		matches := make(map[string]route)
 		for _, ns := range c.Namespaces {
+			active := enabled(&ns.ChannelOptions)
 			pattern := ""
 			if c.Patterns {
 				pattern = ns.Pattern
 			}
-			if ns.StateProxyEnabled || pattern != "" {
-				matches[ns.Name] = route{pattern: pattern, state: ns.StateProxyEnabled}
+			if active || pattern != "" {
+				matches[ns.Name] = route{pattern: pattern, enabled: active}
 			}
 		}
 		return matches

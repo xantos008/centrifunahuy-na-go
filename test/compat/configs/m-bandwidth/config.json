@@ -1,0 +1,45 @@
+{
+  "client": {
+    "allowed_origins": ["*"],
+    "token": {
+      "hmac_secret_key": "compat-test-hmac-secret-not-a-real-secret"
+    }
+  },
+  "http_api": {
+    "key": "compat-test-api-key"
+  },
+  "health": {
+    "enabled": true
+  },
+  "map_broker": {
+    "type": "memory",
+    "cache": {"enabled": true}
+  },
+  "channel": {
+    "namespaces": [
+      {
+        "name": "pub",
+        "allow_subscribe_for_client": true,
+        "allow_channel_compaction": true
+      },
+      {
+        "name": "plain",
+        "allow_subscribe_for_client": true
+      },
+      {
+        "name": "positions",
+        "subscription_type": "map",
+        "map": {
+          "mode": "persistent",
+          "full_state_channel_prefix": "frames:",
+          "full_state_tick_interval": "10ms"
+        }
+      },
+      {
+        "name": "frames",
+        "allowed_delta_types": ["fossil"],
+        "allow_subscribe_for_client": true
+      }
+    ]
+  }
+}

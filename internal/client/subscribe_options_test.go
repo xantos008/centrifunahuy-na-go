@@ -18,6 +18,8 @@ func TestApplyNamespaceSubscribeOptions(t *testing.T) {
 	chOpts := configtypes.ChannelOptions{
 		HistoryMetaTTL:                  configtypes.Duration(48 * time.Hour),
 		RecoveryMaxPublicationLimit:     3000,
+		AllowChannelCompaction:          true,
+		ClientPublishDebounceInterval:   configtypes.Duration(250 * time.Millisecond),
 		MapClientsPresenceChannelPrefix: "clients:",
 		MapUsersPresenceChannelPrefix:   "users:",
 	}
@@ -27,6 +29,8 @@ func TestApplyNamespaceSubscribeOptions(t *testing.T) {
 	applyNamespaceSubscribeOptions(&options, chOpts, "ns:room", centrifuge.SubscriptionTypeMap)
 	require.Equal(t, 48*time.Hour, options.HistoryMetaTTL)
 	require.Equal(t, 3000, options.RecoveryMaxPublicationLimit)
+	require.True(t, options.AllowChannelCompaction)
+	require.Equal(t, 250*time.Millisecond, options.ClientPublishDebounceInterval)
 	require.True(t, options.MapRemoveClientOnUnsubscribe)
 	require.Equal(t, "clients:ns:room", options.MapClientPresenceChannel)
 	require.Equal(t, "users:ns:room", options.MapUserPresenceChannel)
@@ -37,8 +41,10 @@ func TestApplyNamespaceSubscribeOptions(t *testing.T) {
 	options = centrifuge.SubscribeOptions{}
 	applyNamespaceSubscribeOptions(&options, configtypes.ChannelOptions{}, "room", centrifuge.SubscriptionTypeStream)
 	require.Equal(t, centrifuge.SubscriptionTypeStream, options.Type)
+	require.False(t, options.AllowChannelCompaction)
 	require.Empty(t, options.MapClientPresenceChannel)
 	require.Empty(t, options.MapUserPresenceChannel)
+	require.Zero(t, options.ClientPublishDebounceInterval)
 }
 
 func TestApplyRequestedPositioningRecovery(t *testing.T) {

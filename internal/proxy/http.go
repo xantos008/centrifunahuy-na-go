@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/xantos008/centrifunahuy-na-go/internal/clientcontext"
 	"github.com/xantos008/centrifunahuy-na-go/internal/configtypes"
@@ -40,8 +41,10 @@ type HTTPCaller interface {
 }
 
 type httpCaller struct {
-	Endpoint   string
-	HTTPClient *http.Client
+	Endpoint    string
+	HTTPClient  *http.Client
+	fastRequest *http.Request
+	fastTimeout time.Duration
 }
 
 // NewHTTPCaller creates new HTTPCaller.
@@ -65,7 +68,7 @@ func closeHTTPCaller(c HTTPCaller) error {
 	return nil
 }
 
-func proxyHTTPClient(p configtypes.Proxy, logTraceEntity string) (*http.Client, error) {
+func newProxyHTTPCaller(p configtypes.Proxy, logTraceEntity string) (HTTPCaller, error) {
 	var tlsConfig *tls.Config
 	if p.HTTP.TLS.Enabled {
 		var err error
@@ -74,13 +77,29 @@ func proxyHTTPClient(p configtypes.Proxy, logTraceEntity string) (*http.Client, 
 			return nil, fmt.Errorf("error creating TLS config: %w", err)
 		}
 	}
-	return &http.Client{
-		Transport: &http.Transport{
-			MaxIdleConnsPerHost: DefaultMaxIdleConnsPerHost,
-			TLSClientConfig:     tlsConfig,
-		},
-		Timeout: p.Timeout.ToDuration(),
-	}, nil
+	transport := &http.Transport{
+		MaxIdleConnsPerHost: DefaultMaxIdleConnsPerHost,
+		TLSClientConfig:     tlsConfig,
+	}
+	client := &http.Client{
+		Transport: transport,
+		Timeout:   p.Timeout.ToDuration(),
+	}
+	if !p.HTTP.UseFastClient {
+		return NewHTTPCaller(client), nil
+	}
+
+	protocols := &http.Protocols{}
+	protocols.SetHTTP1(true)
+	transport.Protocols = protocols
+	template, err := http.NewRequest(http.MethodPost, p.Endpoint, nil)
+	if err != nil {
+		// The parse error can include the raw endpoint and its credentials.
+		return nil, errors.New("invalid fast HTTP proxy endpoint")
+	}
+	timeout := client.Timeout
+	client.Timeout = 0
+	return &httpCaller{Endpoint: p.Endpoint, HTTPClient: client, fastRequest: template, fastTimeout: timeout}, nil
 }
 
 type statusCodeError struct {
@@ -92,12 +111,31 @@ func (e *statusCodeError) Error() string {
 }
 
 func (c *httpCaller) CallHTTP(ctx context.Context, endpoint string, header http.Header, reqData []byte) ([]byte, error) {
-	req, err := http.NewRequest("POST", endpoint, bytes.NewReader(reqData))
+	var req *http.Request
+	var err error
+	if c.fastRequest != nil {
+		if c.fastTimeout > 0 {
+			// A single request context covers redirects and the response read
+			// without the extra request and body wrappers of Client.Timeout.
+			deadline := time.Now().Add(c.fastTimeout)
+			if current, ok := ctx.Deadline(); !ok || deadline.Before(current) {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithDeadline(ctx, deadline)
+				defer cancel()
+			}
+		}
+		req, err = c.newFastRequest(ctx, endpoint, reqData)
+	} else {
+		req, err = http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(reqData))
+		if err == nil {
+			req = req.WithContext(ctx)
+		}
+	}
 	if err != nil {
 		return nil, fmt.Errorf("error constructing HTTP request: %w", err)
 	}
 	req.Header = header
-	resp, err := c.HTTPClient.Do(req.WithContext(ctx))
+	resp, err := c.HTTPClient.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("HTTP request error: %w", err)
 	}
@@ -105,7 +143,12 @@ func (c *httpCaller) CallHTTP(ctx context.Context, endpoint string, header http.
 	if resp.StatusCode != http.StatusOK {
 		return nil, &statusCodeError{resp.StatusCode}
 	}
-	respData, err := io.ReadAll(resp.Body)
+	var respData []byte
+	if c.fastRequest != nil {
+		respData, err = readFastHTTPBody(resp)
+	} else {
+		respData, err = io.ReadAll(resp.Body)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("error reading HTTP body: %w", err)
 	}

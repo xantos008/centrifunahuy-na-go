@@ -36,6 +36,11 @@ func EffectiveView(startup, current *Config) *Config {
 		view.Client.SubscriptionToken.Token = current.Client.SubscriptionToken.Token
 	}
 	view.Client.ConnectionLimit = current.Client.ConnectionLimit
+	view.Client.WriteDelay = current.Client.WriteDelay
+	view.Client.WriteWithTimer = current.Client.WriteWithTimer
+	view.Client.QueueShrinkDelay = current.Client.QueueShrinkDelay
+	view.Client.MaxMessagesInFrame = current.Client.MaxMessagesInFrame
+	view.Client.ReplyWithoutQueue = current.Client.ReplyWithoutQueue
 	view.Client.LabelLimits = current.Client.LabelLimits
 	view.Client.AllowAnonymousConnectWithoutToken = current.Client.AllowAnonymousConnectWithoutToken
 	view.Client.DisallowAnonymousConnectionTokens = current.Client.DisallowAnonymousConnectionTokens
@@ -44,6 +49,9 @@ func EffectiveView(startup, current *Config) *Config {
 	view.Client.SubscribeToUserPersonalChannel = current.Client.SubscribeToUserPersonalChannel
 	view.SharedPoll = current.SharedPoll
 	view.SharedPoll.ConcurrencyLimit = startup.SharedPoll.ConcurrencyLimit
+	view.SharedPoll.Notification = startup.SharedPoll.Notification
+	view.SharedPoll.Notification.BatchMaxSize = current.SharedPoll.Notification.BatchMaxSize
+	view.SharedPoll.Notification.BatchMaxDelay = current.SharedPoll.Notification.BatchMaxDelay
 	view.UserStatus.DisableForClient = current.UserStatus.DisableForClient
 	view.UserStatus.StateRegex = current.UserStatus.StateRegex
 	return &view

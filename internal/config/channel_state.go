@@ -18,6 +18,15 @@ func (c *Config) HasChannelState() bool {
 	})
 }
 
+// HasChannelStateFor reports whether the selected presence manager handles
+// channel state events. An empty name selects the default manager.
+func (c *Config) HasChannelStateFor(name string) bool {
+	opts := &c.Channel.WithoutNamespace
+	return opts.StateProxyEnabled && opts.PresenceManagerName == name || slices.ContainsFunc(c.Channel.Namespaces, func(ns configtypes.ChannelNamespace) bool {
+		return ns.StateProxyEnabled && ns.PresenceManagerName == name
+	})
+}
+
 // ChannelStatePresence returns the effective Redis presence configuration.
 func (c *Config) ChannelStatePresence() (configtypes.RedisPresenceManager, bool) {
 	if c.PresenceManager.Enabled {
@@ -27,6 +36,20 @@ func (c *Config) ChannelStatePresence() (configtypes.RedisPresenceManager, bool)
 		RedisPrefixed:              c.Engine.Redis.RedisPrefixed,
 		RedisPresenceManagerCommon: c.Engine.Redis.RedisPresenceManagerCommon,
 	}, c.Engine.Type == "redis"
+}
+
+// ChannelStatePresenceFor returns the effective Redis presence configuration
+// for the given manager. An empty name selects the default manager.
+func (c *Config) ChannelStatePresenceFor(name string) (configtypes.RedisPresenceManager, bool) {
+	if name == "" {
+		return c.ChannelStatePresence()
+	}
+	for _, manager := range c.PresenceManagers {
+		if manager.Name == name && manager.Enabled && manager.Type == "redis" {
+			return manager.Redis, true
+		}
+	}
+	return configtypes.RedisPresenceManager{}, false
 }
 
 func (c *Config) validateChannelState() error {
@@ -39,12 +62,34 @@ func (c *Config) validateChannelState() error {
 	if c.Channel.Proxy.State.Timeout <= 0 {
 		return errors.New("channel.proxy.state.timeout must be positive")
 	}
-	presence, ok := c.ChannelStatePresence()
+	seen := make(map[string]bool)
+	check := func(opts *configtypes.ChannelOptions) error {
+		if !opts.StateProxyEnabled || seen[opts.PresenceManagerName] {
+			return nil
+		}
+		seen[opts.PresenceManagerName] = true
+		return c.validateChannelStatePresence(opts.PresenceManagerName)
+	}
+	if err := check(&c.Channel.WithoutNamespace); err != nil {
+		return err
+	}
+	for i := range c.Channel.Namespaces {
+		if err := check(&c.Channel.Namespaces[i].ChannelOptions); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *Config) validateChannelStatePresence(name string) error {
+	presence, ok := c.ChannelStatePresenceFor(name)
 	if !ok {
 		return errors.New("state_proxy_enabled requires a Redis presence manager")
 	}
 	path := "engine.redis.channel_state"
-	if c.PresenceManager.Enabled {
+	if name != "" {
+		path = fmt.Sprintf("presence_managers %q redis.channel_state", name)
+	} else if c.PresenceManager.Enabled {
 		path = "presence_manager.redis.channel_state"
 	}
 	if presence.ChannelState.NumPartitions < 1 || presence.ChannelState.NumPartitions > maxChannelStatePartitions {

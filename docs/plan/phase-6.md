@@ -172,4 +172,4 @@ All eight steps passed local acceptance. The applicable compatibility inventory 
 
 The full Redis differential and golden packages completed in 482 s and 268 s respectively. The sharded Redis profile exercised TLS HTTP/2 gRPC and QUIC WebTransport JSON and protobuf delivery, including the pinned reference ALPN difference. Cloud and Kafka adapter profiles are part of the CI matrix; this local exit run covered the eleven broker and transport profiles listed above. [Compatibility harness](../testing/compatibility-suite.md)
 
-The local acceptance date precedes the remote merge. The phase is submitted as one PR from `phase-6/observability` into `main`. The repository owner handles the merge.
+Remote merge verified. Phase head `928d982` reached `main` in merge commit `feb7ef6`. Phase 6 is closed. [Pull request #14](https://github.com/xantos008/centrifunahuy-na-go/pull/14)

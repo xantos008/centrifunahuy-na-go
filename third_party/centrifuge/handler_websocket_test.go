@@ -10,9 +10,11 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"runtime"
 	"runtime/pprof"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -840,6 +842,7 @@ func BenchmarkWsPubSub(b *testing.B) {
 
 func TestWsBroadcastCompressionCache(t *testing.T) {
 	t.Parallel()
+	t.Run("opcode negotiation and budget", testPreparedCacheWire)
 	n := defaultTestNode()
 	defer func() { _ = n.Shutdown(context.Background()) }()
 
@@ -901,7 +904,7 @@ func BenchmarkWsBroadcastCompressionCache(b *testing.B) {
 	numUniqueMessages := 100
 	payloads := make([][]byte, numUniqueMessages)
 	for i := 0; i < numUniqueMessages; i++ {
-		payloads[i] = []byte(fmt.Sprintf(`{"input": "test", "id": %d}`, i))
+		payloads[i] = []byte(fmt.Sprintf(`{"input": %q, "id": %d}`, strings.Repeat("market-data-", 100), i))
 	}
 
 	benchmarks := []struct {
@@ -928,6 +931,7 @@ func BenchmarkWsBroadcastCompressionCache(b *testing.B) {
 				// run lasting longer than the ping interval loses its connections mid-measurement.
 				PingPongConfig:                      PingPongConfig{PingInterval: time.Hour, PongTimeout: time.Minute},
 				Compression:                         true,
+				CompressionLevel:                    1,
 				CompressionPreparedMessageCacheSize: bm.cacheSizeMB * 1024 * 1024,
 			})))
 			server := httptest.NewServer(mux)
@@ -945,8 +949,14 @@ func BenchmarkWsBroadcastCompressionCache(b *testing.B) {
 					_ = conn.Close()
 				}
 			}()
+			sampleEvery := max(1, (b.N+4095)/4096)
+			latencies := make([]time.Duration, 0, min(b.N, 4096))
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
+				var start time.Time
+				if i%sampleEvery == 0 {
+					start = time.Now()
+				}
 				payload := payloads[i%bm.uniqueMessages]
 				_, err := n.Publish("test", payload)
 				if err != nil {
@@ -958,7 +968,13 @@ func BenchmarkWsBroadcastCompressionCache(b *testing.B) {
 						panic(err)
 					}
 				}
+				if !start.IsZero() {
+					latencies = append(latencies, time.Since(start))
+				}
 			}
+			b.StopTimer()
+			slices.Sort(latencies)
+			b.ReportMetric(float64(latencies[(len(latencies)*99-1)/100].Nanoseconds()), "p99-ns/broadcast")
 		})
 	}
 }
@@ -2041,12 +2057,14 @@ func benchWsConnFootprint(b *testing.B, p wsFootprintParams) {
 	heapDelta := int64(after.HeapAlloc) - int64(before.HeapAlloc)
 	goroutineDelta := goroutinesAfter - goroutinesBefore
 
-	// Each connection must have left exactly its read loop behind. Anything else
-	// means the baseline was taken while unrelated goroutines were still
-	// unwinding, which silently skews every metric here - run one variant per
-	// process if this trips.
-	if perConn := float64(goroutineDelta) / float64(b.N); perConn < 0.95 || perConn > 1.05 {
-		b.Fatalf("%.3f goroutines/conn, want ~1.0: measurement baseline is polluted", perConn)
+	// A timer-driven writer leaves only its reader. The default writer also
+	// keeps a dedicated goroutine for the lifetime of the connection.
+	want := 2.0
+	if p.writeWithTimer {
+		want = 1.0
+	}
+	if perConn := float64(goroutineDelta) / float64(b.N); perConn < want-0.05 || perConn > want+0.05 {
+		b.Fatalf("%.3f goroutines/conn, want ~%.1f: measurement baseline is polluted", perConn, want)
 	}
 
 	b.ReportMetric(float64(stackDelta)/float64(b.N), "stack-B/conn")
@@ -2649,4 +2667,65 @@ func TestWsCloseDictionaryCompressionIsIdempotent(t *testing.T) {
 		tr.CloseDictionaryCompression()
 		require.EqualValues(t, 1, cc.closed.Load())
 	})
+}
+
+// Exercise cache hits across different connections with identical payloads.
+func testPreparedCacheWire(t *testing.T) {
+	cache := newCompressedFrameCache(1024)
+	upgrade := websocket.Upgrader{EnableCompression: true}
+	payload := "identical payload"
+	sent := make(chan error, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, _, err := upgrade.Upgrade(w, r, nil)
+		if err != nil {
+			sent <- err
+			return
+		}
+		defer func() { _ = c.Close() }()
+		proto := ProtocolTypeJSON
+		if r.URL.Query().Get("format") == "binary" {
+			proto = ProtocolTypeProtobuf
+		}
+		tr := websocketTransport{conn: c, opts: websocketTransportOptions{protoType: proto, compressionMinSize: 4, preparedCache: cache}}
+		sent <- tr.writeFrame([]byte(r.URL.Query().Get("data")), false)
+	}))
+	defer server.Close()
+	send := func(data string, opcode int, compression bool) {
+		t.Helper()
+		format := "text"
+		if opcode == websocket.BinaryMessage {
+			format = "binary"
+		}
+		dialer := websocket.Dialer{EnableCompression: compression}
+		c, resp, _, err := dialer.Dial("ws"+server.URL[4:]+"?format="+format+"&data="+url.QueryEscape(data), nil)
+		require.NoError(t, err)
+		defer func() { _ = resp.Body.Close(); _ = c.Close() }()
+		require.NoError(t, c.SetReadDeadline(time.Now().Add(5*time.Second)))
+		gotType, got, err := c.ReadMessage()
+		require.NoError(t, err)
+		require.NoError(t, <-sent)
+		require.Equal(t, opcode, gotType)
+		require.Equal(t, data, string(got))
+	}
+	send(payload, websocket.TextMessage, false)
+	send("1234", websocket.TextMessage, true)
+	require.Empty(t, cache.entries)
+	for i := 0; i < 2; i++ {
+		send(payload, websocket.TextMessage, true)
+		send(payload, websocket.BinaryMessage, true)
+	}
+	require.Len(t, cache.entries, 2)
+	for i := 0; i < 12; i++ {
+		send(strconv.Itoa(i)+payload, websocket.TextMessage, true)
+	}
+	require.LessOrEqual(t, cache.used, cache.budget)
+	_, ok := cache.get(websocket.TextMessage, []byte(payload))
+	require.False(t, ok)
+	before := cache.used
+	send(strings.Repeat("x", 1024), websocket.TextMessage, true)
+	require.Equal(t, before, cache.used)
+	key := compressedFrameKey{websocket.TextMessage, "11" + payload}
+	cache.entries[key].Value.(*compressedFrameEntry).expires = time.Now()
+	_, ok = cache.get(key.opcode, []byte(key.payload))
+	require.False(t, ok)
 }

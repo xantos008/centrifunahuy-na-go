@@ -4,12 +4,15 @@ package app
 
 import (
 	"os"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/xantos008/centrifunahuy-na-go/internal/brand"
 	"github.com/xantos008/centrifunahuy-na-go/internal/build"
 	"github.com/xantos008/centrifunahuy-na-go/internal/config"
+	"github.com/xantos008/centrifunahuy-na-go/internal/configtypes"
 	"github.com/xantos008/centrifunahuy-na-go/internal/logging"
 	"github.com/xantos008/centrifunahuy-na-go/internal/pro/metriclabels"
 	"github.com/xantos008/centrifunahuy-na-go/internal/pro/processstats"
@@ -30,6 +33,17 @@ func (a *App) centrifugeNodeConfig() centrifuge.Config {
 	cfgContainer := a.container
 	appCfg := cfgContainer.Config()
 	cfg := centrifuge.Config{}
+	a.setNamedEngineSelectors(&cfg)
+	if a.mapFullState != nil {
+		cfg.Map.GetFullStateSnapshot = a.mapFullState.resolve
+	}
+	cfg.GetPublicationGrouping = func(channel string) (bool, time.Duration) {
+		opts, ok, err := cfgContainer.ChannelOptionsRef(channel)
+		if !ok || err != nil {
+			return true, 0
+		}
+		return opts.PublicationGroupingDisabled, opts.PublicationGroupingMaxDelay.ToDuration()
+	}
 	cfg.Version = version + " " + strings.ToUpper(edition)
 	cfg.Metrics = centrifuge.MetricsConfig{
 		MetricsNamespace:                     brand.Ident(),
@@ -70,33 +84,29 @@ func (a *App) centrifugeNodeConfig() centrifuge.Config {
 	cfg.NodeInfoMetricsAggregateInterval = appCfg.Node.InfoMetricsAggregateInterval.ToDuration()
 	cfg.HistoryMaxPublicationLimit = appCfg.Client.HistoryMaxPublicationLimit
 	cfg.RecoveryMaxPublicationLimit = appCfg.Client.RecoveryMaxPublicationLimit
-	cfg.Map.GetMapChannelOptions = func(channel string) centrifuge.MapChannelOptions {
-		_, _, chOpts, ok, err := cfgContainer.ChannelOptions(channel)
-		if err != nil || !ok {
-			return centrifuge.MapChannelOptions{}
-		}
-		var mode centrifuge.MapMode
-		switch chOpts.Map.Mode {
-		case "ephemeral":
-			mode = centrifuge.MapModeEphemeral
-		case "recoverable":
-			mode = centrifuge.MapModeRecoverable
-		case "persistent":
-			mode = centrifuge.MapModePersistent
-		}
-		return centrifuge.MapChannelOptions{
-			Mode:                              mode,
-			KeyTTL:                            chOpts.Map.KeyTTL.ToDuration(),
-			StreamSize:                        chOpts.Map.StreamSize,
-			StreamTTL:                         chOpts.Map.StreamTTL.ToDuration(),
-			MetaTTL:                           chOpts.Map.MetaTTL.ToDuration(),
-			DefaultPageSize:                   chOpts.Map.DefaultPageSize,
-			MinPageSize:                       chOpts.Map.MinPageSize,
-			MaxPageSize:                       chOpts.Map.MaxPageSize,
-			LiveTransitionMaxPublicationLimit: chOpts.Map.LiveTransitionMaxPublicationLimit,
-			SubscribeCatchUpTimeout:           chOpts.Map.SubscribeCatchUpTimeout.ToDuration(),
+	cfg.UseReadSingleFlight = appCfg.Singleflight.Enabled
+	if hasSharedPositionSync(appCfg.Channel) || hasKeepLatestPublication(appCfg.Channel) {
+		cfg.GetChannelMediumOptions = func(channel string) centrifuge.ChannelMediumOptions {
+			opts, ok, err := cfgContainer.ChannelOptionsRef(channel)
+			if err != nil || !ok {
+				return centrifuge.ChannelMediumOptions{}
+			}
+			return centrifuge.ChannelMediumOptions{
+				SharedPositionSync:    opts.SharedPositionSync,
+				KeepLatestPublication: opts.KeepLatestPublication,
+			}
 		}
 	}
+	if hasChannelBatching(appCfg.Channel) {
+		cfg.GetChannelBatchConfig = func(channel string) centrifuge.ChannelBatchConfig {
+			opts, ok, err := cfgContainer.ChannelOptionsRef(channel)
+			if err != nil || !ok {
+				return centrifuge.ChannelBatchConfig{}
+			}
+			return channelBatchConfig(opts)
+		}
+	}
+	cfg.Map.GetMapChannelOptions = a.mapChannelOptions
 	hasSharedPoll := appCfg.Channel.WithoutNamespace.SubscriptionType == "shared_poll"
 	if !hasSharedPoll {
 		for _, ns := range appCfg.Channel.Namespaces {
@@ -109,7 +119,7 @@ func (a *App) centrifugeNodeConfig() centrifuge.Config {
 	if hasSharedPoll {
 		cfg.SharedPoll.ConcurrencyLimit = appCfg.SharedPoll.ConcurrencyLimit
 		cfg.SharedPoll.GetSharedPollChannelOptions = func(channel string) (centrifuge.SharedPollChannelOptions, bool) {
-			_, _, chOpts, ok, err := cfgContainer.ChannelOptions(channel)
+			chOpts, ok, err := cfgContainer.ChannelOptionsRef(channel)
 			if err != nil || !ok {
 				return centrifuge.SharedPollChannelOptions{}, false
 			}
@@ -117,13 +127,17 @@ func (a *App) centrifugeNodeConfig() centrifuge.Config {
 				return centrifuge.SharedPollChannelOptions{}, false
 			}
 			return centrifuge.SharedPollChannelOptions{
-				MaxKeysPerConnection:   chOpts.SharedPoll.MaxKeysPerConnection,
-				RefreshInterval:        chOpts.SharedPoll.RefreshInterval.ToDuration(),
-				RefreshBatchSize:       chOpts.SharedPoll.RefreshBatchSize,
-				Mode:                   chOpts.SharedPoll.Mode,
-				ChannelShutdownDelay:   chOpts.SharedPoll.ChannelShutdownDelay.ToDuration(),
-				TrackExpiredExtraDelay: chOpts.SharedPoll.TrackExpiredExtraDelay.ToDuration(),
-				PublishEnabled:         chOpts.SharedPoll.PublishEnabled,
+				MaxKeysPerConnection:      chOpts.SharedPoll.MaxKeysPerConnection,
+				RefreshInterval:           chOpts.SharedPoll.RefreshInterval.ToDuration(),
+				RefreshBatchSize:          chOpts.SharedPoll.RefreshBatchSize,
+				Mode:                      chOpts.SharedPoll.Mode,
+				ChannelShutdownDelay:      chOpts.SharedPoll.ChannelShutdownDelay.ToDuration(),
+				TrackExpiredExtraDelay:    chOpts.SharedPoll.TrackExpiredExtraDelay.ToDuration(),
+				PublishEnabled:            chOpts.SharedPoll.PublishEnabled,
+				KeepLatestData:            chOpts.SharedPoll.KeepLatestData,
+				BackpressureMaxInterval:   chOpts.SharedPoll.BackpressureMaxInterval.ToDuration(),
+				NotificationBatchMaxSize:  *chOpts.SharedPoll.Notification.BatchMaxSize,
+				NotificationBatchMaxDelay: chOpts.SharedPoll.Notification.BatchMaxDelay.ToDuration(),
 			}, true
 		}
 	}
@@ -141,6 +155,18 @@ func (a *App) centrifugeNodeConfig() centrifuge.Config {
 	return cfg
 }
 
+func hasSharedPositionSync(cfg configtypes.Channel) bool {
+	return cfg.WithoutNamespace.SharedPositionSync || slices.ContainsFunc(cfg.Namespaces, func(ns configtypes.ChannelNamespace) bool {
+		return ns.SharedPositionSync
+	})
+}
+
+func hasKeepLatestPublication(cfg configtypes.Channel) bool {
+	return cfg.WithoutNamespace.KeepLatestPublication || slices.ContainsFunc(cfg.Namespaces, func(ns configtypes.ChannelNamespace) bool {
+		return ns.KeepLatestPublication
+	})
+}
+
 // nodeName returns a name for this Centrifugo node. If no name provided
 // in configuration then it constructs node name based on hostname and port
 func nodeName(cfg config.Config) string {
@@ -155,4 +181,32 @@ func nodeName(cfg config.Config) string {
 		hostname = "?"
 	}
 	return hostname + "_" + port
+}
+
+func (a *App) mapChannelOptions(channel string) centrifuge.MapChannelOptions {
+	_, _, chOpts, ok, err := a.container.ChannelOptions(channel)
+	if err != nil || !ok {
+		return centrifuge.MapChannelOptions{}
+	}
+	var mode centrifuge.MapMode
+	switch chOpts.Map.Mode {
+	case "ephemeral":
+		mode = centrifuge.MapModeEphemeral
+	case "recoverable":
+		mode = centrifuge.MapModeRecoverable
+	case "persistent":
+		mode = centrifuge.MapModePersistent
+	}
+	return centrifuge.MapChannelOptions{
+		Mode:                              mode,
+		KeyTTL:                            chOpts.Map.KeyTTL.ToDuration(),
+		StreamSize:                        chOpts.Map.StreamSize,
+		StreamTTL:                         chOpts.Map.StreamTTL.ToDuration(),
+		MetaTTL:                           chOpts.Map.MetaTTL.ToDuration(),
+		DefaultPageSize:                   chOpts.Map.DefaultPageSize,
+		MinPageSize:                       chOpts.Map.MinPageSize,
+		MaxPageSize:                       chOpts.Map.MaxPageSize,
+		LiveTransitionMaxPublicationLimit: chOpts.Map.LiveTransitionMaxPublicationLimit,
+		SubscribeCatchUpTimeout:           chOpts.Map.SubscribeCatchUpTimeout.ToDuration(),
+	}
 }

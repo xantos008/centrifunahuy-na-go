@@ -364,7 +364,7 @@ func (s *Handler) handleHistory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	data, err = responseEncoder.EncodeHistory(resp)
+	err = s.writeHistoryJSON(w, resp)
 	if err != nil {
 		metrics.IncAPIErrorStringCode(s.api.config.Protocol, "history", "marshal")
 		s.handleMarshalError(r, w, err)
@@ -373,8 +373,6 @@ func (s *Handler) handleHistory(w http.ResponseWriter, r *http.Request) {
 	if resp.Error != nil {
 		metrics.IncAPIError(s.api.config.Protocol, "history", resp.Error.Code)
 	}
-
-	s.writeJson(w, data)
 }
 
 func (s *Handler) handleHistoryRemove(w http.ResponseWriter, r *http.Request) {

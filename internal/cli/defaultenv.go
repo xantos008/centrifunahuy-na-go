@@ -49,12 +49,16 @@ func defaultEnv(baseFile string, baseNonZeroOnly bool) {
 }
 
 func namedArrayEnvVars() []string {
-	return []string{
-		brand.EnvVar("CHANNEL_NAMESPACES"),
-		brand.EnvVar("RPC_NAMESPACES"),
-		brand.EnvVar("CONSUMERS"),
-		brand.EnvVar("PROXIES"),
+	var vars []string
+	for _, path := range namedArrayConfigPaths {
+		vars = append(vars, configDocEnvName(path))
 	}
+	return vars
+}
+
+var namedArrayConfigPaths = []string{
+	"channel.namespaces", "rpc.namespaces", "consumers", "proxies",
+	"brokers", "presence_managers", "map_brokers",
 }
 
 func printSortedEnvVars(knownEnvVars map[string]envconfig.VarInfo, baseNonZeroOnly bool) {
@@ -63,6 +67,7 @@ func printSortedEnvVars(knownEnvVars map[string]envconfig.VarInfo, baseNonZeroOn
 		envKeys = append(envKeys, env)
 	}
 	sort.Strings(envKeys)
+	namedArrays := namedArrayEnvVars()
 	for _, env := range envKeys {
 		if strings.HasSuffix(env, "-") {
 			// Hacky way to skip unnecessary struct field, can be based on struct tag.
@@ -75,26 +80,15 @@ func printSortedEnvVars(knownEnvVars map[string]envconfig.VarInfo, baseNonZeroOn
 		if baseNonZeroOnly && !varInfo.NonZeroInFile {
 			continue
 		}
-		value := valueToStringReflect(knownEnvVars[env].Field)
-		if slices.Contains(namedArrayEnvVars(), env) { // Special handling for named array env vars.
-			var items []struct {
-				Name string `json:"name"`
-			}
-			s, err := strconv.Unquote(value)
-			if err != nil {
-				fmt.Printf("error: %v\n", err)
-				os.Exit(1)
-			}
-			err = json.Unmarshal([]byte(s), &items)
-			if err != nil {
-				fmt.Printf("error: %v\n", err)
-				os.Exit(1)
-			}
-			names := make([]string, len(items))
-			for i, item := range items {
-				names[i] = item.Name
+		var value string
+		if slices.Contains(namedArrays, env) {
+			names := make([]string, varInfo.Field.Len())
+			for i := range names {
+				names[i] = varInfo.Field.Index(i).FieldByName("Name").String()
 			}
 			value = strconv.Quote(strings.Join(names, " "))
+		} else {
+			value = valueToStringReflect(varInfo.Field)
 		}
 		fmt.Printf("%s=%s\n", env, value)
 	}

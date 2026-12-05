@@ -39,7 +39,7 @@ func (r *RedisPubSub) Publish(ctx context.Context, data []byte) error {
 }
 
 // Subscribe listens on the Redis PUB/SUB channel and calls handler for each message.
-// Blocks until ctx is cancelled.
+// Blocks until ctx is canceled or the subscription stops.
 func (r *RedisPubSub) Subscribe(ctx context.Context, handler func(data []byte)) error {
 	return r.shards[0].Subscribe(ctx, r.channel, handler)
 }

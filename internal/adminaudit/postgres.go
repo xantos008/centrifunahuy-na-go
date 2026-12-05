@@ -21,7 +21,8 @@ const (
 
 // Postgres stores events in a separately provisioned PostgreSQL schema.
 type Postgres struct {
-	pool *pgxpool.Pool
+	pool     *pgxpool.Pool
+	ownsPool bool
 }
 
 var _ Store = (*Postgres)(nil)
@@ -46,7 +47,12 @@ func NewPostgres(ctx context.Context, dsn string) (*Postgres, error) {
 	if err != nil {
 		return nil, postgresError("initialize PostgreSQL audit storage", err)
 	}
-	return &Postgres{pool: pool}, nil
+	return &Postgres{pool: pool, ownsPool: true}, nil
+}
+
+// UsePostgres uses a primary pool managed by the caller.
+func UsePostgres(pool *pgxpool.Pool) *Postgres {
+	return &Postgres{pool: pool}
 }
 
 func (s *Postgres) Append(ctx context.Context, event Event) error {
@@ -125,7 +131,9 @@ WHERE scope = 'default' AND id > $1 AND id <= $2`
 }
 
 func (s *Postgres) Close() {
-	s.pool.Close()
+	if s.ownsPool {
+		s.pool.Close()
+	}
 }
 
 // Connection and query errors can include the DSN or an audit field value.

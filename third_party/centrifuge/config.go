@@ -3,6 +3,7 @@
 package centrifuge
 
 import (
+	"context"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -185,6 +186,9 @@ type Config struct {
 	// for Node.History (including recovery), Node.Presence/Node.PresenceStats,
 	// and Node.MapStateRead/Node.MapStreamRead/Node.MapStats calls.
 	UseSingleFlight bool
+	// UseReadSingleFlight coalesces history, presence and presence stats while
+	// leaving context-bound map reads independent.
+	UseReadSingleFlight bool
 	// HistoryMetaTTL sets a time of stream meta key expiration in Redis. Stream
 	// meta key is a Redis HASH that contains top offset in channel and epoch value.
 	// In some cases – when channels created for а short time and then
@@ -205,6 +209,9 @@ type Config struct {
 	// This function is called each time new channel appears on the Node.
 	// See the doc comment for ChannelMediumOptions for more details about channel medium concept.
 	GetChannelMediumOptions func(channel string) ChannelMediumOptions
+	// GetPublicationGrouping enables grouped writes for supported brokers and returns the namespace policy.
+	GetPublicationGrouping func(channel string) (disabled bool, maxDelay time.Duration)
+
 	// GetBroker when set allows returning a custom Broker to use for a specific channel. If not set
 	// then the default Node's Broker is always used for all channels. Also, Node's default Broker is
 	// always used for control channels. It's the responsibility of an application to call Broker.Run
@@ -257,6 +264,9 @@ type Config struct {
 }
 
 type MapConfig struct {
+	// GetFullStateSnapshot resolves a derived stream channel after authorization.
+	// Return nil for a regular stream. Resolution itself must not perform I/O.
+	GetFullStateSnapshot func(channel string) FullStateSnapshot
 	// GetMapBroker when set allows returning a custom MapBroker to use for a specific channel.
 	// This enables sharding map state across multiple databases based on channel. If not set
 	// then the default Node's MapBroker (set via SetMapBroker) is always used for all channels.
@@ -272,6 +282,11 @@ type MapConfig struct {
 	// This is an EXPERIMENTAL API.
 	GetMapChannelOptions func(channel string) MapChannelOptions
 }
+
+// FullStateSnapshot loads the initial snapshot and locks the local stream until
+// release is called. The caller registers the subscription before releasing it.
+// deltaBase is true when data matches the base of the next live Fossil delta.
+type FullStateSnapshot func(ctx context.Context) (data []byte, deltaBase bool, release func(), err error)
 
 type SharedPollConfig struct {
 	// GetSharedPollChannelOptions returns per-channel options for shared poll
@@ -332,6 +347,9 @@ type SharedPollChannelOptions struct {
 	// KeepLatestData controls whether TrackedEntry stores the last data payload
 	// per item. Default false.
 	KeepLatestData bool
+	// BackpressureMaxInterval enables adaptive periodic polling up to this limit.
+	// Zero keeps the configured interval. Each channel worker adapts independently.
+	BackpressureMaxInterval time.Duration
 	// RefreshIntervalFn, if set, is called after each refresh cycle with the
 	// cycle's wall time, and returns the interval before the next cycle. Overrides
 	// static RefreshInterval. Used by Centrifugo PRO for adaptive backpressure.

@@ -793,7 +793,10 @@ func (c *Client) writeEncodedPushData(data []byte, ch string, key string, frameT
 			item.FrameType == protocol.FrameTypePushLeave) {
 		// Per channel writer helps to batch messages on the channel level working as
 		// an intermediary buffer before client's connection writer.
-		c.perChannelWriter.Add(item, ch, batchConfig)
+		if disconnect := c.perChannelWriter.Add(item, ch, batchConfig); disconnect != nil {
+			c.spawnCloseUnlessClosing(*disconnect)
+			return io.EOF
+		}
 		return nil
 	}
 	disconnect := c.messageWriter.enqueue(item)
@@ -3237,11 +3240,11 @@ func (c *Client) handleSubRefresh(req *protocol.SubRefreshRequest, cmd *protocol
 // released before the hub is, so a resubscribe in between must neither get
 // the filter nor be unsubscribed for it.
 func (c *Client) updateServerTagsFilter(channel string, subGen uint64, tf *tagsFilter, isMapSub bool) (Unsubscribe, bool) {
-	_, changed, usesDelta := c.node.hub.updateServerTagsFilter(channel, c.ID(), subGen, tf)
+	_, changed, requiresResubscribe := c.node.hub.updateServerTagsFilter(channel, c.ID(), subGen, tf)
 	if changed && isMapSub {
 		return Unsubscribe{Code: UnsubscribeCodeStateInvalidated, Reason: "server tags filter changed"}, false
 	}
-	if changed && usesDelta {
+	if changed && requiresResubscribe {
 		return Unsubscribe{Code: UnsubscribeCodeInsufficient, Reason: "server tags filter changed"}, false
 	}
 	return Unsubscribe{}, true
@@ -4418,7 +4421,8 @@ func (c *Client) startWriter(batchDelay time.Duration, maxMessagesInFrame int, q
 	c.startWriterOnce.Do(func() {
 		var writeMu sync.Mutex
 		messageWriterConf := writerConfig{
-			MaxQueueSize: c.node.config.ClientQueueMaxSize,
+			MaxQueueSize:       c.node.config.ClientQueueMaxSize,
+			MaxMessagesInFrame: maxMessagesInFrame,
 			WriteFn: func(item queue.Item) error {
 				c.node.metrics.incTransportMessagesSent(c.transport.Name(), item.FrameType, item.Channel, len(item.Data), c)
 
@@ -4519,13 +4523,13 @@ func (c *Client) startWriter(batchDelay time.Duration, maxMessagesInFrame int, q
 		c.messageWriter = newWriter(messageWriterConf, queueInitialCap)
 		if batchDelay > 0 && writeWithTimer {
 			// Timer-driven mode: non-blocking, triggered by enqueue operations.
-			c.messageWriter.run(batchDelay, maxMessagesInFrame, queueShrinkDelay, true)
+			c.messageWriter.run(batchDelay, queueShrinkDelay, true)
 		} else {
 			// Traditional mode: dedicated goroutine for immediate writes.
-			go c.messageWriter.run(batchDelay, maxMessagesInFrame, queueShrinkDelay, false)
+			go c.messageWriter.run(batchDelay, queueShrinkDelay, false)
 		}
 		if c.node.config.GetChannelBatchConfig != nil {
-			c.perChannelWriter = newPerChannelWriter(c.writeQueueItems)
+			c.perChannelWriter = newPerChannelWriter(c.writeQueueItems, c.node.config.ClientQueueMaxSize)
 		}
 	})
 }
@@ -5223,6 +5227,21 @@ func (c *Client) subscribeCmd(req *protocol.SubscribeRequest, reply SubscribeRep
 	sub.serverTagsFilter = stf
 	hasServerTagsFilter := stf != nil
 
+	var fullStateSnapshot FullStateSnapshot
+	if resolve := c.node.config.Map.GetFullStateSnapshot; resolve != nil {
+		fullStateSnapshot = resolve(channel)
+	}
+	if fullStateSnapshot != nil {
+		// A full-state frame contains every value in the source map. A tags
+		// filter cannot safely be applied to this aggregate publication.
+		if sub.tagsFilter != nil || sub.serverTagsFilter != nil {
+			return errorDisconnectContext(ErrorPermissionDenied, nil)
+		}
+		sub.fullState = true
+		reply.Options.EnablePositioning = false
+		reply.Options.EnableRecovery = false
+	}
+
 	// Publications which come while the client subscribes are synced with the
 	// recovery (see recovery.PubSubSync). Every failure path below cancels the
 	// buffer. On success it is stopped after the result is written: here for
@@ -5259,7 +5278,25 @@ func (c *Client) subscribeCmd(req *protocol.SubscribeRequest, reply SubscribeRep
 		}
 		c.mu.Unlock()
 	}
+	var fullStateData []byte
+	var fullStateDeltaBase bool
+	var releaseFullState func()
+	if fullStateSnapshot != nil {
+		fullStateData, fullStateDeltaBase, releaseFullState, err = fullStateSnapshot(c.ctx)
+		if err != nil {
+			c.pubSubSync.CancelBuffering(pubSubBuf)
+			var clientErr *Error
+			if errors.As(err, &clientErr) {
+				return errorDisconnectContext(clientErr, nil)
+			}
+			c.node.logger.log(newErrorLogEntry(err, "error loading full-state snapshot", map[string]any{"channel": channel}))
+			return errorDisconnectContext(ErrorInternal, nil)
+		}
+	}
 	chanID, err := c.node.addSubscription(channel, sub)
+	if releaseFullState != nil {
+		releaseFullState()
+	}
 	if err != nil {
 		c.node.logger.log(newErrorLogEntry(err, "error adding subscription", map[string]any{"channel": channel, "user": c.user, "client": c.uid, "error": err.Error()}))
 		c.pubSubSync.CancelBuffering(pubSubBuf)
@@ -5522,7 +5559,14 @@ func (c *Client) subscribeCmd(req *protocol.SubscribeRequest, reply SubscribeRep
 	// mode via SubscribeOptions.AutoCacheRecover. This keeps the documented invariant that
 	// Recovered can only be true when WasRecovering is true, and makes a server-forced recovery
 	// look the same to the client as a client-initiated one.
-	res.WasRecovering = req.Recover || (reply.Options.EnableRecovery && autoCacheRecover)
+	res.WasRecovering = !sub.fullState && (req.Recover || (reply.Options.EnableRecovery && autoCacheRecover))
+
+	if sub.fullState {
+		reply.Publications = []*Publication{{Data: fullStateData}}
+		if fullStateDeltaBase && res.Delta {
+			channelFlags |= flagDeltaAllowed
+		}
+	}
 
 	// Append publications from subscribe reply (e.g., initial full state).
 	if len(reply.Publications) > 0 && len(res.Publications) == 0 {
@@ -5798,6 +5842,10 @@ func (c *Client) writePublicationUpdatePosition(
 ) error {
 	c.mu.Lock()
 	data, ok := c.publicationDataUpdatePositionLocked(ch, pub, prep, sp, maxLagExceeded, nowUnix)
+	key := pub.Key
+	if ok && batchConfig.FlushLatestPublication && key != "" && !channelHasFlag(c.channels[ch].flags, flagMap) {
+		key = ""
+	}
 	c.mu.Unlock()
 	if !ok {
 		return nil
@@ -5805,7 +5853,7 @@ func (c *Client) writePublicationUpdatePosition(
 	if c.node.logEnabled(LogLevelTrace) {
 		c.traceOutPush(&protocol.Push{Channel: ch, Pub: pub})
 	}
-	return c.writeEncodedPushData(data, ch, pub.Key, protocol.FrameTypePushPublication, batchConfig)
+	return c.writeEncodedPushData(data, ch, key, protocol.FrameTypePushPublication, batchConfig)
 }
 
 // publicationDataUpdatePositionLocked checks a publication against the
@@ -5984,6 +6032,10 @@ func (c *Client) writeOffsetlessPublication(ch string, pub *protocol.Publication
 	if !ok || !channelHasFlag(channelContext.flags, flagSubscribed) {
 		return nil
 	}
+	key := pub.Key
+	if batchConfig.FlushLatestPublication && !channelHasFlag(channelContext.flags, flagMap) {
+		key = ""
+	}
 
 	if prep.deltaSub {
 		// For this path (no Offset) delta may come from channel medium layer, so that we can use it
@@ -5993,7 +6045,7 @@ func (c *Client) writeOffsetlessPublication(ch string, pub *protocol.Publication
 			if c.node.logEnabled(LogLevelTrace) {
 				c.traceOutPush(&protocol.Push{Channel: ch, Pub: pub})
 			}
-			return c.writeEncodedPushData(prep.localDeltaData, ch, pub.Key, protocol.FrameTypePushPublication, batchConfig)
+			return c.writeEncodedPushData(prep.localDeltaData, ch, key, protocol.FrameTypePushPublication, batchConfig)
 		}
 		// Set flagDeltaAllowed so subsequent pubs use delta.
 		c.mu.Lock()
@@ -6007,7 +6059,7 @@ func (c *Client) writeOffsetlessPublication(ch string, pub *protocol.Publication
 	if c.node.logEnabled(LogLevelTrace) {
 		c.traceOutPush(&protocol.Push{Channel: ch, Pub: pub})
 	}
-	return c.writeEncodedPushData(prep.fullData, ch, pub.Key, protocol.FrameTypePushPublication, batchConfig)
+	return c.writeEncodedPushData(prep.fullData, ch, key, protocol.FrameTypePushPublication, batchConfig)
 }
 
 // pendingPublication is a publication queued between the sync point of a
@@ -6034,7 +6086,11 @@ func (c *Client) writePendingPublication(q pendingPublication) {
 	c.mu.Lock()
 	data, ok := c.publicationDataUpdatePositionLocked(q.channel, q.pub, q.prep, q.sp, q.maxLagExceeded, q.nowUnix)
 	if ok {
-		_ = c.writeEncodedPushData(data, q.channel, q.pub.Key, protocol.FrameTypePushPublication, q.batchConfig)
+		key := q.pub.Key
+		if q.batchConfig.FlushLatestPublication && key != "" && !channelHasFlag(c.channels[q.channel].flags, flagMap) {
+			key = ""
+		}
+		_ = c.writeEncodedPushData(data, q.channel, key, protocol.FrameTypePushPublication, q.batchConfig)
 	}
 	c.mu.Unlock()
 	if ok && c.node.logEnabled(LogLevelTrace) {

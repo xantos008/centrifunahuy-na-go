@@ -197,6 +197,9 @@ func durationToIntervalString(d time.Duration) string {
 }
 
 type PostgresMapBroker struct {
+	fanout             *pgoutbox.Fanout
+	localSubscriptions sync.Map // channel -> struct{}, used only for direct delivery with named routing.
+
 	node         *centrifuge.Node
 	conf         PostgresMapBrokerConfig
 	names        pgNames
@@ -255,6 +258,10 @@ type OutboxConfig struct {
 
 // PostgresMapBrokerConfig configures the PostgreSQL map broker.
 type PostgresMapBrokerConfig struct {
+	// LocalSubscriptionsOnly limits direct outbox delivery to channels subscribed
+	// on this broker when a node routes channels across multiple backends.
+	LocalSubscriptionsOnly bool
+
 	// Name of broker, for observability purposes – i.e. becomes part of metrics/logs labels.
 	// By default, empty string is used.
 	Name string
@@ -413,7 +420,7 @@ func (c *PostgresMapBrokerConfig) setDefaults() {
 		// Map broker occupies    [4_067_067_000, 4_067_067_000+NumShards).
 		// Stream broker uses [5_067_067_000, 5_067_067_000+NumShards).
 		// Non-round bases reduce the chance of collision with other software.
-		c.Outbox.AdvisoryLockBaseID = 4_067_067_000
+		c.Outbox.AdvisoryLockBaseID = configtypes.PostgresMapLockBase
 	}
 	if c.Outbox.AdvisoryLockRetryInterval <= 0 {
 		c.Outbox.AdvisoryLockRetryInterval = 5 * time.Second
@@ -586,6 +593,9 @@ func (e *PostgresMapBroker) RegisterEventHandler(h centrifuge.BrokerEventHandler
 	// that ID as MAX(id), and silently skip it.
 	initialCursor, err := e.initOutboxCursor(e.cancelCtx, e.pool)
 	if err != nil {
+		if e.conf.Broker != nil {
+			return fmt.Errorf("bootstrap PostgreSQL fan-out cursor: %w", err)
+		}
 		e.logErrorMsg("pre-init outbox cursor", err)
 		initialCursor = 0
 	}
@@ -597,11 +607,15 @@ func (e *PostgresMapBroker) RegisterEventHandler(h centrifuge.BrokerEventHandler
 	if e.conf.Broker != nil {
 		// When inner Broker is configured, register it for PUB/SUB fan-out
 		// and use advisory lock workers to ensure only one node per shard polls.
+		e.fanout, err = pgoutbox.StartFanout(e.cancelCtx, e.pool, e.names.shardLock, e.conf.Outbox.AdvisoryLockBaseID, e.conf.NumShards, initialCursor)
+		if err != nil {
+			return err
+		}
 		if err := e.conf.Broker.RegisterBrokerEventHandler(h); err != nil {
 			return fmt.Errorf("postgres map broker: register inner broker: %w", err)
 		}
 		for i := 0; i < e.conf.NumShards; i++ {
-			e.goWorker(func() { e.runOutboxWorkerWithLock(i, initialCursor) })
+			e.goWorker(func() { e.runOutboxWorkerWithLock(i) })
 		}
 	} else {
 		if e.conf.UseNotify {
@@ -661,6 +675,9 @@ func (e *PostgresMapBroker) Close(ctx context.Context) error {
 		}
 		if e.notifyPool != nil {
 			e.notifyPool.Close()
+		}
+		if e.fanout != nil {
+			e.fanout.Locks.Close()
 		}
 		e.pool.Close()
 	})
@@ -830,6 +847,16 @@ func (e *PostgresMapBroker) runMigrationsUnderLock(ctx context.Context, label st
 }
 
 func (e *PostgresMapBroker) EnsureSchema(ctx context.Context) error {
+	if err := e.ensureSchema(ctx); err != nil {
+		return err
+	}
+	if e.conf.Broker != nil {
+		return pgoutbox.EnsureFanoutSchema(ctx, e.pool, e.names.shardLock)
+	}
+	return nil
+}
+
+func (e *PostgresMapBroker) ensureSchema(ctx context.Context) error {
 	const label = "pgmapbroker"
 
 	// 1. Read schema_version with error discrimination. A transient/permission
@@ -934,18 +961,29 @@ func (e *PostgresMapBroker) EnsureSchema(ctx context.Context) error {
 	return pgschema.SetSchemaVersion(ctx, e.pool, label, schemaVersion, e.versionTables())
 }
 
-// Subscribe delegates to inner Broker when configured, otherwise no-op.
+// Subscribe registers the local channel for routed outbox delivery, or delegates
+// to the fan-out broker. A single default broker can deliver the whole outbox.
 func (e *PostgresMapBroker) Subscribe(channels ...string) error {
 	if e.conf.Broker != nil {
 		return e.conf.Broker.Subscribe(channels...)
 	}
+	if e.conf.LocalSubscriptionsOnly {
+		for _, ch := range channels {
+			e.localSubscriptions.Store(ch, struct{}{})
+		}
+	}
 	return nil
 }
 
-// Unsubscribe delegates to inner Broker when configured, otherwise no-op.
+// Unsubscribe mirrors Subscribe.
 func (e *PostgresMapBroker) Unsubscribe(channels ...string) error {
 	if e.conf.Broker != nil {
 		return e.conf.Broker.Unsubscribe(channels...)
+	}
+	if e.conf.LocalSubscriptionsOnly {
+		for _, ch := range channels {
+			e.localSubscriptions.Delete(ch)
+		}
 	}
 	return nil
 }
@@ -1847,16 +1885,8 @@ func (e *PostgresMapBroker) runOutboxWorker(workerIdx int, initialCursor int64) 
 	w.Run(e.cancelCtx, e.closeCh)
 }
 
-// runOutboxWorkerWithLock uses PostgreSQL advisory locks to ensure only one node
-// per shard polls the stream table. Used when Broker fan-out is enabled.
-// The worker acquires a session-level advisory lock on the primary pool.
-// If the lock is held by another node, it retries after AdvisoryLockRetryInterval.
-// Once acquired, it runs the normal outbox poll loop. The lock is automatically
-// released when the connection is returned to the pool or dropped.
-//
-// Thin wrapper around pgoutbox.LockWorker. All map-specific logic stays in
-// processOutboxBatch, called via a closure that captures a per-worker buf.
-func (e *PostgresMapBroker) runOutboxWorkerWithLock(workerIdx int, initialCursor int64) {
+// runOutboxWorkerWithLock resumes the shard checkpoint on its new leader.
+func (e *PostgresMapBroker) runOutboxWorkerWithLock(workerIdx int) {
 	pollPool, shards := e.outboxWorkerConfig(workerIdx)
 
 	allocHint := e.conf.Outbox.BatchSize
@@ -1868,26 +1898,14 @@ func (e *PostgresMapBroker) runOutboxWorkerWithLock(workerIdx int, initialCursor
 	}
 
 	lw := &pgoutbox.LockWorker{
-		LockPool:      e.pool,
+		LockPool:      e.fanout.Locks,
+		Fanout:        e.fanout,
 		PollPool:      pollPool,
 		ShardIDs:      shards,
 		LockID:        e.conf.Outbox.AdvisoryLockBaseID + int64(workerIdx),
 		PollInterval:  e.conf.Outbox.PollInterval,
 		RetryInterval: e.conf.Outbox.AdvisoryLockRetryInterval,
-		// InitCursor is called on every lock acquisition (see lock_worker.go)
-		// so we re-query MAX(id) each time. Returning a fixed startup value
-		// is not a correctness bug (subscribers dedup by offset) but would
-		// re-fanout every row already forwarded by a previous lock holder,
-		// growing linearly with broker uptime. The race window between lock
-		// acquisition and this snapshot is recovered subscriber-side via
-		// insufficient_state.
-		InitCursor: func(ctx context.Context, p *pgxpool.Pool) (int64, error) {
-			cursor, err := e.initOutboxCursor(ctx, p)
-			if err == nil {
-				e.workersInitialized[workerIdx].Store(true)
-			}
-			return cursor, err
-		},
+		OnReady:       func() { e.workersInitialized[workerIdx].Store(true) },
 		ProcessBatch: func(ctx context.Context, pool *pgxpool.Pool, cursor int64, shardIDs []int) (int, int64, error) {
 			return e.processOutboxBatch(ctx, pool, cursor, shardIDs, buf)
 		},
@@ -2020,6 +2038,11 @@ func (e *PostgresMapBroker) processOutboxBatch(ctx context.Context, pool *pgxpoo
 	// Deliver each entry.
 	for i := range buf.metas {
 		m := &buf.metas[i]
+		if e.conf.Broker == nil && e.conf.LocalSubscriptionsOnly {
+			if _, ok := e.localSubscriptions.Load(m.channel); !ok {
+				continue
+			}
+		}
 		pub := &pubBacking[i]
 		streamPos := centrifuge.StreamPosition{Offset: pub.Offset, Epoch: m.epoch}
 
@@ -2044,7 +2067,7 @@ func (e *PostgresMapBroker) processOutboxBatch(ctx context.Context, pool *pgxpoo
 				pubOpts.PrevData = m.previousData
 			}
 			if _, err := e.conf.Broker.Publish(m.channel, pub.Data, pubOpts); err != nil {
-				e.logErrorMsg("outbox worker: broker publish", err)
+				return 0, cursor, fmt.Errorf("outbox worker: broker publish: %w", err)
 			}
 		} else if e.eventHandler != nil {
 			_ = e.eventHandler.HandlePublication(m.channel, pub, streamPos, useDelta, prevPub)

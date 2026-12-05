@@ -144,3 +144,18 @@ Vercel's bundled `references/command.md` was compared byte for byte with the [or
 Search and catalog validation run offline with `python3 -B .agents/skills/ui-ux-pro-max/scripts/search.py` and `python3 -B .agents/skills/ui-ux-pro-max/scripts/validate_data.py`. The optional `--persist` and `--preview` flags can write local output. An opened HTML preview may request fonts from `fonts.googleapis.com` and `fonts.gstatic.com`. The installation added no hooks, global settings or product dependencies.
 
 Smoke tests generated a dashboard design system and found three React guidance matches. The catalog validator passed for 12 domains, 23 stacks and `ui-reasoning.csv`. All three Codex links resolve to the matching Claude skill files.
+
+### Go development skills
+
+Installed project-locally on 2026-12-05 from `h0rn3t/golang-skills` at commit `337727e86a39846695fa2ae09a69ec2b0e562740`, Apache-2.0. The source directories are under `skills/`. Project copies live in `.claude/skills/` and Codex discovers them through relative links in `.agents/skills/`. [Pinned source](https://github.com/h0rn3t/golang-skills/tree/337727e86a39846695fa2ae09a69ec2b0e562740/skills) · [License](../../.claude/skills/golang-skills.LICENSE) · [Attribution](../../.claude/skills/golang-skills.NOTICES.md)
+
+| Project skill | Upstream directory | Use in Cedrazeka |
+|---|---|---|
+| `go-idioms-and-style` | `go-style-core` | Match Go idioms and local style to the module's Go version. |
+| `go-error-handling` | `go-error-handling` | Review error propagation, wrapping, and handling at boundaries. |
+| `go-concurrency` | `go-concurrency` | Review ownership, shared buffers, cancellation and shutdown. |
+| `go-testing` | `go-testing` | Choose regression tests, race coverage and representative benchmarks. |
+| `go-code-review` | `go-code-review` | Review changed behavior and the evidence for it before integration. |
+| `go-security` | `go-security` | Inspect untrusted inputs, authorization and data isolation. |
+
+The installation includes each selected skill's references and helper files. Local adaptations rename the style skill, resolve links to the selected skills locally and to other upstream material at the pinned revision, and use the project's ordinary tool permissions. The review script reads Git diffs and invokes gofmt, vet and golangci-lint. The error scanner builds a standard-library AST helper in the local cache and reads Go sources. The guides and helpers have no upload destination. Go tool invocations use the repository's normal dependency and toolchain settings.

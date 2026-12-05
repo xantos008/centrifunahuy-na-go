@@ -4,6 +4,7 @@ package app
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"reflect"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/xantos008/centrifunahuy-na-go/internal/confighelpers"
 	"github.com/xantos008/centrifunahuy-na-go/internal/configtypes"
 	"github.com/xantos008/centrifunahuy-na-go/internal/controllers"
+	"github.com/xantos008/centrifunahuy-na-go/internal/mapcache"
 	"github.com/xantos008/centrifunahuy-na-go/internal/natsbroker"
 	"github.com/xantos008/centrifunahuy-na-go/internal/pgmapbroker"
 	"github.com/xantos008/centrifunahuy-na-go/internal/pgstreambroker"
@@ -67,33 +69,14 @@ func (a *App) configureEngines() error {
 			if c, ok := broker.(centrifuge.Closer); ok {
 				_ = c.Close(context.Background())
 			}
-			broker = nil
 		}
 		switch cfg.Broker.Type {
-		case "memory":
-			broker, err = createMemoryBroker(node)
-		case "redis":
-			var redisBroker *centrifuge.RedisBroker
-			redisBroker, brokerMode, err = a.createRedisBroker(node, cfgContainer)
-			if redisBroker != nil {
-				broker = redisBroker
-			}
-		case "nats":
-			var natsBroker *natsbroker.NatsBroker
-			natsBroker, err = NatsBroker(node, cfgContainer)
-			if natsBroker != nil {
-				broker = natsBroker
-			}
-			brokerMode = "nats"
-		case "postgres":
-			broker, err = createPostgresStreamBroker(node, cfg.Broker.Postgres)
-			brokerMode = "postgres"
 		case "redisnats":
 			if !cfg.EnableUnreleasedFeatures {
 				return fmt.Errorf("redisnats broker requires enable_unreleased_features on")
 			}
 			log.Warn().Msg("redisnats broker is not released, it may be changed or removed at any point")
-			redisBroker, redisBrokerMode, err := a.createRedisBroker(node, cfgContainer)
+			redisBroker, redisBrokerMode, err := a.createRedisBroker("", cfg.Broker.Redis, true)
 			if err != nil {
 				return fmt.Errorf("error creating redis broker: %v", err)
 			}
@@ -109,7 +92,7 @@ func (a *App) configureEngines() error {
 				return fmt.Errorf("error creating redisnats broker: %v", err)
 			}
 		default:
-			return fmt.Errorf("unknown broker type: %s", cfg.Broker.Type)
+			broker, brokerMode, err = a.newStreamBroker("", cfg.Broker)
 		}
 		a.closeOnStop("broker", broker)
 		if err != nil {
@@ -137,7 +120,7 @@ func (a *App) configureEngines() error {
 		case "memory":
 			presenceManager, err = createMemoryPresenceManager(node)
 		case "redis":
-			presenceManager, presenceManagerMode, err = a.createRedisPresenceManager(node, cfgContainer)
+			presenceManager, presenceManagerMode, err = a.createRedisPresenceManager("presence manager", cfg.PresenceManager.Redis)
 		default:
 			return fmt.Errorf("unknown presence manager type: %s", cfg.PresenceManager.Type)
 		}
@@ -157,7 +140,7 @@ func (a *App) configureEngines() error {
 	if cfg.Controller.Enabled {
 		controller, err := controllers.New(node, cfg.Controller)
 		if err != nil {
-			return fmt.Errorf("error creating controller: %v", err)
+			return fmt.Errorf("error creating controller: %w", err)
 		}
 		// The node doesn't close its controller.
 		a.closeOnStop("controller", controller)
@@ -166,7 +149,7 @@ func (a *App) configureEngines() error {
 		}
 	}
 
-	presenceManager, err := a.configureChannelState(presenceManager)
+	presenceManager, err := a.configureChannelState("", presenceManager)
 	if err != nil {
 		return err
 	}
@@ -187,8 +170,42 @@ func createMemoryBroker(n *centrifuge.Node) (centrifuge.Broker, error) {
 	return broker, nil
 }
 
-func createPostgresStreamBroker(node *centrifuge.Node, pgCfg configtypes.PostgresStreamBroker) (centrifuge.Broker, error) {
+func (a *App) postgresFanout(kind, name string, cfg configtypes.PostgresBrokerFanout) (centrifuge.Broker, error) {
+	if !cfg.Enabled {
+		return nil, nil
+	}
+	// Scope the live transport to this logical broker, even when stream,
+	// map and named routes share the same Redis or NATS deployment.
+	suffix := ".postgres." + kind
+	if name != "" {
+		suffix += ".named-" + base64.RawURLEncoding.EncodeToString([]byte(name))
+	}
+	switch cfg.Type {
+	case "redis":
+		cfg.Redis.Prefix += suffix
+		b, _, err := a.createRedisBroker(name, configtypes.RedisBroker{RedisPrefixed: cfg.Redis}, false)
+		if err != nil {
+			return nil, err
+		}
+		return b, nil
+	case "nats":
+		cfg.Nats.Prefix += suffix
+		return natsbroker.NewPostgresFanout(a.node, cfg.Nats)
+	default:
+		return nil, fmt.Errorf("unknown PostgreSQL fan-out transport %q", cfg.Type)
+	}
+}
+
+func (a *App) createPostgresStreamBroker(name string, pgCfg configtypes.PostgresStreamBroker, routed bool) (centrifuge.Broker, error) {
+	fanout, err := a.postgresFanout("stream", name, pgCfg.BrokerFanout)
+	if err != nil {
+		return nil, err
+	}
 	pgBrokerCfg := pgstreambroker.PostgresStreamBrokerConfig{
+		Broker:                 fanout,
+		ReplicaDSN:             pgCfg.Replica.DSN,
+		Name:                   name,
+		LocalSubscriptionsOnly: routed,
 		DSN:                    pgCfg.DSN,
 		TLS:                    pgCfg.TLS,
 		PoolSize:               pgCfg.PoolSize,
@@ -203,12 +220,16 @@ func createPostgresStreamBroker(node *centrifuge.Node, pgCfg configtypes.Postgre
 		PartitionLookaheadDays: pgCfg.PartitionLookaheadDays,
 		PartitionRetentionDays: pgCfg.PartitionRetentionDays,
 		Outbox: pgstreambroker.OutboxConfig{
-			PollInterval: pgCfg.Outbox.PollInterval.ToDuration(),
-			BatchSize:    pgCfg.Outbox.BatchSize,
+			AdvisoryLockBaseID: pgCfg.BrokerFanout.AdvisoryLockBaseID,
+			PollInterval:       pgCfg.Outbox.PollInterval.ToDuration(),
+			BatchSize:          pgCfg.Outbox.BatchSize,
 		},
 	}
-	broker, err := pgstreambroker.NewPostgresStreamBroker(node, pgBrokerCfg)
+	broker, err := pgstreambroker.NewPostgresStreamBroker(a.node, pgBrokerCfg)
 	if err != nil {
+		if closer, ok := fanout.(centrifuge.Closer); ok {
+			_ = closer.Close(context.Background())
+		}
 		return nil, fmt.Errorf("error creating Postgres stream broker: %w", err)
 	}
 	if !pgCfg.SkipSchemaInit {
@@ -249,7 +270,11 @@ func memoryPresenceManagerConfig() (*centrifuge.MemoryPresenceManagerConfig, err
 }
 
 func NatsBroker(node *centrifuge.Node, cfgContainer *config.Container) (*natsbroker.NatsBroker, error) {
-	broker, err := natsbroker.New(node, cfgContainer.Config().Broker.Nats)
+	return newNatsBroker(node, cfgContainer, cfgContainer.Config().Broker.Nats)
+}
+
+func newNatsBroker(node *centrifuge.Node, cfgContainer *config.Container, cfg configtypes.NatsBroker) (*natsbroker.NatsBroker, error) {
+	broker, err := natsbroker.New(node, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -277,7 +302,11 @@ func rawModeDataCheck(cfgContainer *config.Container) func(channel string, data 
 
 func (a *App) createRedisEngine(n *centrifuge.Node, cfgContainer *config.Container) (*centrifuge.RedisBroker, centrifuge.PresenceManager, string, error) {
 	cfg := cfgContainer.Config()
-	redisShards, mode, err := a.redisShards("engine", n, cfg.Engine.Redis.Redis)
+	pubSub := cfg.Engine.Redis.RedisPubSub
+	if cfg.Broker.Enabled {
+		pubSub = configtypes.RedisPubSub{}
+	}
+	redisShards, mode, err := a.redisShards("engine", n, cfg.Engine.Redis.Redis, pubSub)
 	if err != nil {
 		return nil, nil, mode, fmt.Errorf("error creating Redis shards: %w", err)
 	}
@@ -285,7 +314,7 @@ func (a *App) createRedisEngine(n *centrifuge.Node, cfgContainer *config.Contain
 	var broker *centrifuge.RedisBroker
 	if !cfg.Broker.Enabled {
 		broker, err = confighelpers.CentrifugeRedisBroker(
-			n, cfg.Engine.Redis.Prefix, redisShards, cfg.Engine.Redis.RedisBrokerCommon, false)
+			n, "", cfg.Engine.Redis.Prefix, redisShards, cfg.Engine.Redis.RedisBrokerCommon, false)
 		if err != nil {
 			return nil, nil, mode, fmt.Errorf("error creating Redis broker: %w", err)
 		}
@@ -301,28 +330,50 @@ func (a *App) createRedisEngine(n *centrifuge.Node, cfgContainer *config.Contain
 	return broker, presenceManager, mode, nil
 }
 
-func (a *App) createRedisBroker(n *centrifuge.Node, cfgContainer *config.Container) (*centrifuge.RedisBroker, string, error) {
-	cfg := cfgContainer.Config()
-	redisShards, mode, err := a.redisShards("broker", n, cfg.Broker.Redis.Redis)
+func (a *App) newStreamBroker(name string, cfg configtypes.Broker) (centrifuge.Broker, string, error) {
+	switch cfg.Type {
+	case "memory":
+		b, err := createMemoryBroker(a.node)
+		return b, "", err
+	case "redis":
+		return a.createRedisBroker(name, cfg.Redis, false)
+	case "nats":
+		b, err := newNatsBroker(a.node, a.container, cfg.Nats)
+		return b, "nats", err
+	case "postgres":
+		b, err := a.createPostgresStreamBroker(name, cfg.Postgres, a.named.brokers != nil || a.named.maps != nil)
+		return b, "postgres", err
+	default:
+		return nil, "", fmt.Errorf("unknown broker type: %s", cfg.Type)
+	}
+}
+
+func (a *App) createRedisBroker(name string, cfg configtypes.RedisBroker, skipPubSub bool) (*centrifuge.RedisBroker, string, error) {
+	n := a.node
+	pubSub := cfg.RedisPubSub
+	if skipPubSub {
+		pubSub = configtypes.RedisPubSub{}
+	}
+	redisShards, mode, err := a.redisShards("broker "+name, n, cfg.Redis, pubSub)
 	if err != nil {
 		return nil, "", fmt.Errorf("error creating Redis shards: %w", err)
 	}
 	broker, err := confighelpers.CentrifugeRedisBroker(
-		n, cfg.Broker.Redis.Prefix, redisShards, cfg.Broker.Redis.RedisBrokerCommon, cfg.Broker.Type == "redisnats")
+		n, name, cfg.Prefix, redisShards, cfg.RedisBrokerCommon, skipPubSub)
 	if err != nil {
 		return nil, mode, fmt.Errorf("error creating Redis broker: %w", err)
 	}
 	return broker, mode, nil
 }
 
-func (a *App) createRedisPresenceManager(n *centrifuge.Node, cfgContainer *config.Container) (centrifuge.PresenceManager, string, error) {
-	cfg := cfgContainer.Config()
-	redisShards, mode, err := a.redisShards("presence manager", n, cfg.PresenceManager.Redis.Redis)
+func (a *App) createRedisPresenceManager(section string, cfg configtypes.RedisPresenceManager) (centrifuge.PresenceManager, string, error) {
+	n := a.node
+	redisShards, mode, err := a.redisShards(section, n, cfg.Redis, configtypes.RedisPubSub{})
 	if err != nil {
 		return nil, "", fmt.Errorf("error creating Redis shards: %w", err)
 	}
 	presenceManager, err := confighelpers.CentrifugeRedisPresenceManager(
-		n, cfg.PresenceManager.Redis.Prefix, redisShards, cfg.PresenceManager.Redis.RedisPresenceManagerCommon)
+		n, cfg.Prefix, redisShards, cfg.RedisPresenceManagerCommon)
 	if err != nil {
 		return nil, mode, fmt.Errorf("error creating Redis presence manager: %w", err)
 	}
@@ -331,25 +382,52 @@ func (a *App) createRedisPresenceManager(n *centrifuge.Node, cfgContainer *confi
 
 // configureMapBroker creates the map broker and sets it on the node.
 func (a *App) configureMapBroker() error {
+	cfg := a.container.ConfigRef().MapBroker
+	mapBroker, mode, err := a.newMapBroker("", cfg)
+	if err != nil {
+		return fmt.Errorf("error creating map broker: %w", err)
+	}
+	a.closeOnStop("map broker", mapBroker)
+	event := log.Info().Str("map_broker_type", cfg.Type)
+	if mode != "" {
+		event.Str("map_broker_mode", mode)
+	}
+	event.Msg("initializing map broker")
+	a.node.SetMapBroker(mapBroker)
+	return nil
+}
+
+func (a *App) newMapBroker(name string, cfg configtypes.MapBroker) (centrifuge.MapBroker, string, error) {
 	node := a.node
-	cfg := a.container.Config()
 	var mapBroker centrifuge.MapBroker
 	var mapBrokerMode string
 	var err error
-	switch cfg.MapBroker.Type {
+	switch cfg.Type {
 	case "memory":
 		mapBroker, err = centrifuge.NewMemoryMapBroker(node, centrifuge.MemoryMapBrokerConfig{})
 	case "redis":
 		var redisShards []*centrifuge.RedisShard
-		redisShards, mapBrokerMode, err = a.redisShards("map broker", node, cfg.MapBroker.Redis.Redis)
+		pubSub := cfg.Redis.RedisPubSub
+		if cfg.Redis.SkipPubSub {
+			pubSub = configtypes.RedisPubSub{}
+		}
+		redisShards, mapBrokerMode, err = a.redisShards("map broker "+name, node, cfg.Redis.Redis, pubSub)
 		if err != nil {
-			return fmt.Errorf("error creating Redis shards for map broker: %w", err)
+			return nil, "", fmt.Errorf("error creating Redis shards for map broker: %w", err)
 		}
 		mapBroker, err = confighelpers.CentrifugeRedisMapBroker(
-			node, cfg.MapBroker.Redis.Prefix, redisShards, cfg.MapBroker.Redis.RedisMapBrokerCommon)
+			node, name, cfg.Redis.Prefix, redisShards, cfg.Redis.RedisMapBrokerCommon)
 	case "postgres":
-		pgCfg := cfg.MapBroker.Postgres
+		pgCfg := cfg.Postgres
+		fanout, err := a.postgresFanout("map", name, pgCfg.BrokerFanout)
+		if err != nil {
+			return nil, "", err
+		}
 		pgBrokerCfg := pgmapbroker.PostgresMapBrokerConfig{
+			Broker:                 fanout,
+			ReplicaDSN:             pgCfg.Replica.DSN,
+			Name:                   name,
+			LocalSubscriptionsOnly: a.named.brokers != nil || a.named.maps != nil,
 			DSN:                    pgCfg.DSN,
 			TLS:                    pgCfg.TLS,
 			PoolSize:               pgCfg.PoolSize,
@@ -365,36 +443,38 @@ func (a *App) configureMapBroker() error {
 			PartitionLookaheadDays: pgCfg.PartitionLookaheadDays,
 			PartitionRetentionDays: pgCfg.PartitionRetentionDays,
 			Outbox: pgmapbroker.OutboxConfig{
-				PollInterval: pgCfg.Outbox.PollInterval.ToDuration(),
-				BatchSize:    pgCfg.Outbox.BatchSize,
+				AdvisoryLockBaseID: pgCfg.BrokerFanout.AdvisoryLockBaseID,
+				PollInterval:       pgCfg.Outbox.PollInterval.ToDuration(),
+				BatchSize:          pgCfg.Outbox.BatchSize,
 			},
 		}
 		pgBroker, err := pgmapbroker.NewPostgresMapBroker(node, pgBrokerCfg)
 		if err != nil {
-			return fmt.Errorf("error creating Postgres map broker: %w", err)
+			if closer, ok := fanout.(centrifuge.Closer); ok {
+				_ = closer.Close(context.Background())
+			}
+			return nil, "", fmt.Errorf("error creating Postgres map broker: %w", err)
 		}
 		if !pgCfg.SkipSchemaInit {
 			if schemaErr := pgBroker.EnsureSchema(context.Background()); schemaErr != nil {
 				_ = pgBroker.Close(context.Background())
-				return fmt.Errorf("error initializing Postgres map broker schema: %w", schemaErr)
+				return nil, "", fmt.Errorf("error initializing Postgres map broker schema: %w", schemaErr)
 			}
 		}
 		mapBroker = pgBroker
 		mapBrokerMode = "postgres"
 	default:
-		return fmt.Errorf("unknown map broker type: %s", cfg.MapBroker.Type)
+		return nil, "", fmt.Errorf("unknown map broker type: %s", cfg.Type)
 	}
-	a.closeOnStop("map broker", mapBroker)
-	if err != nil {
-		return fmt.Errorf("error creating map broker: %v", err)
+	if err == nil && cfg.Cache.Enabled {
+		cache := mapcache.New(mapBroker, cfg.Cache, a.mapChannelOptions)
+		if a.mapCaches == nil {
+			a.mapCaches = make(map[string]*mapcache.Broker)
+		}
+		a.mapCaches[name] = cache
+		mapBroker = cache
 	}
-	event := log.Info().Str("map_broker_type", cfg.MapBroker.Type)
-	if mapBrokerMode != "" {
-		event.Str("map_broker_mode", mapBrokerMode)
-	}
-	event.Msg("initializing map broker")
-	node.SetMapBroker(mapBroker)
-	return nil
+	return mapBroker, mapBrokerMode, err
 }
 
 // closeOnStop registers a stop step closing v when it is a centrifuge.Closer.
@@ -416,8 +496,8 @@ func isNilPointer(v any) bool {
 // redisShards creates the Redis shards of an engine section and registers a
 // stop step closing them. They are closed after the engines using them, which
 // register their steps later.
-func (a *App) redisShards(section string, n *centrifuge.Node, conf configtypes.Redis) ([]*centrifuge.RedisShard, string, error) {
-	shards, mode, err := confighelpers.CentrifugeRedisShards(n, conf)
+func (a *App) redisShards(section string, n *centrifuge.Node, conf configtypes.Redis, pubSub configtypes.RedisPubSub) ([]*centrifuge.RedisShard, string, error) {
+	shards, mode, err := confighelpers.CentrifugeRedisShards(n, conf, pubSub)
 	if err != nil {
 		return nil, mode, err
 	}

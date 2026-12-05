@@ -5,6 +5,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"slices"
 	"strconv"
@@ -45,8 +46,8 @@ func (c *Config) prepareValidated() error {
 	if err := c.prepareUserStatus(); err != nil {
 		return err
 	}
-	if c.Database.Enabled && strings.TrimSpace(c.Database.PostgreSQL.DSN) == "" {
-		return errors.New("database.postgresql.dsn is required when database.enabled is true")
+	if err := c.Database.Validate(); err != nil {
+		return err
 	}
 	if err := c.validateRevocation(); err != nil {
 		return err
@@ -112,6 +113,28 @@ func (c Config) validate() error {
 
 	if !slices.Contains(knownBrokers, c.Broker.Type) {
 		return fmt.Errorf("unknown broker: %s", c.Broker.Type)
+	}
+	if err := c.validateNamedEngines(); err != nil {
+		return err
+	}
+	if err := c.validateRedisPerformance(); err != nil {
+		return err
+	}
+	if err := c.validatePostgresBrokers(); err != nil {
+		return err
+	}
+	if err := c.validateController(); err != nil {
+		return err
+	}
+
+	if c.WebSocket.CompressionPreparedMessageCacheSize < 0 {
+		return errors.New("websocket.compression_prepared_message_cache_size must be non-negative")
+	}
+	if err := c.validateClientBatching(); err != nil {
+		return err
+	}
+	if err := validateSharedPollNotification(c.SharedPoll.Notification); err != nil {
+		return err
 	}
 
 	if err := validateTokens(c); err != nil {
@@ -198,10 +221,6 @@ func (c Config) validate() error {
 		return fmt.Errorf("proxy name %s is reserved", DefaultProxyName)
 	}
 	proxyNames = append(proxyNames, DefaultProxyName) // channel options can use default proxy name.
-	if err := c.validateChannelState(); err != nil {
-		return err
-	}
-
 	if err := validateChannelOptions(c.Channel.WithoutNamespace, c.Channel.HistoryMetaTTL, proxyNames, c); err != nil {
 		return fmt.Errorf("in channel.without_namespace: %v", err)
 	}
@@ -236,6 +255,12 @@ func (c Config) validate() error {
 			}
 		}
 		nss = append(nss, n.Name)
+	}
+	if err := c.validateChannelState(); err != nil {
+		return err
+	}
+	if err := c.validateMapFullState(); err != nil {
+		return err
 	}
 
 	if !validPersonalChannelNamespace {
@@ -318,12 +343,10 @@ func (c Config) validate() error {
 	}
 
 	// Map broker validation.
-	var knownMapBrokers = []string{"memory", "redis", "postgres"}
-	if !slices.Contains(knownMapBrokers, c.MapBroker.Type) {
+	if !slices.Contains(mapBrokerTypes, c.MapBroker.Type) {
 		return fmt.Errorf("unknown map broker type: %s", c.MapBroker.Type)
 	}
-
-	return nil
+	return validateMapBrokerCache("map_broker.cache", c.MapBroker.Cache)
 }
 
 var namePattern = "^[-a-zA-Z0-9_.]{2,}$"
@@ -354,8 +377,33 @@ func validateRpcNamespace(ns configtypes.RpcNamespace, rpcProxyNames []string) e
 }
 
 func validateChannelOptions(c configtypes.ChannelOptions, globalHistoryMetaTTL configtypes.Duration, proxyNames []string, cfg Config) error {
+	if err := cfg.validateEngineRoutes(&c); err != nil {
+		return err
+	}
+	if c.PublicationGroupingMaxDelay < 0 {
+		return errors.New("publication_grouping_max_delay must be non-negative")
+	}
+	if c.PublicationGroupingMaxDelay > 0 {
+		brokerType := cfg.Engine.Type
+		if cfg.Broker.Enabled {
+			brokerType = cfg.Broker.Type
+		}
+		for _, broker := range cfg.Brokers {
+			if c.BrokerName != "" && broker.Enabled && broker.Name == c.BrokerName {
+				brokerType = broker.Type
+				break
+			}
+		}
+		if c.PublicationGroupingDisabled || (brokerType != "memory" && brokerType != "redis") {
+			return errors.New("publication_grouping_max_delay requires grouping on a memory or Redis broker")
+		}
+	}
 	if c.StateProxyEnabled && !c.Presence {
 		return errors.New("state_proxy_enabled requires presence")
+	}
+	if d := c.ClientPublishDebounceInterval.ToDuration(); d < 0 ||
+		d > math.MaxInt32*time.Millisecond || d%time.Millisecond != 0 {
+		return errors.New("client_publish_debounce_interval must be a whole number of milliseconds from 0 to 2147483647ms")
 	}
 	if err := validateSecondPrecisionDuration(c.HistoryTTL); err != nil {
 		return fmt.Errorf("in history_ttl: %v", err)
@@ -393,7 +441,16 @@ func validateChannelOptions(c configtypes.ChannelOptions, globalHistoryMetaTTL c
 	if (c.SubscribeStreamProxyEnabled) && (c.SubscribeProxyEnabled || c.PublishProxyEnabled || c.SubRefreshProxyEnabled) {
 		return fmt.Errorf("can't use subscribe stream proxy together with subscribe, publish or sub refresh proxies")
 	}
+	if c.BatchMaxSize < 0 {
+		return errors.New("batch_max_size can not be negative")
+	}
+	if c.BatchMaxDelay < 0 {
+		return errors.New("batch_max_delay can not be negative")
+	}
 	if len(c.AllowedDeltaTypes) > 0 {
+		if c.BatchFlushLatest {
+			return errors.New("batch_flush_latest can not be used with allowed_delta_types")
+		}
 		for _, dt := range c.AllowedDeltaTypes {
 			if !slices.Contains([]centrifuge.DeltaType{centrifuge.DeltaTypeFossil}, dt) {
 				return fmt.Errorf("unknown allowed delta type: \"%s\"", dt)
@@ -495,6 +552,9 @@ func validateChannelOptions(c configtypes.ChannelOptions, globalHistoryMetaTTL c
 		return fmt.Errorf("subscribe stream proxy can only be used with subscription_type \"stream\", got %q", c.SubscriptionType)
 	}
 	if c.SubscriptionType == "shared_poll" {
+		if err := validateSharedPollOptions(c.SharedPoll); err != nil {
+			return err
+		}
 		if cfg.SharedPoll.HMACSecretKey == "" {
 			return fmt.Errorf("shared_poll.hmac_secret_key is required when subscription_type is \"shared_poll\"")
 		}

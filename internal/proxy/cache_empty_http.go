@@ -17,11 +17,11 @@ type HTTPCacheEmptyProxy struct {
 var _ CacheEmptyProxy = (*HTTPCacheEmptyProxy)(nil)
 
 func NewHTTPCacheEmptyProxy(p Config) (*HTTPCacheEmptyProxy, error) {
-	httpClient, err := proxyHTTPClient(p, "cache_empty_proxy")
+	caller, err := newProxyHTTPCaller(p, "cache_empty_proxy")
 	if err != nil {
 		return nil, fmt.Errorf("error creating HTTP client: %w", err)
 	}
-	return &HTTPCacheEmptyProxy{config: p, httpCaller: NewHTTPCaller(httpClient)}, nil
+	return &HTTPCacheEmptyProxy{config: p, httpCaller: caller}, nil
 }
 
 func (p *HTTPCacheEmptyProxy) ProxyCacheEmpty(ctx context.Context, req *proxyproto.NotifyCacheEmptyRequest) (*proxyproto.NotifyCacheEmptyResponse, error) {

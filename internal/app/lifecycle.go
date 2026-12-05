@@ -22,6 +22,7 @@ import (
 	"github.com/xantos008/centrifunahuy-na-go/internal/client"
 	"github.com/xantos008/centrifunahuy-na-go/internal/config"
 	"github.com/xantos008/centrifunahuy-na-go/internal/confighelpers"
+	"github.com/xantos008/centrifunahuy-na-go/internal/configtypes"
 	"github.com/xantos008/centrifunahuy-na-go/internal/jwtverify"
 	"github.com/xantos008/centrifunahuy-na-go/internal/service"
 
@@ -305,6 +306,12 @@ func (a *App) Start() error {
 	a.mu.Lock()
 	a.nodeRunning = true
 	a.mu.Unlock()
+	if err := a.startNamedEngines(); err != nil {
+		return a.fatal(err, "start named engines")
+	}
+	if err := a.startSharedPollNotifications(); err != nil {
+		return a.fatal(err, "start shared poll notifications")
+	}
 	if a.lifecycle.isStopping() {
 		return errShutdownDuringStart
 	}
@@ -857,14 +864,53 @@ func reloadConfig(
 		return errors.New("changes to ClickHouse analytics require a restart")
 	}
 	if (old.ClickHouseAnalytics.Snapshots.Enabled || newCfg.ClickHouseAnalytics.Snapshots.Enabled) &&
-		(old.Database != newCfg.Database || old.Admin.Enabled != newCfg.Admin.Enabled) {
+		(!old.Database.Equal(newCfg.Database) || old.Admin.Enabled != newCfg.Admin.Enabled) {
 		return errors.New("admin snapshot configuration changed and requires a restart")
 	}
 	if old.Connections.Enabled != newCfg.Connections.Enabled {
 		return errors.New("connections.enabled changed and requires a restart")
 	}
+	if namedEnginesChanged(old, &newCfg) {
+		return errors.New("named engine configuration or routing changed and requires a restart")
+	}
+	if sharedPollNotificationSourceChanged(old.SharedPoll.Notification, newCfg.SharedPoll.Notification) {
+		return errors.New("changes to the shared poll notification source require a restart")
+	}
+	if err := checkMapCacheReload(old, &newCfg); err != nil {
+		return err
+	}
+	if !reflect.DeepEqual(old.Controller, newCfg.Controller) && (old.Controller.Enabled || newCfg.Controller.Enabled) {
+		return errors.New("controller configuration changed and requires a restart")
+	}
+	if old.Singleflight != newCfg.Singleflight {
+		return errors.New("singleflight.enabled changed and requires a restart")
+	}
+	if old.WebSocket.ProcessCommandsOffReadLoop != newCfg.WebSocket.ProcessCommandsOffReadLoop ||
+		old.WebSocket.CompressionPreparedMessageCacheSize != newCfg.WebSocket.CompressionPreparedMessageCacheSize {
+		return errors.New("changes to WebSocket read-loop offload or prepared message cache size require a restart")
+	}
+	if old.Client.BatchPeriodicEvents != newCfg.Client.BatchPeriodicEvents {
+		return errors.New("client.batch_periodic_events changed and requires a restart")
+	}
+	if (hasSharedPositionSync(old.Channel) || hasSharedPositionSync(newCfg.Channel)) &&
+		channelFlagRoutesChanged(old.Channel, newCfg.Channel, func(opts *configtypes.ChannelOptions) bool { return opts.SharedPositionSync }) {
+		return errors.New("shared_position_sync routing changed and requires a restart")
+	}
+	if (hasKeepLatestPublication(old.Channel) || hasKeepLatestPublication(newCfg.Channel)) &&
+		channelFlagRoutesChanged(old.Channel, newCfg.Channel, func(opts *configtypes.ChannelOptions) bool { return opts.KeepLatestPublication }) {
+		return errors.New("keep_latest_publication routing changed and requires a restart")
+	}
+	if channelBatchingChanged(old.Channel, newCfg.Channel) {
+		return errors.New("channel batching configuration changed and requires a restart")
+	}
 	if err := checkChannelStateReload(old, &newCfg); err != nil {
 		return err
+	}
+	if old.RedisPerformanceChanged(&newCfg) {
+		return errors.New("changes to Redis replica or sharded PUB/SUB configuration require a restart")
+	}
+	if old.PostgresScalingChanged(&newCfg) {
+		return errors.New("changes to PostgreSQL broker routing require a restart")
 	}
 	if err := checkRevocationReload(old, &newCfg); err != nil {
 		return err
@@ -890,11 +936,17 @@ func reloadConfig(
 	}
 	if old.Admin.Audit != newCfg.Admin.Audit ||
 		old.Admin.Audit.Log.Enabled && old.Admin.Enabled != newCfg.Admin.Enabled ||
-		old.Admin.Audit.PostgreSQL.Enabled && old.Database != newCfg.Database {
+		old.Admin.Audit.PostgreSQL.Enabled && !old.Database.Equal(newCfg.Database) {
 		return errors.New("admin audit configuration changed and requires a restart")
+	}
+	if !old.Database.Equal(newCfg.Database) && (old.Database.Enabled || newCfg.Database.Enabled) {
+		return errors.New("changes to PostgreSQL database pools require a restart")
 	}
 	if err := checkProxiesBuilt(newCfg, proxyMap); err != nil {
 		return err
+	}
+	if fastHTTPProxySettingsChanged(old, &newCfg) {
+		return errors.New("HTTP proxy use_fast_client changes require a restart")
 	}
 	verifierConfig, err := confighelpers.MakeVerifierConfig(newCfg.Client.Token)
 	if err != nil {

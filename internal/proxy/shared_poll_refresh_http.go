@@ -19,12 +19,12 @@ var _ SharedPollRefreshProxy = (*HTTPSharedPollRefreshProxy)(nil)
 
 // NewHTTPSharedPollRefreshProxy ...
 func NewHTTPSharedPollRefreshProxy(p Config) (*HTTPSharedPollRefreshProxy, error) {
-	httpClient, err := proxyHTTPClient(p, "shared_poll_refresh_proxy")
+	caller, err := newProxyHTTPCaller(p, "shared_poll_refresh_proxy")
 	if err != nil {
 		return nil, fmt.Errorf("error creating HTTP client: %w", err)
 	}
 	return &HTTPSharedPollRefreshProxy{
-		httpCaller: NewHTTPCaller(httpClient),
+		httpCaller: caller,
 		config:     p,
 	}, nil
 }

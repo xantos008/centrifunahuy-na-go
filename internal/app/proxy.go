@@ -4,6 +4,7 @@ package app
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/xantos008/centrifunahuy-na-go/internal/client"
@@ -551,6 +552,37 @@ func fillProxyMap(cfg config.Config, proxyMap *client.ProxyMap) (bool, error) {
 	proxyMap.UsesEmulatedHeaders = keepEmulatedHeadersInContext
 
 	return keepHeadersInContext, nil
+}
+
+// fastHTTPProxySettingsChanged detects changes to clients created at startup.
+// Track enabled flags by configuration path so a named fast proxy cannot be
+// dropped and later restored with a different client without a restart.
+func fastHTTPProxySettingsChanged(old, next *config.Config) bool {
+	fastSettings := func(cfg *config.Config) map[string]struct{} {
+		settings := make(map[string]struct{})
+		add := func(path string, p *configtypes.Proxy) {
+			if p.HTTP.UseFastClient && (strings.HasPrefix(p.Endpoint, "http://") || strings.HasPrefix(p.Endpoint, "https://")) {
+				settings[path] = struct{}{}
+			}
+		}
+		add("client.proxy.connect", &cfg.Client.Proxy.Connect.Proxy)
+		add("client.proxy.refresh", &cfg.Client.Proxy.Refresh.Proxy)
+		add("channel.proxy.subscribe", &cfg.Channel.Proxy.Subscribe)
+		add("channel.proxy.publish", &cfg.Channel.Proxy.Publish)
+		add("channel.proxy.sub_refresh", &cfg.Channel.Proxy.SubRefresh)
+		add("channel.proxy.map_publish", &cfg.Channel.Proxy.MapPublish)
+		add("channel.proxy.map_remove", &cfg.Channel.Proxy.MapRemove)
+		add("channel.proxy.shared_poll_refresh", &cfg.Channel.Proxy.SharedPollRefresh)
+		add("channel.proxy.cache_empty", &cfg.Channel.Proxy.CacheEmpty)
+		add("channel.proxy.state", &cfg.Channel.Proxy.State)
+		add("rpc.proxy", &cfg.RPC.Proxy)
+		for i := range cfg.Proxies {
+			p := &cfg.Proxies[i]
+			add("proxies."+p.Name, &p.Proxy)
+		}
+		return settings
+	}
+	return !maps.Equal(fastSettings(old), fastSettings(next))
 }
 
 // checkProxiesBuilt returns an error if cfg references a proxy which is not in

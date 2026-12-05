@@ -1,0 +1,622 @@
+# Implementation phase 7 — performance and scalability
+
+Phase 7 starts from `feb7ef6`, the merge of [Phase 6](https://github.com/xantos008/centrifunahuy-na-go/pull/14) into `main`. The [implementation order](../compatibility/feature-matrix.md#implementation-order) defines the scope and requires before/after benchmarks on the same hardware. The [compatibility baseline](../compatibility/baseline.md) and [pinned PRO inventory](../research/pro-feature-inventory.md) define the public behavior to verify. The [Phase 2 engine evidence](phase-2.md) and [Phase 3 transport and subscription evidence](phase-3.md) establish the inherited contracts.
+
+## Sequence and acceptance
+
+| Step | Matrix rows | Evidence required |
+|---|---|---|
+| 7.0 Benchmark baseline | Phase-wide | Capture the Phase 6 merge results on the hardware and topology used for Phase 7 comparisons. Record workloads and measurement commands in a form that can be rerun at each affected step. |
+| 7.1 Singleflight and shared position sync | PRO-20.01–02 | Exercise concurrent equal and unequal history queries, presence and presence stats, and periodic position checks. Verify backend call counts, result equivalence, cancellation, error recovery, cursor and epoch changes, and separate nodes in the same process. Exercise mounted reconnect and recovery with both features on and off. |
+| 7.2 Namespace engines and independent control plane | PRO-21.01–02, PRO-22.01, PRO-26.06 | Route publish, history, presence and map operations across named Redis, NATS and PostgreSQL instances as supported by each backend. Verify default and namespace routing, capability and startup validation, isolation and cleanup on failed start and shutdown. Test Redis and NATS control traffic across two nodes with a separate data plane. Exercise discovery and targeted commands during independent controller and broker outages. Retain the inherited PostgreSQL controller coverage. |
+| 7.3 Redis replicas and sharded Pub/Sub | PRO-26.05, PRO-32, PRO-32.01–02, PRO-33, PRO-33.01–03 | Verify replica subscription on Sentinel and Cluster and presence reads with the Redis 7.4+ hash-field TTL prerequisite. Measure reads and subscriptions at the intended node. Test stream and map placement with sharded Pub/Sub, tag validation and the supported powers of two for precomputed tags. Exercise Cluster failover and resharding with node grouping disabled and enabled. Check re-subscription, delivery, recovery and bounded topology metrics. |
+| 7.4 PostgreSQL replicas, fan-out and storage pools | PRO-26.03–04, PRO-40, PRO-40.01–02, PRO-41 | Use real PostgreSQL replication to verify supported map and stream reads under lag, restart and replica loss, with writes and transactional publishing on the primary. Test Redis and NATS fan-out, advisory lock isolation, duplicate handling, worker takeover and outbox recovery. Verify `database.postgresql.pool_max_size`, `database.postgresql.replica_dsn` and named pool statistics on applicable storage. Document which pool and migrations belong to each consumer. Resolve the controller replica contract before enabling it. |
+| 7.5 Connection and channel batching, grouped publications | PRO-23.04, PRO-24.01–06, PRO-31 | Exercise write delay, timer scheduling, queue shrink, frame limits (including `-1`), reply bypass, and channel size and time triggers. Verify per-channel order, reply delivery, slow-client backpressure and shutdown. Check that latest-only batching retains join and leave events, retains the latest map publication per key and rejects the documented delta conflict. Verify default grouping and its namespace opt-out and delay in Redis and memory, ordered per-channel results, and behavior on unsupported brokers. |
+| 7.6 Bandwidth controls | PRO-23.01–03 | Verify Fossil deltas for at-most-once delivery with a valid base, initial full payload, reconnect and fallback. Test negotiated channel compaction for each publicly verified encoding with unsupported clients, unsubscribe and reconnect. Verify the advertised debounce interval with the supported JavaScript SDK. Measure wire bytes and CPU for small, medium and large publications, including full-payload fallback. |
+| 7.7 Map cache and full-state sync | PRO-26.01–02 | Exercise configured channel and stream bounds, idle eviction, concurrent initial load, sync concurrency, and recovery after missed notifications. Verify two-node state and stream consistency with publications and removals during catch-up. Check the cache and Fossil stream prerequisites and reconstruct successive full-state snapshots in the SDK. Test replica lag and server tags filters through state, stream and live delivery. |
+| 7.8 Shared poll | PRO-27.01–04 | Verify versioned instant data, latest data caching, Fossil negotiation and fallback, and notification batching and key routing over Redis and NATS. Exercise two-node operation when notifications are delayed, duplicated or lost, and verify convergence through polling. Check adaptive polling under load and return to the ordinary interval after recovery. Keep the public experimental status and exercise inherited poll flows with the options off. |
+| 7.9 Connection runtime, proxy and codecs | PRO-34, PRO-34.01–05 | Verify experimental periodic event batching, read-loop offload with command ordering and shutdown, and bounded compressed WebSocket message reuse across eligible connections. Run the HTTP/1.1 fast-client proxy contract suite across affected endpoints, including deadline, TLS, headers, response size and failure behavior. Use profiles to select codec work and verify JSON and protobuf parity across API, proxies, consumers, JWT and unidirectional gRPC. Compare throughput, CPU, allocations and tail latency. |
+
+Use the inherited engine hooks `GetBroker`, `GetPresenceManager` and `Map.GetMapBroker`. Keep the resolved route and effective backend consistent across live delivery, reads and recovery. Exercise namespace resolution for ordinary, default and pattern-based routes, and describe validation and reload behavior for changes that would move an active channel between backends. Preserve inherited history and recovery semantics and the upstream sync boundary. [Engine registry](../architecture/adr/0006-engines-and-registry.md) · [History and recovery](../architecture/adr/0008-history-recovery.md) · [Upstream sync](../architecture/adr/0029-upstream-sync-and-pro-integration.md)
+
+The bundled library already exposes `UseSingleFlight` and `SharedPositionSync`. Review the six package-level singleflight groups in `node.go` before using them in the server. Verify that coalesced work is scoped to the node, resolved backend, channel and query options as applicable. A canceled waiter, stale epoch or failed backend call must leave other valid requests and later position checks correct. [Node implementation](../../third_party/centrifuge/node.go) · [Known differences](../compatibility/known-differences.md)
+
+Keep migration and write traffic on the PostgreSQL primary. Verify read fallback and failure behavior with controlled lag and observable recovery. Reuse Redis shard and PostgreSQL schema infrastructure where the existing contracts fit. Track Redis node-grouping and PostgreSQL pool metrics with their producers, checking bounded labels, naming modes, Prometheus and OTLP export, and credential redaction. Push-specific pool consumers and queue migrations follow their Phase 8 producers. [Redis decision](../architecture/adr/0009-redis.md) · [PostgreSQL decision](../architecture/adr/0010-postgresql.md) · [Distributed architecture](../architecture/adr/0019-distributed-architecture.md) · [Metric producer inventory](../operations/observability-families.md)
+
+## Benchmark baseline
+
+Capture measurements at `feb7ef6` before changing the affected paths. For each optimization, compare the baseline, the changed revision with the feature disabled where possible, and the changed revision with the feature active. Use the same hardware, Go toolchain, build flags, `GOMAXPROCS`, client version, backend versions and topology, payloads, concurrency, warm-up, sampling duration, and observability settings. Run isolated repeated trials. Report medians and spread with the commands, exact commits and configuration. Use the Phase 6 loopback workload as one repeatable control and the existing component benchmarks to isolate specific costs. [Phase 6 loopback measurement](phase-6.md#realtime-traffic-with-both-exporters-under-load) · [Benchmark helpers](../../misc/benchmarking/readme.md) · [Performance requirements](../../SPEC.md#6-производительность-и-надёжность-измеримые-цели)
+
+The parallel one-channel memory presence benchmark at `feb7ef6` measured 74.69, 74.32 and 75.98 ns/op on an Apple M3 Pro with Go 1.27.4 (darwin/arm64). Each run reported 256 B/op and 2 allocs/op. This measures the presence manager directly. Step 7.1 also needs a paired benchmark through the node entry point to measure coalescing.
+
+```sh
+cd third_party/centrifuge
+go test -run '^$' -bench '^BenchmarkMemoryPresence_OneChannel_Parallel$' -benchmem -cpu 4 -count 3 .
+```
+
+| Workload | Measurements |
+|---|---|
+| One-to-one, one-to-many and many-to-many mounted publish and delivery with JSON and protobuf, several payload sizes and increasing subscription counts | Acknowledgement and delivery p50/p95/p99, throughput, CPU, RSS, allocations, GC pauses and network bytes. |
+| History and presence reads, reconnect storms and recovery over memory and applicable Redis, NATS and PostgreSQL configurations | Backend calls by operation, reconnect and recovery success, missing or duplicate events, and lag or recovery time during backend failover. |
+| Batching, grouping, compaction, deltas and runtime changes with slow and healthy clients | Frames and bytes per delivered update, queue depth, drops, maximum delay, throughput and p99. Include an idle connection workload for periodic events and queue memory. |
+| Map hot and cold reads, full-state ticks and poll cycles with and without notifications | Backend read counts, cache size and eviction, sync and poll delay, delivery latency, wire bytes, CPU, allocations and convergence after outage. |
+| PostgreSQL replicas and fan-out and Redis Cluster routing under load and during topology change | Primary and replica operation counts, pool waits, backend or control-plane traffic, topology convergence and client-visible delivery gap. |
+
+Record which connection and channel counts the test host sustains. SPEC stages larger connection targets and reserves load and soak coverage for release hardening. Set performance budgets after the baseline and before judging deltas. Account for each throughput gain against tail latency, memory, delivery, and the intended delay or loss contract.
+
+## Open questions
+
+- **PRO-OQ-03 / PRO-40.02.** Cedrazeka uses `controller.postgres.replica_dsn` for standby polling. PRO v6.8.0 documents the behavior. Its configuration spelling is unverified at the pinned baseline. See the [7.4 addendum](#controller-read-replica-configuration-addendum).
+- **PRO-OQ-06 and PRO-OQ-07 / PRO-23.01–03.** Resolved for WebSocket JSON and Protobuf, with the tested SDK versions and full-payload fallback in [step 7.6](#step-76-results).
+- **PRO-OQ-08 and PRO-OQ-20 / PRO-34.** Both WebSocket buffer controls and proxy emulated headers are inherited from OSS. The queue capacity setting has no verified public contract at the pin. See the [research register](../research/open-questions.md).
+- Confirm each eligible PostgreSQL replica read, lag or outage fallback, and metric dimension with pinned public sources. Record the dependencies of PRO-41 that require Phase 8 storage consumers. Resolve any documented configuration tension between unbounded sentinels and mandatory resource limits before accepting the affected path.
+
+[Open question register](../research/open-questions.md#d-pro-pro-oq) · [Undocumented PRO scope](../architecture/adr/0024-undocumented-pro-scope.md) · [Pinned baseline](../compatibility/baseline.md)
+
+## Phase exit
+
+Record exact commands, revisions, configurations, benchmark results, and documented limits for each step. Run affected compatibility groups in differential and golden modes using isolated reference and server backends. Verify Phase 7 behavior on mounted transports and real multi-node engine topologies through public SDK and Cedrazeka contract tests. Cover disabled and enabled options, restart, failover, shutdown, bounds and data isolation, with actual delivery, history, and recovery checked independently. Run the pinned library suite and applicable formatting, lint, vet, unit, integration, race, fuzz, vulnerability and license gates.
+
+Keep channel compaction beta and node-grouped Redis Pub/Sub and periodic event batching experimental. Preserve the experimental status of the underlying map and shared poll protocols and the existing scope decision for the WIP relay (PRO-27.05). Use one PR from `phase-7/performance` to `main` after local acceptance. Record local acceptance and remote merge separately. [Compatibility harness](../testing/compatibility-suite.md) · [Repository handoff rules](../../AGENTS.md#local-git-and-handoff)
+
+## Step 7.1 results
+
+The server enables history, presence and presence stats coalescing with `singleflight.enabled`. Each node owns its in-flight groups. History request identity includes the channel, cursor presence, offset, epoch, limit, direction and metadata TTL. Map reads retain their caller contexts. The library's existing `UseSingleFlight` option still covers map reads for library callers. Shared position sync uses the existing channel medium for opted-in namespaces, including pattern routes. Both server settings default to false. [Operator configuration](../operations/read-coalescing.md)
+
+A mounted WebSocket test interrupts broker delivery after the clients receive the first publication. It checks the insufficient-state disconnect, reconnects with the previous cursor, verifies replay of the missing payload, and checks delivery of the next live publication. The library tests exercise overlapping operations, per-node isolation, distinct query keys, backend errors and subsequent retries, and independent map cancellation. [Server scenario](../../internal/app/performance_test.go) · [Library regressions](../../third_party/centrifuge/read_singleflight_test.go)
+
+### Verification commands
+
+Run the server commands at the repository root. The library tests and microbenchmarks use the bundled module. The mounted reconnect test also passed ten consecutive runs during development.
+
+```sh
+go test ./internal/app ./internal/config ./internal/configtypes
+go test -race ./internal/app ./internal/config ./internal/configtypes
+go -C third_party/centrifuge test -race -count=3 -run 'Test(SingleFlight|NodeMapStatsWithSingleFlight|ChannelMediumPositionSync)' .
+go test -run='^$' -fuzz=FuzzChannelPatternRouting -fuzztime=30s -parallel=2 ./internal/config
+go vet ./...
+go -C third_party/centrifuge vet ./...
+make lint
+make vuln
+make licenses-check
+```
+
+The routing fuzz run completed 221,779 executions. Both project lint targets reported zero issues. The root vulnerability scan and the advisory check for the pinned upstream module passed.
+
+The pinned library integration suite (`make library-test`) matched all 1,531 baseline results, including the five expected skips. Bundled-module lint passed on changed lines. An unrestricted bundled-module lint run reported three existing unchecked errors in `broker_redis.go` and `client_test.go`. [Library inventory](../testing/baseline-library-tests.md)
+
+With both options at their defaults, the applicable `TestCS_(HIST|REC|PRES)_` scenarios passed in differential and golden modes on `m`, `r`, `r-lists`, `r-opt`, `rs`, `rc`, `rsh`, `n` and `p`. A separate two-node Redis run enabled singleflight on both Cedrazeka nodes and shared position sync for the default and tested history namespaces. The reference ran its pinned OSS configuration. All 13 selected cases passed in both modes (44.501 s differential, 31.577 s golden), including cross-node recovery and presence. The harness verified backend isolation before each run. After starting the Redis stack with those settings, run the following in `test/compat`. [Harness](../testing/compatibility-suite.md)
+
+```sh
+for mode in diff golden; do
+  COMPAT_PROFILE=r COMPAT_MODE="$mode" go test -count=1 -timeout=5m \
+    -run '^TestCS_(HIST_(01|02|04)|REC_0[1-5]|PRES_0[12]|ENG_0[134])$' ./scenarios
+done
+```
+
+### Paired node benchmarks
+
+Three runs on the same Apple M3 Pro with Go 1.27.4 (darwin/arm64) and four logical CPUs. Each timing is median [min–max] in ns/op. The read fixture issues overlapping identical requests against a memory backend with a simulated 100 µs delay. The position fixture performs 32 checks on a hot channel per interval. Measurements ran after the integration stacks stopped. [Benchmark source](../../third_party/centrifuge/node_read_bench_test.go)
+
+| Operation | Baseline disabled, `feb7ef6` | Step 7.1 disabled | Step 7.1 enabled | Backend calls/op, disabled → enabled | B/op, disabled → enabled |
+|---|---:|---:|---:|---:|---:|
+| History | 29,371 [29,363–29,555] | 29,357 [29,270–29,479] | 29,728 [29,388–29,919] | 1 → 0.25 | 64 → 176 |
+| Presence | 29,290 [29,231–29,309] | 29,324 [29,322–29,343] | 29,462 [29,452–29,464] | 1 → 0.25 | 256 → 84 |
+| Presence stats | 29,297 [29,260–29,302] | 29,302 [29,300–29,331] | 29,360 [29,289–29,458] | 1 → 0.25 | 0 → 24 |
+| Batch of 32 position checks | 5,319 [5,303–5,323] | 5,307 [5,294–5,367] | 1,731 [1,712–1,736] | 32 → 1 | 0 → 0 |
+
+Singleflight reduced backend calls by 75% with similar throughput in this four-worker case. Shared position sync reduced elapsed time per batch by about 67%. The reported allocs/op changed from 3 to 5 for history, 2 to 0 for presence, and remained at 0 for stats and position. Go displays integer allocs/op, so a displayed zero can include allocations amortized over a group.
+
+```sh
+cd third_party/centrifuge
+go test -run '^$' -bench '^BenchmarkNode(ReadSingleFlight|SharedPositionSync)$' -benchmem -cpu 4 -count 3 .
+```
+
+For the baseline, copy the same fixture into the archived `feb7ef6` module, replace its `UseReadSingleFlight` field name with the original `UseSingleFlight`, and select only the disabled cases with `-bench '^BenchmarkNodeReadSingleFlight$/./^Disabled$|^BenchmarkNodeSharedPositionSync$/^Disabled$'`. Step 7.1 passed local acceptance on 2026-12-05.
+
+## Step 7.2 results
+
+Stream, presence and map operations each resolve their backend through the same namespace lookup used by subscriptions. The configuration accepts named backends in files and environment variables and validates references and NATS capabilities before start. A live reload that could move a subscribed channel between backends requires a restart. [Operator configuration](../operations/engines.md#namespace-routing) · [Routing and reload tests](../../internal/app/named_engines_test.go)
+
+The two-node routing fixture starts Redis, NATS and PostgreSQL on disposable loopback ports. It checks mounted WebSocket delivery and HTTP API results against Redis keys, NATS subjects and PostgreSQL rows. It verifies cursor recovery for the default Redis route, named Redis and a PostgreSQL pattern, plus state and stream reads for three map routes. A second fixture disconnects each plane in turn, observes peer expiry and rediscovery, and checks targeted surveys while the data broker is unavailable. [Routing fixture](../../internal/app/named_engines_integration_test.go) · [Controller fixture](../../internal/app/controller_integration_test.go)
+
+The final `bash test/integration/run-namespace-engines.sh` run passed under the race detector in 35.871 s. The stream and map outbox cases put a foreign-channel row ahead of a subscribed PostgreSQL channel on the same shard and check which message reaches the mounted client. The inherited PostgreSQL controller suite also passed against the isolated database in 14.396 s with `go test -race -tags=integration -count=1 -v ./internal/controllers` and `CENTRIFUGE_POSTGRES_URL` set to the fixture DSN.
+
+The configuration reference walks exported configuration fields and skips the internal compiled channel-pattern tree. Walking its recursive nodes previously exhausted memory during documentation generation. The CLI smoke check `go run . configdoc --markdown --section brokers` produced the named environment template `CEDRAZEKA_BROKERS_<NAME>_POSTGRES_DSN`. [CLI regression](../../internal/cli/configdoc_test.go)
+
+### Compatibility and quality checks
+
+With the new options at their defaults, all 79 applicable profile/scenario combinations passed in each of differential and golden modes. The counts per mode were 17 on `m`, 26 on `r`, 10 on `n`, 1 on `n-raw`, 23 on `p` and 2 on `p-notify`. These include cross-node commands and recovery, the PostgreSQL map scenario and transactional publishing. Each profile used separate reference and server backends. Run the following in `test/compat` with the corresponding stack and `COMPAT_PROFILE` configured. [Compatibility harness](../testing/compatibility-suite.md)
+
+```sh
+for mode in diff golden; do
+  COMPAT_MODE="$mode" go test -count=1 -timeout=20m -run '^TestCS_(PUB|HIST|PRES|REC|MAP|ENG)_' ./scenarios/
+done
+```
+
+The root unit suite, vet, targeted race tests, license comparison and vulnerability checks passed with Go 1.27.4. The named-engine configuration decoder fuzz run completed 362,317 executions in 30 s. The targeted race run includes config loading, redaction and the affected backend packages.
+
+The pinned `make library-test` run on linux/arm64 matched the complete baseline inventory byte for byte with 1,526 passes and five expected skips. Step 7.2 passed local acceptance on 2026-12-05. [Library baseline](../testing/baseline-library-tests.md)
+
+```sh
+export GOMAXPROCS=2 GOFLAGS=-p=1
+gofmt -l .
+go test -timeout=90s ./...
+go vet ./...
+go test -race -timeout=120s ./internal/app ./internal/cli ./internal/config/... ./internal/confighelpers ./internal/configredact ./internal/configtypes ./internal/controllers ./internal/natsbroker ./internal/pgmapbroker ./internal/pgstreambroker
+go test -run='^$' -fuzz=FuzzNamedEngineDecode -fuzztime=30s -parallel=2 ./internal/configtypes
+make lint
+.bin/golangci-lint run --timeout 10m0s --new-from-rev=66d1418 --build-tags integration ./internal/app
+make licenses-check
+make vuln
+```
+
+### Redis routing benchmark
+
+The same fixture ran on an Apple M3 Pro with Go 1.27.4 (darwin/arm64) against one isolated Redis 8.10.3 instance. Each run publishes to `chat:lobby` with eight entries of history or reads those eight entries. Timings are median [min–max] in µs/op over three runs with four logical CPUs. [Benchmark source](../../internal/app/named_engines_bench_test.go)
+
+| Operation | Phase 6 default, `feb7ef6` | Step 7.2 default | Step 7.2 named | Allocs/op in all three configurations |
+|---|---:|---:|---:|---:|
+| Publish | 215.3 [212.7–222.6] | 214.6 [211.1–215.1] | 210.2 [207.6–214.6] | 13 |
+| History | 231.5 [219.4–253.0] | 232.4 [229.2–235.8] | 237.2 [229.3–249.1] | 66 |
+
+The timing ranges overlap for both operations. Across all samples, publish used 616–880 B/op and history used 3,904–4,177 B/op. These measurements include the loopback round trip to Redis.
+
+To reproduce, set `CEDRAZEKA_TEST_REDIS_ADDR` to the loopback endpoint of the Redis fixture. Copy the benchmark source into the same package in an archive of `feb7ef6` and run the first command there. Run the second in the phase checkout against the same Redis instance.
+
+```sh
+go test -run '^$' -bench '^BenchmarkNamespaceRedis$/^default$' -benchmem -cpu 4 -count 3 ./internal/app
+CEDRAZEKA_TEST_NAMED_ENGINES=1 go test -run '^$' -bench '^BenchmarkNamespaceRedis$' -benchmem -cpu 4 -count 3 ./internal/app
+```
+
+## Step 7.3 results
+
+Redis replication and sharded Pub/Sub settings apply to the engine and to the corresponding default or named components. The stream and map brokers use the pinned library's partition/tag tables. The server checks the replica and hash-field TTL prerequisites, rejects incompatible prefixes and partition counts, and requires a restart to change active Redis routing. Enabling the tag scheme changes stored key names. [Operator settings](../operations/engines.md#redis-replicas-and-sharded-pubsub) · [Configuration tests](../../internal/config/redis_performance_test.go)
+
+The library reads replica-backed presence and presence stats using read-only Lua scripts. The Cluster subscription coordinator tracks real slot ranges and replication roles. Sharded mode keeps one connection per partition by default. Experimental node grouping shares the physical connection across partitions owned by the same Redis node. Each sharded subscription command stays within one slot. Rebuilds restore the broker's subscribed channels and export topology changes under the stream or map metric subsystem. [Coordinator](../../third_party/centrifuge/redis_pubsub_grouped.go) · [Metric families](../operations/observability-families.md)
+
+The isolated integration fixture starts real Redis processes in one network-disabled container. Two mounted servers exercise stream and map delivery, promote a replica, migrate a populated slot, and recover channel data over WebSocket. The test checks physical subscription placement separately from data placement. On Redis 8.10.3, the two servers and two broker kinds held 64 sharded subscriber connections with 16 partitions, and 12 with grouping enabled across three owners. The Sentinel fixture checks the hash-field TTL and counts the read-only script calls on each Redis process for both the default and a named presence manager. [Topology fixtures](../../internal/app/redis_topology_integration_test.go) · [Metric export checks](../../internal/app/redis_grouped_metrics_integration_test.go)
+
+The Sentinel primary recorded zero read-only presence script calls in both cases. Its replica recorded four for the default manager and two for the named manager. Ordinary Cluster Pub/Sub moved its subscription to a replica after promotion. A separate Cluster test replaced a healthy replica while its primary kept the same slots. Metric export checks covered stream and map counters in Prometheus and OTLP under both metric namespaces. The topology suite also passed under the race detector against Redis 8.4.
+
+The six applicable Redis compatibility profiles passed in both differential and golden modes with the new options at their defaults. Each mode ran 26 cases on `r`, one on `r-opt`, four on `r-lists`, eight on `rs`, ten on `rc` and seven on `rsh`. The selection was `^TestCS_(PUB|HIST|PRES|REC|MAP|ENG)_`. [Compatibility harness](../testing/compatibility-suite.md)
+
+Step 7.3 passed local acceptance on 2026-12-05. The pinned library suite matched all 1,531 baseline results byte for byte, with 1,526 passes and five expected skips. The server unit, race, vet, lint, license and vulnerability checks passed. The routing fuzzer completed 324,934 executions in 30 seconds. [Library baseline](../testing/baseline-library-tests.md)
+
+### Verification commands
+
+```sh
+go test ./...
+go vet ./...
+go -C third_party/centrifuge vet ./...
+go test -race ./internal/app ./internal/config ./internal/confighelpers ./internal/configtypes
+go test -run='^$' -fuzz=FuzzChannelPatternRouting -fuzztime=30s ./internal/config
+GOMAXPROCS=2 GOFLAGS=-p=1 bash test/integration/run-redis-topology.sh
+CEDRAZEKA_TEST_REDIS_TOPOLOGY=1 go test -race -tags=integration -run '^TestRedisTopology' -count=1 -timeout=4m ./internal/app
+make lint
+.bin/golangci-lint run --timeout=10m --new-from-rev=66d1418 --build-tags=integration ./internal/app
+(cd third_party/centrifuge && ../../.bin/golangci-lint run --timeout=10m --new-from-rev=fdb54a1 --build-tags=integration ./...)
+make licenses-check
+make vuln
+make library-test
+```
+
+### Redis Cluster delivery benchmark
+
+The benchmark ran on an Apple M3 Pro in a linux/arm64 container with Go 1.27.4, two logical CPUs, three Redis 8.10.3 primaries and 128 partitions. Each run warmed up with 512 deliveries, then timed 20,000 sequential publishes with 128-byte payloads and waited for the matching subscriber callback after each publish. The table shows medians and ranges over three trials per configuration. The baseline uses `feb7ef6` and the final benchmark uses library subtree `b3f6ab8005974a6bc4c9df09195e608f99999d50`. [Workload and reproduction commands](../../misc/benchmarking/readme.md#redis-cluster-sharded-pubsub)
+
+| Broker and configuration | Deliveries/s [min–max] | p99 µs [min–max] | B/op | Allocs/op | Sharded connections |
+|---|---:|---:|---:|---:|---:|
+| Stream, Phase 6 | 15,570 [15,093–15,716] | 106.2 [100.1–122.2] | 1,230 | 17 | 128 |
+| Stream, 7.3 per partition | 14,565 [14,209–14,961] | 140.0 [114.7–162.6] | 1,230 | 17 | 128 |
+| Stream, 7.3 grouped | 14,786 [14,607–15,612] | 121.1 [98.1–163.1] | 1,224 | 17 | 3 |
+| Map, Phase 6 | 12,110 [11,574–12,340] | 129.6 [122.5–273.3] | 1,519 | 23 | 128 |
+| Map, 7.3 per partition | 11,879 [11,704–12,328] | 133.5 [124.0–178.0] | 1,519 | 23 | 128 |
+| Map, 7.3 grouped | 12,601 [11,902–12,621] | 128.3 [113.0–134.5] | 1,510 | 23 | 3 |
+
+Grouping reduced connections from 128 to three for both brokers in every trial. The grouped and per-partition throughput ranges overlap on 7.3. Per-partition stream throughput was 6.5% lower at the median than the Phase 6 baseline in this workload.
+
+## Step 7.4 results
+
+The default and named PostgreSQL brokers expose replica reads and Redis or NATS fan-out. Stream history, including server API requests, uses the configured shard's standby. Subscriber map reads and outbox polls use the same shard-to-replica mapping. Uncached map reads, writes and migrations use the primary. Replica configuration must include both the enable flag and a nonempty DSN list. Startup rejects overlapping fan-out lock ranges for brokers with identical primary DSNs. [Operator settings](../operations/engines.md#postgresql-read-replicas-and-broker-fan-out) · [Config regressions](../../internal/config/postgres_scaling_test.go)
+
+The opt-in fan-out path seeds each shard at the end of the existing outbox. Each elected worker forwards a batch and records its position on the primary session holding its advisory lock. A replacement leader resumes at that position, including publications committed while election was in progress. Duplicate transport deliveries carry the original stream or map position. Map fan-out preserves keys, removals and previous data for delta subscribers. Direct polling uses the inherited schema and workers. [Worker and checkpoint implementation](../../internal/pgoutbox/fanout.go)
+
+The isolated PostgreSQL 18.7 fixture creates a physical standby using a base backup. The mounted server tests pause and resume WAL replay, stop and restart the standby, and exercise transaction commit, rollback, forced duplicate deliveries, tombstones and leader takeover with Redis and NATS. A separate controller fixture verifies that standby polling stops live delivery while replay is paused and catches up after replay resumes. The v6.8.0 release notes establish the controller's data path. Its public configuration spelling is still open under ADR-0024. [Broker tests](../../internal/app/postgres_topology_integration_test.go) · [Controller test](../../internal/controllers/controller_postgres_standby_test.go) · [Public configuration decision](../research/open-questions.md)
+
+Shared PostgreSQL storage defaults to 16 connections per configured pool and exports eight pgx statistics per pool. With standby replay paused, the mounted application wrote a block rule, reloaded it from the primary and reported an acquire timeout at a pool limit of one. Durable admin storage shares the primary pool. Push device and queue storage and their migrations remain assigned to Phase 8. [Pool settings and migration ownership](../operations/postgresql-storage.md) · [Mounted shared-storage test](../../internal/app/database_integration_test.go)
+
+### PostgreSQL polling and storage benchmarks
+
+On an Apple M3 Pro with Go 1.27.4 (darwin/arm64), two mounted servers polled one stream and one map shard each. The fixture sampled the total batch SELECT rate in PostgreSQL over three two-second idle intervals per configuration, using four logical CPUs. Relay modes reduced the median query rate by approximately half. This workload measures idle database polling. [Benchmark source](../../internal/app/postgres_polling_integration_test.go) · [Reproduction commands](../../misc/benchmarking/readme.md#postgresql-outbox-polling)
+
+| Configuration | Combined stream and map polls per second, median [min–max] |
+|---|---:|
+| Phase 6 direct polling, `feb7ef6` | 77.92 [76.93–77.93] |
+| 7.4 direct polling | 77.92 [76.90–77.93] |
+| 7.4 Redis fan-out | 38.96 [37.97–38.96] |
+| 7.4 NATS fan-out | 37.96 [37.96–38.95] |
+
+With one logical CPU and three samples, gathering the Go collector alone took a median 33.74 µs [32.27–40.76], 69,560 B and 361 allocations. Adding two idle pgx pools and 16 samples took 43.17 µs [42.26–43.66], 78,744 B and 597 allocations. This benchmark uses local pgx statistics without querying PostgreSQL. [Storage metrics benchmark](../../internal/database/metrics_test.go)
+
+### Verification commands
+
+```sh
+go test ./...
+go vet ./...
+go test -race ./internal/adminaudit ./internal/adminsnapshot ./internal/app ./internal/config ./internal/configtypes ./internal/controllers ./internal/database ./internal/natsbroker ./internal/pgmapbroker ./internal/pgoutbox ./internal/pgstreambroker ./internal/pro/revocation
+go test -run='^$' -fuzz='^FuzzNamedEngineDecode$' -fuzztime=30s -parallel 2 ./internal/configtypes
+bash test/integration/run-postgres-topology.sh
+bash test/integration/run-postgres-topology.sh go test -p=1 -race -tags=integration -count=1 -timeout=8m ./internal/pgoutbox ./internal/pgstreambroker ./internal/pgmapbroker
+bash test/analytics/run.sh
+make lint
+.bin/golangci-lint run --timeout=10m --new-from-rev=bfc23bd --build-tags=integration ./internal/app ./internal/controllers
+make licenses-check
+make vuln
+make library-test
+```
+
+All 42 applicable `p` compatibility scenarios passed in both differential and golden modes (344.796 s and 176.407 s). The `p-notify` profile passed its three applicable scenarios per mode (5.498 s and 4.353 s). Each run used `go test -json -count=1 -timeout=20m ./scenarios/` in `test/compat`, isolated reference and server databases, and the existing golden files. [Compatibility harness](../testing/compatibility-suite.md)
+
+The routing/configuration fuzzer executed 255,668 cases in 30 seconds. Project lint, changed-line lint with integration tags, license and vulnerability checks passed. An unrestricted integration-tagged app lint run also reported two pre-existing unchecked channel receives in `internal/app/watch_config_test.go`. The real PostgreSQL race suite covered all inherited outbox, stream and map package tests. Mounted telemetry tests checked all eight pool families over Prometheus and OTLP in both product naming modes.
+
+Step 7.4 passed local acceptance on 2026-12-05. NATS fan-out also passed with replica polling and primary-side lock ownership combined. After Redis rejected a forward, the shard checkpoint stayed behind the affected row and the worker delivered it when relay access returned. The pinned library inventory matched all 1,531 baseline results byte for byte, with 1,526 passes and five expected skips. [Library baseline](../testing/baseline-library-tests.md)
+
+### Controller read replica configuration addendum
+
+The Cedrazeka extension `controller.postgres.replica_dsn` configures one optional poll pool with the controller's TLS settings and connection limit. An empty value keeps primary polling. Reloads that change the DSN require a restart. URL and keyword/value DSNs are redacted in the config viewer and validation errors. The Centrifugo PRO key remains open under PRO-OQ-03. [Operator settings](../operations/engines.md#independent-controller) · [Configuration decision](../architecture/adr/0024-undocumented-pro-scope.md)
+
+The mounted Docker fixture exercises a targeted survey between two nodes and observes primary writes, primary LISTEN/NOTIFY and standby polling. Pausing standby WAL replay delays delivery until replay resumes. The test also checks that stopping the receiving node closes the replica pool. [Mounted standby test](../../internal/app/controller_postgres_integration_test.go)
+
+The controller configuration and pool unit tests passed. The mounted primary/standby test passed under the race detector. The named-engine configuration fuzzer completed 414,775 executions in 30 seconds.
+
+## Step 7.5 results
+
+The five client settings apply when a connection opens. A positive write delay lets the writer collect messages. Timer mode schedules writes without a dedicated writer goroutine per connection. The default frame limit is 16. A value of `-1` allows all queued messages in one frame. A positive queue shrink delay requires a write delay, and a negative value reclaims spare capacity after every batch. `reply_without_queue` lets a command reply precede buffered pushes. [Operator configuration](../operations/message-batching.md) · [Connection settings](../../internal/configtypes/types.go) · [Mounted WebSocket tests](../../internal/app/client_batching_test.go)
+
+Channel batches flush when the configured arrival count or time window is reached. The latest-only mode retains the newest stream publication, the newest map publication or removal per key, and every join and leave in delivery order. It conflicts with `allowed_delta_types`. Pending channel batches share a per-connection byte budget. Changing the batching options or moving an active batching route requires a restart. [Channel writer](../../third_party/centrifuge/client_experimental.go) · [Stream and map delivery tests](../../internal/app/channel_batching_test.go)
+
+Grouped publications use Memory and Redis by default. Idle single sends run immediately. When two sends are active, new singles wait for a send to complete or a 250 µs timer. A namespace may request a longer collection window with `publication_grouping_max_delay`, or opt out with `publication_grouping_disabled`. Explicit batches and multi-channel broadcasts bypass the waiting window. An intervening command observes all preceding publications. Replies stay aligned with the request even if one channel fails. [Node grouping](../../third_party/centrifuge/publication_grouping.go) · [Batch/history barrier](../../internal/api/publication_grouping_test.go)
+
+The server bounds groups to 64 publications. Redis partitions a pipeline by shard and, in Cluster, by sharded Pub/Sub partition or by channel for regular Pub/Sub. A list-backed history write uses its own call. NATS and PostgreSQL use concurrent single calls across channels and ordered calls within each channel. [Redis implementation](../../third_party/centrifuge/broker_redis_grouping.go) · [Real Redis test and benchmark](../../third_party/centrifuge/broker_redis_grouping_test.go)
+
+### Verification and measurements
+
+The mounted HTTP and WebSocket fixture enables a namespace delay, observes the single publication through its subscription, then sends a parallel HTTP batch with adjacent publishes and an intervening history read. A separate executor test keeps an RPC waiting until a later publication succeeds in the same parallel batch. The sequential variant checks the exact history at the barrier. A custom broker test verifies that wrapping Memory and overriding Publish preserves the override. [Mounted HTTP/WS fixture](../../internal/app/publication_grouping_test.go) · [API regressions](../../internal/api/publication_grouping_test.go)
+
+The library race suite with virtual time exercises the idle path, release of a busy send, 250 µs timeout, full delayed group, namespace opt-out and shutdown of an outstanding waiter. Real Redis and Valkey tests cover standalone, list history, Cluster, stale versions, idempotency, disabled Pub/Sub and ordered delta delivery to a live sharded subscriber. [Scheduler tests](../../third_party/centrifuge/publication_grouping_test.go) · [Redis fixtures](../../third_party/centrifuge/broker_redis_grouping_test.go)
+
+The connection benchmark sent 12 publications per loopback WebSocket burst on an Apple M3 Pro with four logical CPUs. Across three runs, median default frame counts were 1.035 at the Phase 6 baseline `feb7ef6` and 1.030 with the revised writer. Median burst times were 34.8 and 38.9 µs, with overlapping ranges (34.2–46.7 and 36.6–52.3 µs). With a 2 ms collection window both writers delivered one frame. Median burst times for dedicated-writer and timer modes went from 2.94 and 3.05 ms to 2.36 and 2.39 ms respectively. The three configurations used 57, 53 and 53 allocations per burst in both revisions. [Connection benchmark](../../third_party/centrifuge/connection_batching_bench_test.go)
+
+For 128 updates to one key in a channel window, latest-only delivery emitted one 99-byte payload. Ordinary delivery emitted all 128 payloads, totaling 12,672 bytes. Both modes allocated zero times per batch in the warmed microbenchmark. These figures count encoded payload bytes before transport framing. [Channel benchmark](../../third_party/centrifuge/client_experimental_test.go)
+
+The direct Redis 8.10.3 broker comparison used groups of 64 two-byte payloads on one channel under Linux arm64 with one logical CPU. Across three runs, median throughput without history was 18,871 publications/s through individual calls and 265,086 publications/s grouped. With stream history the respective medians were 14,146 and 24,495 publications/s. [Redis benchmark](../../third_party/centrifuge/broker_redis_grouping_test.go)
+
+```sh
+go test ./...
+go test -race -count=1 ./internal/api ./internal/app ./internal/client ./internal/config ./internal/configtypes
+go test ./internal/config -run '^$' -fuzz '^FuzzChannelPatternRouting$' -fuzztime=30s
+go vet ./...
+go -C third_party/centrifuge vet -tags=integration ./...
+make lint
+make vuln
+make licenses-check
+make library-test
+go -C third_party/centrifuge test -run '^$' -bench '^BenchmarkConnectionBatching$' -cpu=4 -count=3 .
+go -C third_party/centrifuge test -run '^$' -bench '^BenchmarkChannelBatchLatest$' -benchtime=300ms -count=3 .
+# Run inside the isolated Redis library test environment.
+go test -tags=integration -run '^$' -bench '^BenchmarkRedisPublicationGrouping$' -benchtime=500ms -count=3 -cpu=1 .
+```
+
+The executor comparison alternated `c4e9adc` and 7.5 over three 400 ms samples per revision on the same Apple M3 Pro, Go 1.27.4, four logical CPUs. Redis 8.4.0 used a local Unix socket. Values are median time per request in µs. [Executor benchmarks](../../internal/api/api_bench_test.go)
+
+| Workload | Memory before | Memory 7.5 | Redis before | Redis 7.5 |
+|---|---:|---:|---:|---:|
+| Single publish, serial | 0.502 | 0.541 | 22.18 | 19.36 |
+| Single publish, parallel | 0.731 | 0.794 | 32.23 | 35.67 |
+| Broadcast, 10 channels | 14.16 | 2.72 | 157.72 | 25.64 |
+| Broadcast, 100 channels | 64.55 | 26.72 | 243.85 | 139.14 |
+| Sequential batch, 10 publishes | 5.90 | 9.27 | 169.21 | 35.70 |
+| Parallel batch, 10 publishes | 14.49 | 6.64 | 161.17 | 32.08 |
+
+The Redis parallel single-publish p99 rose from 183 to 316 µs and allocations in bytes rose from 473 to 839 per operation. The default busy-send window contributes to this latency. The Memory sequential batch used 47 allocations against the previous 64 while taking longer on this workload. With a 5 ms RPC running in the same parallel batch, the Redis publish acknowledgement median was 87.0 µs before and 87.7 µs after. The full response still waited for the RPC.
+
+Redis client instrumentation counted the same number of PUBLISH commands before and after the change. For 100 broadcasts to 10 channels, 1,000 individual calls became 100 pipelines of 10. For 100 broadcasts to 100 channels, 10,000 calls became 200 pipelines, at most 64 commands each. The single-publish workload with four workers combined 100 calls into 39 individual sends and 18 pipelines. A serial single-publish workload continued to make 100 individual calls.
+
+```sh
+# Set the optional socket to an isolated local Redis instance to include the Redis cases.
+CEDRAZEKA_BENCH_REDIS_SOCKET=/path/to/redis.sock go test ./internal/api \
+  -run '^$' -bench '^BenchmarkAPI(Publish|Broadcast|Batch|BatchSlowRPC)$' -benchtime=400ms -cpu=4 -count=3
+```
+
+The final Linux SUT used SHA-256 `5640a35af283796299f37d79816da8482be2e4e602bceb6cfa6b7d9c744a4ec3`. The reference used the pinned Centrifugo OSS v6.10.3 image. The harness compared the mounted binary and the reference digest and ran backend isolation probes. Each of the 85 applicable scenarios passed in both differential and golden modes. The 14 isolated stacks were removed with their volumes.
+
+| Profile | Scenarios per mode | Differential (s) | Golden (s) |
+|---|---:|---:|---:|
+| Memory | 25 | 48.846 | 24.647 |
+| Redis | 18 | 44.807 | 23.001 |
+| Redis list history | 4 | 2.477 | 2.281 |
+| Redis Cluster | 7 | 24.679 | 15.030 |
+| Redis sharded Pub/Sub | 6 | 6.581 | 6.848 |
+| NATS | 7 | 7.943 | 6.203 |
+| PostgreSQL | 18 | 99.073 | 51.004 |
+
+For each profile and mode the runner used the following selection in `test/compat`. The small profile totals reflect the harness capability checks. [Compatibility harness](../testing/compatibility-suite.md)
+
+```sh
+pattern='^TestCS_(API|PUB|HIST|REC|PROTO)_|^TestCS_(TRANS_(02|07|09)|MAP_(01|02)|ENG_(01|03|04))$'
+go test -json -count=1 -timeout=15m -run "$pattern" ./scenarios/
+```
+
+The root package tests, affected-package race tests, vet, integration-tagged changed-line lint, license verification and vulnerability scans passed. The channel-pattern fuzzer completed 975,419 executions over 30 seconds. The selected mounted writer and channel cases also passed repeated race runs.
+
+Step 7.5 passed local acceptance on 2026-12-05. The final library inventory matched all 1,531 baseline entries byte for byte, including 1,526 passes and five expected skips. The last-writer timer cancellation and byte-budget reclamation regressions run as subtests. The 302-file library snapshot retained SHA-256 manifest digest `849731fa8c4e3652df928bc1c43140e1e27983706354ed8006f30c5f95dec942` across the run. [Library baseline](../testing/baseline-library-tests.md)
+
+## Step 7.6 results
+
+The three namespace settings default to off. Operators can enable them independently. The [operator guide](../operations/bandwidth-controls.md) documents negotiation, rollout, SDK limitations and full-message fallback.
+
+The at-most-once Fossil tests reconstruct the exact bytes on memory and across two Redis-backed nodes. They cover first delivery, a legacy subscriber alongside a delta subscriber, interleaved channels and keys, unmarked publications, reconnect and fallback. The channel medium owns its stream base, including when a publisher reuses a byte slice. The map path keeps independent key state. [Mounted wire tests](../../internal/app/bandwidth_delta_test.go) · [Cross-node Redis test](../../internal/app/bandwidth_delta_integration_test.go) · [Channel medium regression](../../third_party/centrifuge/channel_medium_test.go)
+
+The compaction scenarios exercise WebSocket JSON and Protobuf with the public schema and the Go v0.13.0 SDK. Both wire and SDK tests passed three times in each mode on the opt-in memory fixture. The legacy wire comparison used the pinned OSS v6.10.3 server. The JavaScript 5.5.0 SDK also received the correct channel on initial subscribe, resubscribe and reconnect in both encodings. [Compaction scenarios](../../test/compat/scenarios/channel_compaction_test.go)
+
+The debounce scenarios check the advertised interval with WebSocket JSON and Protobuf and exercise the real JavaScript SDKs 5.6.0 and 5.8.0. They verify the leading publish, trailing update, per-key map behavior and direct publish bypass. [Mounted debounce tests](../../internal/app/publish_debounce_test.go) · [JavaScript SDK fixture](../../test/compat/javascript/publish-debounce.cjs)
+
+### Wire bytes and CPU per delivered publication
+
+The benchmark publishes to one live subscriber on a loopback WebSocket without TLS, per-message compression, or history. Measurements start after the handshake, subscription and initial full publication. The 39-byte channel name stays constant. Two valid JSON strings of equal size alternate. They differ in one byte in the ordinary runs. The fallback run replaces every character between the quotes, offers Fossil, and checks that a full message is sent. The receiver reads complete frames and counts bytes below WebSocket framing. CPU includes the server and receiver in one process, excluding timed client protocol decoding and patch reconstruction. [Benchmark source](../../internal/app/bandwidth_bench_test.go)
+
+Apple M3 Pro, Go 1.27.4 darwin/arm64, four logical CPUs. Three paired trials alternate baseline and candidate order, with 1,200 publications per cell in each trial. The baseline uses `7b8037c` with the same benchmark harness. The wire table gives mean bytes per delivered update, with identical values in all three trials. The CPU table gives the median of the three per-operation process CPU measurements and their minimum–maximum in µs.
+
+**Wire bytes per update**
+
+| Encoding | Payload (B) | 7.5 default | 7.6 default | Compact | Fossil | Both | Fossil fallback |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| JSON | 64 | 146 | 146 | 100 | 128 | 83 | 150 |
+| JSON | 1024 | 1106 | 1106 | 1062 | 129.5 | 84.5 | 1110 |
+| JSON | 16384 | 16466 | 16466 | 16422 | 141.5 | 95.5 | 16470 |
+| Protobuf | 64 | 114 | 114 | 75 | 82 | 43 | 114 |
+| Protobuf | 1024 | 1080 | 1080 | 1041 | 83.5 | 44.5 | 1080 |
+| Protobuf | 16384 | 16444 | 16444 | 16405 | 94.5 | 55.5 | 16444 |
+
+**Process CPU, µs per update**
+
+| Encoding | Payload (B) | 7.5 default | 7.6 default | Compact | Fossil | Both | Fossil fallback |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| JSON | 64 | 30.8 [30.0–36.9] | 33.6 [30.7–34.8] | 30.2 [29.8–31.6] | 31.5 [30.1–34.9] | 32.0 [31.4–32.1] | 30.3 [30.3–30.8] |
+| JSON | 1024 | 35.0 [30.8–38.4] | 29.9 [28.8–30.1] | 30.5 [30.3–34.6] | 33.4 [31.7–35.6] | 32.5 [31.1–36.7] | 34.8 [32.7–36.1] |
+| JSON | 16384 | 50.0 [46.9–52.4] | 49.4 [48.8–50.5] | 52.1 [49.1–55.3] | 182.3 [179.2–183.7] | 185.7 [181.7–186.1] | 151.5 [145.6–160.1] |
+| Protobuf | 64 | 29.8 [26.1–30.2] | 30.6 [29.8–32.4] | 32.5 [30.3–40.6] | 29.9 [28.9–35.4] | 30.7 [30.2–31.5] | 31.8 [31.7–34.9] |
+| Protobuf | 1024 | 31.8 [30.3–33.2] | 30.9 [30.5–33.2] | 30.9 [29.6–31.0] | 31.8 [31.8–34.5] | 32.7 [30.3–32.8] | 34.0 [33.9–34.0] |
+| Protobuf | 16384 | 52.7 [50.7–55.6] | 53.7 [51.2–59.8] | 52.0 [52.0–67.7] | 159.5 [158.0–167.0] | 157.7 [154.8–163.9] | 114.8 [114.7–128.9] |
+
+
+For a 16 KiB JSON update with a one-byte edit, combining the two options reduced the mean wire size from 16,466 B to 95.5 B. A disjoint replacement cost 16,470 B with Fossil, and the sender still paid the CPU cost of trying the patch. Compaction alone saved 44 B on the 1 and 16 KiB JSON payloads for this particular channel name.
+
+```sh
+go test ./internal/app -run '^$' -bench '^BenchmarkBandwidth$' -benchtime=1200x -cpu=4 -count=3
+```
+
+### Verification
+
+The Linux arm64 binary had SHA-256 `b51a9cf4d29666baac49f85ea19f0a31c62d5df1f5a534f222126357771eb5c1`. The compatibility runner checked the pinned OSS reference and backend isolation. All 107 applicable scenarios passed in differential mode and again in golden mode. Per-mode totals were memory 33, Redis 22, Redis list history 4, Redis Cluster 9, sharded Pub/Sub 8, NATS 9 and PostgreSQL 22. The opt-in bandwidth contracts were checked separately against the public protocol and SDKs.
+
+The server passed `go test ./... -count=1`, vet, race tests for the four affected server packages, `make lint`, `make licenses-check` and `make vuln`. The channel-pattern and named-engine config fuzzers completed 115,571 and 87,141 executions in 30 seconds each. The compatibility module passed lint, vet and govulncheck. The new Go review helpers identified optional integration test skips, replacement of individual assertions by a table of expected bases, and three pre-existing log-and-return sites in the reload entry point. The isolated Redis and SDK tests ran with their dependencies present. The map/stream table also checks buffer reuse and base invalidation.
+
+Step 7.6 passed local acceptance on 2026-12-05. The isolated Linux library suite matched all 1,531 baseline entries byte for byte, including 1,526 passes and five expected skips. The final stream/map base table, including an injected broadcast failure, passed three additional race-enabled runs. [Library baseline](../testing/baseline-library-tests.md)
+
+## Step 7.7 results
+
+The node-local map cache owns its retained publications and broker subscriptions. Concurrent readers share a cold load. A broker-wide worker limit bounds bootstrap and reconciliation. The channel-count and idle settings apply to ordinary cached channels. A derived ticker pins its source and releases that pin after the idle grace period. Cedrazeka applies an independent estimated 128 MiB retention budget per broker cache even when a count or idle limit is disabled. See the [operator guide](../operations/map-cache.md) for all settings and overload behavior. [Cache](../../internal/mapcache/broker.go) · [Limits, lifetime and catch-up tests](../../internal/mapcache/broker_test.go)
+
+The cache reconciliation tests exercise overlapping paged bootstrap, publications and removals, bounded retained history, primary reads under replica lag, missed notifications and shutdown. Redis tests use two running nodes sharing a backend, subscribe with signed server-side tags filters, advance through state, stream pagination and live delivery, and change state without a notification. PostgreSQL tests pause physical standby replay and verify cache load and reconciliation against the primary. [Mounted cache tests](../../internal/app/map_cache_integration_test.go) · [Reconciliation](../../internal/mapcache/sync.go)
+
+The derived full-state stream requires separate authorization for the entire snapshot. An authorized subscribe receives the initial sorted JSON pairs in its reply. Subsequent local ticks skip unchanged frames and negotiate Fossil or full fallback. Tests exercise escaped keys, removal, invalid JSON, filter denial, late subscribers, reconnect and independent ticks on two nodes. The official JavaScript 5.8.0 SDK reconstructed successive states. The wire tests exercise JSON and Protobuf. [Wire and SDK tests](../../internal/app/map_full_state_test.go) · [Independent node ticks](../../internal/app/map_full_state_redis_integration_test.go) · [Mounted compat scenario](../../test/compat/scenarios/map_full_state_test.go)
+
+The additional singleflight regression checks distinguish primary-only stream reads from cache-eligible reads. Both map keys encode string components unambiguously, including the channel and cursor or epoch. [Library keys and tests](../../third_party/centrifuge/node_test.go)
+
+### Reproducing the checks
+
+```sh
+go test -race -count=5 ./internal/mapcache
+CEDRAZEKA_TEST_REDIS_TOPOLOGY=1 go test -race -tags=integration -count=3 \
+  -run '^TestRedisTopologyMap(Cache|FullStateLocalTicks)$' ./internal/app
+bash test/integration/run-postgres-topology.sh go test -race -tags=integration \
+  -run '^TestPostgresTopologyMapCacheReplicaLag$' -count=3 ./internal/app
+# Node 22+ and an extracted official centrifuge@5.8.0 npm package
+TEST_CENTRIFUGE_JS_PACKAGE=/path/to/package go test -race -count=3 -run '^TestAppMapFullState' ./internal/app
+CEDRAZEKA_TEST_REDIS_TOPOLOGY=1 go test -tags=integration -run '^$' -bench '^BenchmarkRedisMapCache$' \
+  -benchtime=500ms -count=3 -cpu=2 ./internal/app
+```
+
+The cache tests ran against host Redis 8.4.0 and the pinned isolated Redis 8.10.3. The mounted wire scenarios use Centrifugo OSS v6.10.3 for ordinary map subscriptions. The derived-stream scenario asserts the pinned public contract on the opt-in Cedrazeka fixture. [Compatibility harness](../testing/compatibility-suite.md)
+
+### Compatibility and quality gates
+
+The final Linux arm64 server binary had SHA-256 `9176bb85051db323d6e18aa4cc16c65637216eac5538957de987fc1493b6e93d`. All 32 applicable cases passed in each of differential and golden mode. The selection comprised 31 ordinary map, subscription and recovery scenarios plus the derived-stream scenario on memory. Each mode covered memory (10), Redis (11), Redis list history (3), PostgreSQL (7) and PostgreSQL notifications (1). The disposable runner was corrected to start the dedicated bandwidth service on memory and to omit an unrelated service dependency on the PostgreSQL notification profile. The dedicated derived-stream and channel-compaction scenarios also passed three times in each mode on the opt-in memory fixture.
+
+The root module passed `go test -p=2 -count=1 ./...`, vet, lint, license verification and vulnerability checks. Five affected packages passed `go test -p=2 -race -count=1`. The two configuration fuzzers completed 525,744 channel-pattern cases and 393,908 named-engine cases in 30 seconds each. One initial concurrent run missed the subscribe timing histogram in a scrape immediately after the map reply. The test now waits for the observation with a one-second deadline. One initial race run returned permission denied from the existing 10 ms CEL evaluation path. The full client package passed when rerun, the focused case passed ten consecutive race runs, and the final five-package race suite passed. The error-handling scanner found no issues in the cache or full-state scheduler. The review helper flagged the optional SDK dependency and SUT-only recording guards. Both feature fixtures ran with the required server and client.
+
+### Full-state snapshot cost
+
+On the Apple M3 Pro with Go 1.27.4, three trials used a persistent memory map with a pinned cache. A one-hour configured tick kept automatic ticks out of the measured loop. The benchmark measures the revision check or snapshot read and serialization. Fossil encoding and client delivery are outside the timed section. Other tests ran concurrently, so times are shown as observed ranges. [Snapshot benchmark](../../internal/app/map_full_state_test.go)
+
+| Entries | Frame bytes | Unchanged check | Full render | Allocations per render |
+|---:|---:|---:|---:|---:|
+| 50 | 2,950 | 54–153 ns | 13.0–20.1 µs | 103, 12,705–12,706 B |
+| 1,000 | 59,000 | 41.8–82.9 ns | 297.9–581.3 µs | 2,003, 257,947–257,959 B |
+
+Unchanged checks allocated zero bytes in all six measurements. Reproduce with `go test ./internal/app -run '^$' -bench '^BenchmarkMapFullStateSnapshot$' -benchmem -count=3`.
+
+### Redis cache measurements
+
+Go 1.27.4 darwin/arm64 on Apple M3 Pro, Redis 8.4.0, two logical CPUs, three sequential 500 ms trials per case. The baseline uses `4ed8386` with the same benchmark harness. The measured candidate corresponds to Linux build `58936f1e7ca6953d752d0deb724affe92d09734d7dece512213a0117be688ff0`, before the final correction to eviction on pin release. These workloads use unpinned reads. The fixture preloads two maps with 64 keys each. Hot requests read one channel repeatedly. Cold reads alternate channels with `max_channels=1`, forcing eviction and bootstrap on every request. The catch-up case asks for the last 16 updates. Values show median time in µs per operation with minimum and maximum across the three trials. [Redis benchmark](../../internal/app/map_cache_bench_test.go)
+
+| Workload | 7.6 | 7.7 cache off | 7.7 cache on | Redis script calls, off → on | Allocations, off → on |
+|---|---:|---:|---:|---:|---:|
+| Hot state | 128.695 [124.767–147.815] | 123.485 [117.773–145.874] | 3.899 [3.851–4.230] | 1 → 0 | 331 → 129 |
+| Cold state with eviction | 149.384 [134.412–165.979] | 142.312 [125.391–146.207] | 684.646 [670.612–760.883] | 1 → 2 | 331 → 1416 |
+| Hot stream catch-up | 132.745 [127.702–136.748] | 157.028 [140.271–184.465] | 1.004 [0.964–1.014] | 1 → 0 | 168 → 33 |
+
+The warm state and stream reads avoided Redis script calls. At a cache size below the working set, each alternating read loaded the primary state and seeded the retained stream tail. It took more time and allocated more memory than a direct Redis read.
+
+Step 7.7 passed local acceptance on 2026-12-05. The complete Linux library run reproduced all 1,531 baseline entries byte for byte, with 1,526 passes and five expected skips. The first run of the same frozen library exceeded the 400 ms wall-clock limit of the slow-presence scheduler test (440.712 ms). On the complete repeat the worst observed gap was 202.708 ms. The limit and the 302-file library snapshot were the same in both runs. The sorted source manifest SHA-256 was `626ada8b1f7a5b3bdcb0d53c0e99385368f8042b0e65328b765b6c2d17e1c8e9`. [Library baseline](../testing/baseline-library-tests.md)
+
+## Step 7.8 results
+
+Shared Poll retains its experimental status. The server exposes the pinned library's signed tracking, cached initial replies and per-key Fossil negotiation through namespace settings. A node retains up to 128 MiB of latest payloads across Shared Poll channels. Updates that cannot be retained remain available from the refresh proxy. The JavaScript and raw WebSocket tests check a warm track, suppression of equal versions, Fossil reconstruction and full-value fallback. [Wire and SDK regression](../../internal/app/shared_poll_latest_data_test.go) · [Payload budget](../../third_party/centrifuge/shared_poll_cache.go) · [Operator settings](../operations/shared-poll.md)
+
+Shared Poll notification routing uses an independent Redis or NATS subscription on each enabled server. Each message selects locally tracked channel/key pairs for the existing refresh proxy. The two-node regression exercises duplicate, mixed and missing hints in a shared topic. Per-channel batching has independent time and size thresholds. The ordinary poll remains active through a notification interruption. [Two-node notifications](../../internal/app/shared_poll_notification_integration_test.go) · [Subscriber and bounded envelope](../../internal/app/shared_poll_notification.go)
+
+The track path also rechecks versions after joining the delivery hub. A direct publish during the track reply can advance a key the client considered current. The regression injects this write at the reply boundary and requires the new version to arrive with either a retained value or a backend fetch. [Join regression](../../third_party/centrifuge/shared_poll_cache_test.go)
+
+Adaptive Shared Poll workers vary their own effective interval with backend load. A deterministic two-batch test runs the real worker with Go's virtual clock, including dispatch spacing and handler waits. From a 100 ms base it observes successive periods of 200, 300, 225, 168.75, 126.5625, 100 and 100 ms. The callback override available to existing library clients retains precedence. [Adaptive worker test](../../third_party/centrifuge/shared_poll_adaptive_test.go)
+
+### Notification latency and poll cost
+
+Two WebSocket clients on separate nodes tracked the same keys. Each node used a 3 s periodic poll, a two-key batch limit and a 250 ms batching delay. In the race-enabled mounted run, Redis delivered the hinted values to both clients in 267.7 ms and NATS in 253.4 ms. A key whose hint was omitted reached both clients after 2.999 s on Redis and 2.995 s on NATS. Each node fetched two keys for the main channel and one for the other channel. A delayed duplicate fetched only that key and produced no repeat update. These are elapsed times from one local run. A separate stop/start of each broker on fixed loopback ports confirmed that the same running subscriber resumed receiving hints. On Redis Cluster 8.10.3 with three primaries and three replicas, a subscriber on one primary received the original JSON from an ordinary external PUBLISH on another primary. [Mounted scenario](../../internal/app/shared_poll_notification_integration_test.go)
+
+The same small change to a quote value produced a 1,379-byte WebSocket JSON payload for a plain subscriber and 110 bytes for a Fossil subscriber. Under Protobuf the corresponding messages were 1,337 and 50 bytes. These sizes include the protocol push envelope and exclude WebSocket and transport framing. [Wire measurement and reconstruction](../../internal/app/shared_poll_latest_data_test.go)
+
+The library microbenchmark compares one periodic scan of 1,000 current keys with a notification refresh for one current key. Both paths use one callback returning no changes. The 7.7 notification column measures the inherited library function. Step 7.8 makes that path reachable from an external publisher through the server. Five alternating 500 ms samples per revision used two Go execution threads on the same Apple M3 Pro with Go 1.27.4. The table shows medians and ranges. It excludes network transit and backend service time. [Benchmark](../../third_party/centrifuge/shared_poll_routing_bench_test.go)
+
+| Path | 7.7 | 7.8 | Keys per call | 7.8 allocations |
+|---|---:|---:|---:|---:|
+| Periodic poll | 105.832 µs [104.570–106.250] | 107.339 µs [104.291–110.220] | 1,000 | 10 |
+| Targeted refresh | 533.5 ns [529.0–566.5] | 516.0 ns [509.4–551.8] | 1 | 5 |
+
+Reproduce the current measurement with `go -C third_party/centrifuge test -run '^$' -bench '^BenchmarkSharedPollKeyRouting$' -cpu=2 -benchtime=500ms -count=5 .`. For the 7.7 library at `02ec582`, copy the same benchmark into a temporary checkout and omit the final interval argument to its internal `runRefreshCycle` call. Retaining a replacement payload also copies its bytes. In a separate alternating-value refresh workload with a 4 KiB field, that ownership cost one additional allocation per update (4 to 5).
+
+### Verification
+
+The default configuration, generated documentation, JSON/YAML/TOML files, environment overrides and named pattern routes were exercised. An explicit namespace zero overrides a nonzero global batching default and remains visible in the admin configuration view. Production does not enable any of the four enhancements by default. [Configuration tests](../../internal/config/shared_poll_test.go)
+
+```sh
+go test -p=2 -count=1 ./...
+go test -p=2 -race -count=1 ./internal/app ./internal/config ./internal/configtypes ./internal/configredact ./internal/client ./internal/pubsub ./internal/redisshard
+go -C third_party/centrifuge test -race -run SharedPoll -count=3 .
+TEST_CENTRIFUGE_JS_PACKAGE=/path/to/centrifuge-5.8.0/package go test -race -count=3 -run '^TestAppSharedPollLatestData' ./internal/app
+CEDRAZEKA_TEST_REDIS_ADDR=127.0.0.1:6379 CEDRAZEKA_TEST_NATS_URL=nats://127.0.0.1:4222 go test -tags=integration -race -count=1 -run '^TestSharedPollNotificationsTwoNodes$' -v ./internal/app
+go test -run '^$' -fuzz '^FuzzDecodeSharedPollNotification$' -fuzztime=30s -parallel=2 ./internal/app
+go vet ./...
+go -C third_party/centrifuge vet ./...
+make lint
+make vuln
+make licenses-check
+make library-test
+```
+
+Both inherited scenarios, CS-POLL-01 and CS-POLL-02, passed on Redis profile `r` with enhancements disabled, in differential and golden modes. The two runs used isolated stacks, a Linux arm64 server with SHA-256 `65af5a4266af4d5d2a4c0c97da2577c6b3d2cb3efb80669832592f707b740ce9` and the pinned OSS reference. All 517 production Go files and module manifests matched the build snapshot after execution. Each run used `go test -json -count=1 -timeout=5m -run '^TestCS_POLL_0[12]$' ./scenarios/` in `test/compat` with the appropriate `COMPAT_MODE`.
+
+The root unit suite, server and library vet, race runs, project lint, license verification and vulnerability checks passed. The notification parser fuzz run completed 36,731 executions in 30 s. The pattern-routing and admin URL masking fuzz targets also passed 30 s each. A supplementary lint invocation including integration-tagged app tests found the two pre-existing unchecked cleanup errors in `internal/app/watch_config_test.go`. The stage's CI step uses the existing Redis and NATS services to run the two-node WebSocket regression.
+
+Step 7.8 passed local acceptance on 2026-12-05. The Linux arm64 library gate reproduced the pinned inventory byte for byte with 1,526 passes and five expected skips. The full run used the final production library and a frozen test snapshot. A strengthened timer replacement assertion was also run five times under race on the final Linux sources. PRO-27.05 remains outside phase scope under ADR-0024. [Library baseline](../testing/baseline-library-tests.md) · [Scope decision](../architecture/adr/0024-undocumented-pro-scope.md)
+
+## Step 7.9 results
+
+Four timer workers share the periodic callbacks of opted-in clients. Tests cover cancellation before and during a batch, delayed callbacks, a slow presence store, expiry, missing pong and server shutdown. The experimental setting is disabled by default. A separate WebSocket setting hands one frame at a time to a short-lived goroutine. Pipelined subscribe/unsubscribe pairs on mounted JSON and Protobuf connections preserve both reply order and subscription state. The library suite also covers disconnection during a command, interleaved pushes and worker lifetime. [Timer tests](../../internal/app/client_timer_test.go) · [Server wiring and ordering](../../internal/app/websocket_runtime_test.go) · [Settings](../operations/connection-runtime.md)
+
+The WebSocket cache charges the owned payload key, compressed wire buffer capacity and fixed per-entry overhead to the configured per-handler byte budget. The wire test sends identical data over negotiated and plain connections and both text and binary opcodes. It checks size eligibility, budget pressure, expiry and delivery over budget. [Implementation](../../third_party/centrifuge/websocket_frame_cache.go) · [Real WebSocket regression and broadcast benchmark](../../third_party/centrifuge/handler_websocket_test.go)
+
+All eleven HTTP proxy constructors accept the HTTP/1.1 mode. Its caller reuses the parsed endpoint and applies the earlier deadline to both request and response. Tests exercise headers, TLS, fixed-length, chunked and gzip responses, status transforms, cancellation and reload. The 16 MiB limit is a Cedrazeka implementation choice. [Contract tests](../../internal/proxy/http_fast_test.go) · [Reload](../../internal/app/fast_http_proxy_test.go) · [KD-41](../compatibility/known-differences.md)
+
+Allocation profiles on the 7.8 sources attributed 86.5% of sampled allocation bytes in the combined JSON history/legacy workload to a buffer clone, and 52.0% in unidirectional gRPC connect to materializing the input. The history handler now writes encoded JSON directly. The legacy handler encodes into its reply buffer. The gRPC codec reads a contiguous connect message in place and combines fragmented input in a pooled buffer. Tests cover raw JSON fields, escaping, non-ASCII text, legacy reply separators, malformed input, protobuf unknown fields, buffer ownership and binary pushes. The async consumer, JWT, API request and proxy codecs serve as controls. [HTTP byte comparisons](../../internal/api/codec_test.go) · [Protobuf parity and fuzzer](../../internal/unigrpc/codec_test.go)
+
+### Connection measurements
+
+On the Apple M3 Pro with Go 1.27.4, three six-second trials used 10,000 in-memory clients, four logical CPUs, one-second pings and a 500 ms pong timeout. Each client immediately answered a ping. CPU includes the in-process clients. The timing columns measure excess delay above the nominal ping interval. [Idle fleet benchmark](../../internal/app/client_timer_bench_test.go)
+
+| Timer mode | Pings/s | Process CPU, % of one core (range) | Bytes / allocs per ping | Excess delay p95 / p99 |
+|---|---:|---:|---:|---:|
+| Default | 9,999 | 8.17 (7.53–8.44) | 147 / 1.01 | 5.59 / 15.43 ms |
+| Batching | 9,975 | 6.12 (5.56–6.26) | 273 / 4.98 | 15.75 / 23.58 ms |
+
+With 180 loopback WebSocket clients, three publishes per client and the default writer, read-loop offload reduced median idle stack use from 12,197 B/connection (12,015–12,379) to 8,010 B/connection in all three trials. Both modes retained two goroutines per client: the reader and the writer. The benchmark now verifies the writer-specific count. A single client issuing 3,000 sequential publish round trips took a median 61.3 µs inline and 65.8 µs with offload (30 and 31 allocations respectively). The 7.8 library control measured 58.1 and 77.2 µs. Host scheduling affected wall-clock spread. [Benchmarks](../../third_party/centrifuge/handler_websocket_test.go)
+
+The broadcast fixture sent 300 copies of a roughly 1.2 KiB JSON publication to 100 real loopback clients with negotiated compression level 1. Each sample ended when all clients had read the publication. Three trials alternated revision order at two logical CPUs. The table shows median milliseconds per broadcast [min–max], median p99 and allocations across sender and receivers.
+
+| Revision | Cache | ms/broadcast [range] | p99 ms | allocs/broadcast |
+|---|---|---:|---:|---:|
+| 7.8 library | Off | 1.490 [1.477–1.519] | 3.180 | 1,305 |
+| 7.8 library | On | 1.276 [1.224–1.280] | 2.474 | 1,004 |
+| 7.9 | Off | 1.398 [1.391–1.554] | 2.696 | 1,305 |
+| 7.9 | On | 1.287 [1.255–1.367] | 2.498 | 1,005 |
+
+Use the same `BenchmarkWsBroadcastCompressionCache` fixture on the base library for the comparison. The production server exposes the cache starting at 7.9.
+
+```sh
+go -C third_party/centrifuge test -run '^$' -bench '^BenchmarkWsBroadcastCompressionCache$/^compress_(no_cache|cache_same_msg)$' -benchtime=300x -benchmem -cpu=2 -count=3 .
+go -C third_party/centrifuge test -run '^$' -bench '^BenchmarkWsCommandThroughput_(Inline|OffReadLoop)$' -benchtime=3000x -benchmem -cpu=2 -count=3 .
+go -C third_party/centrifuge test -run '^$' -bench '^BenchmarkWsFootprint_DefaultBuffers_(Inline|OffReadLoop)$' -benchtime=180x -benchmem -cpu=2 -count=3 .
+```
+
+### HTTP and codec measurements
+
+On the same host, five single-CPU loopback HTTP connect-proxy trials allocated 8,773 B in 96 allocations per call with the default client and 7,436 B in 91 allocations with the fast client. Median rates were 6,268 and 6,447 calls/s, respectively. Median p99 was 847 and 679 µs. A separate two-CPU series alternated standard/fast/fast/standard with 30,000 calls each. Process CPU was 2.56 and 3.09 s in the standard runs and 3.29 and 3.39 s in the fast runs. Concurrent verification affected latency. The repeatable benefit here was lower allocation volume. [HTTP benchmark](../../internal/proxy/http_fast_test.go)
+
+The JSON and Protobuf benchmarks used Go 1.27.4, one logical CPU and five alternating 250 ms pairs against `58a41a9`. The affected codec paths at that commit matched the phase-entry sources. Values below are medians, with min–max wall time in brackets. JSON history returned 100 publications. The legacy encoder processed 16 replies, and the unidirectional gRPC connect carried 8 KiB. [JSON benchmarks](../../internal/api/codec_bench_test.go) · [gRPC benchmark](../../internal/unigrpc/codec_test.go)
+
+| Operation | µs/op before [range] | µs/op after [range] | Sampled p99 µs, before → after | B/op, before → after | allocs/op, before → after |
+|---|---:|---:|---:|---:|---:|
+| HTTP API history | 43.01 [42.64–47.95] | 32.70 [32.56–34.98] | 134.2 → 62.2 | 32,809 → 49 | 2 → 2 |
+| Legacy JSON replies | 9.57 [9.33–9.99] | 8.19 [7.93–8.55] | 65.9 → 43.5 | 10,496 → 5,376 | 17 → 1 |
+| Contiguous gRPC connect | 4.55 [4.39–4.99] | 2.44 [2.29–2.62] | 80.5 → 39.4 | 18,172 → 8,700 | 11 → 10 |
+| Fragmented gRPC connect | 4.51 [4.44–5.35] | 2.75 [2.58–3.05] | 89.5 → 40.5 | 18,172 → 8,701 | 11 → 10 |
+
+Two fixed-work ABBA trials per revision measured process CPU per operation. In table order it changed from 44.33 to 32.67, 9.57 to 8.17, 4.11 to 3.03 and 4.05 to 3.04 µs. The unchanged JSON publish, proxy RPC, consumer envelope and JWT decode controls varied by less than 5% in median wall time. The codec benchmarks exclude network transport.
+
+```sh
+go test ./internal/app -run '^$' -bench '^BenchmarkClientPeriodicEventsIdleFleet$' -benchmem -benchtime=6s -count=3 -cpu=4
+go test ./internal/proxy -run '^$' -bench '^BenchmarkHTTPConnectProxyClient$' -benchmem -benchtime=1s -count=5 -cpu=1
+go test ./internal/api -run '^$' -bench '^BenchmarkJSONCodecs$' -benchmem -benchtime=250ms -count=5 -cpu=1
+go test ./internal/unigrpc -run '^$' -bench '^BenchmarkUniGRPCConnectDecode$' -benchmem -benchtime=250ms -count=5 -cpu=1
+```
+
+### Verification
+
+```sh
+go test -p=2 -count=1 ./...
+go test -p=2 -race -count=1 ./internal/app ./internal/config ./internal/configtypes ./internal/api ./internal/proxy ./internal/unigrpc
+go -C third_party/centrifuge test -race -run 'Test(WsBroadcastCompressionCache|ProcessCommandsOffReadLoop)' -count=1 .
+go test ./internal/config -run '^$' -fuzz '^FuzzChannelPatternRouting$' -fuzztime=30s -parallel=2
+go test ./internal/unigrpc -run '^$' -fuzz '^FuzzUniGRPCConnectDecode$' -fuzztime=30s -parallel=2
+go vet -p=2 ./...
+go -C third_party/centrifuge vet -p=2 ./...
+make lint
+make vuln
+make licenses-check
+make library-test
+```
+
+The root tests, six-package race suite, server and fork vet, root and compatibility-module lint, fork diff lint, vulnerability and license checks passed. The configuration fuzzer ran 142,382 inputs, and the gRPC decoder comparison ran 375,490. The isolated Linux arm64 library gate reproduced all 1,531 baseline outcomes with 1,526 passes and five expected skips. The full gate used the final production library and regression tests. Subsequent library edits only adjusted benchmark measurement and the writer-specific goroutine check. [Pinned library inventory](../testing/baseline-library-tests.md)
+
+The frozen Linux arm64 binary had SHA-256 `63f11687485aae8f8059514a0d5bc4a9b9840f7365e421d821de80e09ae17889`. All 520 production Go files and module manifests matched after the runs. The reference was the pinned v6.10.3 image. The test binary ran against separate Docker networks and backends for each side. The selected scenarios exercised proxy and API requests, JWT connect, history, shared poll, map proxy, unidirectional gRPC, HTTP/2 WebSocket and consumer dispatch. Profile guards account for the skips. [Compatibility harness](../testing/compatibility-suite.md)
+
+| Stage 7.9 configuration | Differential pass / skip | Golden pass / skip |
+|---|---:|---:|
+| Memory, default | 23 / 14 | 23 / 14 |
+| Memory, runtime options enabled | 23 / 14 | 23 / 14 |
+| Redis, default | 21 / 16 | 21 / 16 |
+| Redis optional consumer, default | 1 / 36 | 1 / 36 |
+| PostgreSQL, runtime options enabled | 15 / 22 | 15 / 22 |
+
+The enabled profiles used the three connection settings, compression with a 1 MiB prepared-frame budget and `http.use_fast_client` on HTTP proxy fixtures on the Cedrazeka side. The control profiles used the original configurations. Reproduce the selected groups from `test/compat` in each mode with the isolated profile's endpoints and Compose project.
+
+```sh
+go test -json -count=1 -timeout=15m -run '^TestCS_(API|HIST|PROXY|PROTO|POLL)_|^TestCS_(TRANS_(02|03|07|08)|REC_06|MAP_02|CONS_01|AUTH_01)$' ./scenarios/
+```
+
+Step 7.9 passed local acceptance on 2026-12-05.
+
+## Phase 7 local acceptance
+
+The phase-entry loopback control ran again at `feb7ef6` and on the completed phase sources. Three paired trials alternated revision order. Each trial used four clients with one outstanding memory-broker publish each, two warm-up windows and 16,384 timed acknowledgements plus subscriber deliveries. The host was an Apple M3 Pro with Go 1.27.4, four logical CPUs and a disposable ClickHouse 25.8.33.6 instance. Exporters and opt-in runtime settings were disabled. All six trials accounted for 18,432 publications including warm-up, with zero drops. [Control scenario](../../internal/app/observability_traffic_integration_test.go) · [Earlier phase-entry results](phase-6.md#realtime-traffic-with-both-exporters-under-load)
+
+| Revision | Median publishes/s [range] | Median p50 / p95 / p99 µs | Bytes / allocs per publish |
+|---|---:|---:|---:|
+| Phase 6 | 43,031 [39,161–52,159] | 84 / 159 / 221 | 3,191 / 30.02 |
+| Phase 7 | 39,858 [38,092–43,875] | 88 / 179 / 293 | 3,197 / 30.06 |
+
+The phase-wide default control measured 7.4% lower median throughput and a 72 µs higher median p99. The throughput ranges overlap on this shared host. Reproduce with the pinned local ClickHouse fixture, `CEDRAZEKA_OBSERVABILITY_MEASURE_TRAFFIC=1 GOMAXPROCS=4 go test -tags=integration -run '^TestObservabilityExitTraffic$/^disabled$' -v -count=3 ./internal/app`. The stage-specific measurements above show which workloads benefit from each option.
+
+The phase baseline and steps 7.1–7.9 have local evidence on `phase-7/performance`. Publish the phase in one PR to `main`. Suggested title: **Phase 7 — realtime performance and scalability**. The PR covers named engines and independent control, Redis and PostgreSQL scaling, connection and channel batching, bandwidth controls, map and Shared Poll improvements, and the connection runtime, HTTP proxy and codec changes. The phase closes after the user-owned remote merge. Phase 8 starts from the synchronized merged `main`.

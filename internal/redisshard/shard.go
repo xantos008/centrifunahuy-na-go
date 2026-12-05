@@ -42,7 +42,6 @@ type RedisShard struct {
 	replicaClient rueidis.Client
 	closeCh       chan struct{}
 	closeOnce     sync.Once
-	isCluster     bool
 	finalAddress  []string
 }
 
@@ -153,7 +152,6 @@ func NewRedisShard(conf RedisShardConfig) (*RedisShard, error) {
 
 	shard := &RedisShard{
 		config:       conf,
-		isCluster:    isCluster,
 		closeCh:      make(chan struct{}),
 		finalAddress: options.InitAddress,
 	}
@@ -162,11 +160,13 @@ func NewRedisShard(conf RedisShardConfig) (*RedisShard, error) {
 
 	if replicaClientEnabled {
 		if !isCluster && !isSentinel {
+			client.Close()
 			return nil, errors.New("replica client may be initialized only in cluster and sentinel mode")
 		}
 		options.ReplicaOnly = true
 		replicaClient, err := rueidis.NewClient(options)
 		if err != nil {
+			client.Close()
 			return nil, fmt.Errorf("error creating Redis replica client: %w", err)
 		}
 		shard.replicaClient = replicaClient
@@ -454,76 +454,17 @@ func (s *RedisShard) RunMulti(op MultiOp) []rueidis.RedisResult {
 	return op(s.client)
 }
 
-// Publish sends data to a Redis PUB/SUB channel.
-// Uses SPUBLISH for cluster mode, PUBLISH otherwise.
+// Publish sends data to a regular Redis Pub/Sub channel, including on Cluster.
 func (s *RedisShard) Publish(ctx context.Context, channel string, data []byte) error {
-	var cmd rueidis.Completed
-	if s.isCluster {
-		cmd = s.client.B().Spublish().Channel(channel).Message(string(data)).Build()
-	} else {
-		cmd = s.client.B().Publish().Channel(channel).Message(string(data)).Build()
-	}
+	cmd := s.client.B().Publish().Channel(channel).Message(string(data)).Build()
 	return s.client.Do(ctx, cmd).Error()
 }
 
-// Subscribe listens on a Redis PUB/SUB channel and calls handler for each message.
-// Uses SSUBSCRIBE for cluster mode, SUBSCRIBE otherwise.
-// Blocks until ctx is cancelled. Handles reconnections automatically.
+// Subscribe listens on a regular Redis Pub/Sub channel and calls handler for each message.
+// Blocks until ctx is canceled or the subscription stops.
 func (s *RedisShard) Subscribe(ctx context.Context, channel string, handler func(data []byte)) error {
-	for {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		default:
-		}
-		err := s.runSubscribeLoop(ctx, channel, handler)
-		if err != nil && ctx.Err() != nil {
-			return ctx.Err()
-		}
-		// Reconnect after a short delay.
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(300 * time.Millisecond):
-		}
-	}
-}
-
-func (s *RedisShard) runSubscribeLoop(ctx context.Context, channel string, handler func(data []byte)) error {
-	conn, cancel := s.client.Dedicate()
-	defer cancel()
-	defer conn.Close()
-
-	done := make(chan struct{})
-	var doneOnce sync.Once
-
-	wait := conn.SetPubSubHooks(rueidis.PubSubHooks{
-		OnMessage: func(msg rueidis.PubSubMessage) {
-			handler([]byte(msg.Message))
-		},
-		OnSubscription: func(ps rueidis.PubSubSubscription) {
-			if s.isCluster && ps.Kind == "sunsubscribe" && ps.Channel == channel {
-				doneOnce.Do(func() { close(done) })
-			}
-		},
+	cmd := s.client.B().Subscribe().Channel(channel).Build()
+	return s.client.Receive(ctx, cmd, func(msg rueidis.PubSubMessage) {
+		handler([]byte(msg.Message))
 	})
-
-	var err error
-	if s.isCluster {
-		err = conn.Do(ctx, conn.B().Ssubscribe().Channel(channel).Build()).Error()
-	} else {
-		err = conn.Do(ctx, conn.B().Subscribe().Channel(channel).Build()).Error()
-	}
-	if err != nil {
-		return err
-	}
-
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-done:
-		return errors.New("subscription lost due to slot migration")
-	case err = <-wait:
-		return err
-	}
 }

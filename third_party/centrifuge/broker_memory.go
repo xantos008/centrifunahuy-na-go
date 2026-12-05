@@ -1,3 +1,5 @@
+// Modified by the Cedrazeka authors, 2026. See NOTICE.
+
 package centrifuge
 
 import (
@@ -93,7 +95,24 @@ func (b *MemoryBroker) Publish(ch string, data []byte, opts PublishOptions) (Pub
 	mu := b.pubLock(ch)
 	mu.Lock()
 	defer mu.Unlock()
+	return b.publishLocked(ch, data, opts)
+}
 
+func (b *MemoryBroker) publishMany(items []BrokerPublication, results []BrokerPublicationResult) {
+	for start := 0; start < len(items); {
+		ch := items[start].Channel
+		mu := b.pubLock(ch)
+		mu.Lock()
+		for start < len(items) && items[start].Channel == ch {
+			item := &items[start]
+			results[start].Result, results[start].Err = b.publishLocked(ch, item.Data, item.Options)
+			start++
+		}
+		mu.Unlock()
+	}
+}
+
+func (b *MemoryBroker) publishLocked(ch string, data []byte, opts PublishOptions) (PublishResult, error) {
 	if opts.IdempotencyKey != "" {
 		if res, ok := b.getResultFromCache(ch, opts.IdempotencyKey); ok {
 			return PublishResult{StreamPosition: res, Suppressed: true, SuppressReason: SuppressReasonIdempotency}, nil

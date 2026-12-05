@@ -12,14 +12,20 @@ import (
 	"github.com/xantos008/centrifunahuy-na-go/internal/redisiam"
 
 	"github.com/centrifugal/centrifuge"
+	"github.com/redis/rueidis"
 )
 
-func CentrifugeRedisBroker(n *centrifuge.Node, prefix string, shards []*centrifuge.RedisShard, cfg configtypes.RedisBrokerCommon, skipPubSub bool) (*centrifuge.RedisBroker, error) {
+func CentrifugeRedisBroker(n *centrifuge.Node, name, prefix string, shards []*centrifuge.RedisShard, cfg configtypes.RedisBrokerCommon, skipPubSub bool) (*centrifuge.RedisBroker, error) {
 	return centrifuge.NewRedisBroker(n, centrifuge.RedisBrokerConfig{
-		Shards:     shards,
-		Prefix:     prefix,
-		UseLists:   cfg.UseLists,
-		SkipPubSub: skipPubSub,
+		Name:                        name,
+		Shards:                      shards,
+		Prefix:                      prefix,
+		UseLists:                    cfg.UseLists,
+		SkipPubSub:                  skipPubSub,
+		SubscribeOnReplica:          cfg.SubscribeOnReplica,
+		NumShardedPubSubPartitions:  cfg.ShardedPubSubPartitions,
+		UsePrecomputedPartitionTags: cfg.UsePrecomputedPartitionTags,
+		GroupShardedPubSubByNode:    cfg.GroupShardedPubSubByNode,
 	})
 }
 
@@ -29,6 +35,7 @@ func CentrifugeRedisPresenceManager(n *centrifuge.Node, prefix string, shards []
 		Prefix:          prefix,
 		PresenceTTL:     cfg.PresenceTTL.ToDuration(),
 		UseHashFieldTTL: cfg.PresenceHashFieldTTL,
+		ReadFromReplica: cfg.PresenceReadFromReplica,
 	}
 	if cfg.PresenceUserMapping {
 		presenceManagerConfig.EnableUserMapping = func(_ string) bool {
@@ -38,7 +45,7 @@ func CentrifugeRedisPresenceManager(n *centrifuge.Node, prefix string, shards []
 	return centrifuge.NewRedisPresenceManager(n, presenceManagerConfig)
 }
 
-func addRedisShardCommonSettings(shardConf *centrifuge.RedisShardConfig, redisConf configtypes.Redis, credentialsProvider redisiam.Provider) error {
+func addRedisShardCommonSettings(shardConf *centrifuge.RedisShardConfig, redisConf configtypes.Redis, blockingPoolSize int, credentialsProvider redisiam.Provider) error {
 	shardConf.DB = redisConf.DB
 	shardConf.User = redisConf.User
 	shardConf.Password = redisConf.Password
@@ -54,6 +61,8 @@ func addRedisShardCommonSettings(shardConf *centrifuge.RedisShardConfig, redisCo
 	shardConf.ConnectTimeout = redisConf.ConnectTimeout.ToDuration()
 	shardConf.IOTimeout = redisConf.IOTimeout.ToDuration()
 	shardConf.ForceRESP2 = redisConf.ForceResp2
+	shardConf.ReplicaClientEnabled = redisConf.ReplicaClient.Enabled
+	shardConf.BlockingPoolSize = blockingPoolSize
 	if credentialsProvider != nil {
 		shardConf.AuthCredentialsFn = func(_ centrifuge.RedisAuthCredentialsContext) (centrifuge.RedisAuthCredentials, error) {
 			creds, err := credentialsProvider()
@@ -70,8 +79,16 @@ func addRedisShardCommonSettings(shardConf *centrifuge.RedisShardConfig, redisCo
 	return nil
 }
 
-func getRedisShardConfigs(redisConf configtypes.Redis) ([]centrifuge.RedisShardConfig, error) {
+func getRedisShardConfigs(redisConf configtypes.Redis, pubSub configtypes.RedisPubSub) ([]centrifuge.RedisShardConfig, error) {
 	var shardConfigs []centrifuge.RedisShardConfig
+
+	blockingPoolSize := 0
+	if !pubSub.GroupShardedPubSubByNode && pubSub.ShardedPubSubPartitions > 0 {
+		// In the worst placement every partition can take a connection
+		// from one Redis node. Reserve space for transient operations too.
+		const connectionHeadroom = 4
+		blockingPoolSize = max(rueidis.DefaultPoolSize, pubSub.ShardedPubSubPartitions+connectionHeadroom)
+	}
 
 	credentialsProvider, err := redisiam.NewProvider(context.Background(), redisConf)
 	if err != nil {
@@ -95,7 +112,7 @@ func getRedisShardConfigs(redisConf configtypes.Redis) ([]centrifuge.RedisShardC
 			conf := &centrifuge.RedisShardConfig{
 				ClusterAddresses: clusterAddresses,
 			}
-			if err := addRedisShardCommonSettings(conf, redisConf, credentialsProvider); err != nil {
+			if err := addRedisShardCommonSettings(conf, redisConf, blockingPoolSize, credentialsProvider); err != nil {
 				return nil, err
 			}
 			shardConfigs = append(shardConfigs, *conf)
@@ -120,7 +137,7 @@ func getRedisShardConfigs(redisConf configtypes.Redis) ([]centrifuge.RedisShardC
 			conf := &centrifuge.RedisShardConfig{
 				SentinelAddresses: sentinelAddresses,
 			}
-			if err := addRedisShardCommonSettings(conf, redisConf, credentialsProvider); err != nil {
+			if err := addRedisShardCommonSettings(conf, redisConf, blockingPoolSize, credentialsProvider); err != nil {
 				return nil, err
 			}
 			conf.SentinelUser = redisConf.SentinelUser
@@ -150,7 +167,7 @@ func getRedisShardConfigs(redisConf configtypes.Redis) ([]centrifuge.RedisShardC
 		conf := &centrifuge.RedisShardConfig{
 			Address: redisAddress,
 		}
-		if err := addRedisShardCommonSettings(conf, redisConf, credentialsProvider); err != nil {
+		if err := addRedisShardCommonSettings(conf, redisConf, blockingPoolSize, credentialsProvider); err != nil {
 			return nil, err
 		}
 		shardConfigs = append(shardConfigs, *conf)
@@ -159,8 +176,8 @@ func getRedisShardConfigs(redisConf configtypes.Redis) ([]centrifuge.RedisShardC
 	return shardConfigs, nil
 }
 
-func CentrifugeRedisShards(n *centrifuge.Node, redisConf configtypes.Redis) ([]*centrifuge.RedisShard, string, error) {
-	redisShardConfigs, err := getRedisShardConfigs(redisConf)
+func CentrifugeRedisShards(n *centrifuge.Node, redisConf configtypes.Redis, pubSub configtypes.RedisPubSub) ([]*centrifuge.RedisShard, string, error) {
+	redisShardConfigs, err := getRedisShardConfigs(redisConf, pubSub)
 	if err != nil {
 		return nil, "", err
 	}

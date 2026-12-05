@@ -1,9 +1,12 @@
+// Modified by the Cedrazeka authors, 2026. See NOTICE.
+
 package centrifuge
 
 import (
 	"errors"
 	"io"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/centrifugal/centrifuge/internal/queue"
@@ -135,182 +138,250 @@ type ChannelBatchConfig struct {
 // channelWriter buffers queue.Item objects of one channel for one connection
 // and flushes them after a delay or when a specific batch size is reached.
 type channelWriter struct {
-	mu      sync.Mutex
-	channel string
-	buffer  []queue.Item
-	// inWindow is true while the writer waits in a batch window of its
-	// channel, which flushes it when the delay has passed.
-	inWindow   bool
-	flushFn    func([]queue.Item) error
-	latestOnly bool
-	// latestPubs tracks the latest publication per key for FlushLatestPublication mode.
-	// Items are ordered by last-update time so that offsets are emitted in ascending order.
-	// For non-map publications (Key=""), all collapse into a single entry under "".
-	latestPubs []queue.Item
+	mu        sync.Mutex
+	channel   string
+	buffer    []queue.Item
+	window    *batchWindow
+	flushFn   func([]queue.Item) error
+	closed    bool
+	batchSize int64
+	bytes     int64
+	budget    *channelBatchBudget
+
+	// latest stores the newest publication position for each key. Older
+	// positions retain their key until the buffer is compacted.
+	latest   map[string]int
+	replaced int
 }
 
-// newChannelWriter creates a new channelWriter with the given flush callback.
 func newChannelWriter(flushFn func([]queue.Item) error) *channelWriter {
 	return &channelWriter{flushFn: flushFn}
 }
 
-// close optionally flushes remaining items and drops the rest. A batch window
-// the writer waits in may still flush it later: there is nothing left to
-// flush then.
 func (w *channelWriter) close(flushRemaining bool) {
 	w.mu.Lock()
-	if flushRemaining && (len(w.buffer) > 0 || len(w.latestPubs) > 0) {
+	defer w.mu.Unlock()
+	w.closed = true
+	if w.window != nil {
+		w.window.remove(w)
+		w.window = nil
+	}
+	if flushRemaining {
 		w.flushLocked()
+	} else {
+		w.releaseBytes()
 	}
 	w.buffer = nil
-	w.latestPubs = nil
-	w.mu.Unlock()
+	w.latest = nil
 }
 
-// flushWindow flushes the writer when the batch window it waited in has
-// passed its delay.
-func (w *channelWriter) flushWindow() {
-	w.mu.Lock()
-	w.inWindow = false
-	if len(w.buffer) > 0 || len(w.latestPubs) > 0 {
-		w.flushLocked()
-	}
-	w.mu.Unlock()
-}
-
-// Add appends an item to the buffer or records it as the latest publication per key.
-// When FlushLatestPublication is enabled, publications are coalesced by key — only the
-// latest publication for each key is kept. For non-map publications (Key=""), all collapse
-// into a single entry. Items are ordered by last-update time so offsets stay ascending.
-// It flushes immediately if the batch size is reached, otherwise the writer joins the
-// batch window of its channel, which flushes it once the delay has passed.
-func (w *channelWriter) Add(item queue.Item, config ChannelBatchConfig) {
+func (w *channelWriter) flushWindow(window *batchWindow) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.latestOnly = config.FlushLatestPublication
+	if w.window == window {
+		w.window = nil
+		w.flushLocked()
+	}
+}
 
-	if config.FlushLatestPublication && item.FrameType == protocol.FrameTypePushPublication {
-		// Remove existing entry with the same key (if any) to maintain offset order.
-		for i, existing := range w.latestPubs {
-			if existing.Key == item.Key {
-				w.latestPubs = append(w.latestPubs[:i], w.latestPubs[i+1:]...)
+func (w *channelWriter) Add(item queue.Item, config ChannelBatchConfig) *Disconnect {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.closed {
+		return nil
+	}
+	coalesce := config.FlushLatestPublication && item.FrameType == protocol.FrameTypePushPublication
+	previous, found := w.latest[item.Key]
+	size := int64(len(item.Data))
+	if coalesce && found {
+		size -= int64(len(w.buffer[previous].Data))
+	}
+	if !w.reserveBytes(size) {
+		return &DisconnectSlow
+	}
+
+	if coalesce && found && previous == len(w.buffer)-1 {
+		w.buffer[previous] = item
+	} else {
+		if coalesce {
+			if w.latest == nil {
+				w.latest = make(map[string]int)
+			}
+			w.latest[item.Key] = len(w.buffer)
+			if found {
+				w.buffer[previous].Data = nil
+				w.replaced++
+			}
+		}
+		w.buffer = append(w.buffer, item)
+	}
+	w.batchSize++
+	// Bound skipped slots even when only the time trigger is enabled.
+	if w.replaced > 0 && w.replaced >= len(w.buffer)-w.replaced {
+		w.compactLocked()
+	}
+	if config.MaxSize > 0 && w.batchSize >= config.MaxSize {
+		w.flushLocked()
+		return nil
+	}
+
+	// A size flush leaves the writer in the open window. Subsequent
+	// arrivals are flushed at the end of that window.
+	if config.MaxDelay > 0 && w.window == nil {
+		w.window = channelBatchWindows.join(w.channel, config.MaxDelay, w)
+	}
+	return nil
+}
+
+func (w *channelWriter) reserveBytes(size int64) bool {
+	if size == 0 {
+		return true
+	}
+	if w.budget != nil {
+		for {
+			current := w.budget.bytes.Load()
+			if size > w.budget.limit-current {
+				return false
+			}
+			if w.budget.bytes.CompareAndSwap(current, current+size) {
 				break
 			}
 		}
-		// Append to the end — latest update has the highest offset.
-		w.latestPubs = append(w.latestPubs, item)
-	} else {
-		w.buffer = append(w.buffer, item)
 	}
-
-	// Total items count includes all latest pubs.
-	totalCount := len(w.buffer) + len(w.latestPubs)
-
-	// Flush immediately if batch size is reached.
-	if config.MaxSize > 0 && int64(totalCount) >= config.MaxSize {
-		w.flushLocked()
-		return
-	}
-
-	// Wait for the delay in the batch window of the channel. A writer which
-	// flushed for size stays in its window, and what it collects next is
-	// flushed with the window, before the delay has passed for it.
-	if config.MaxDelay > 0 && !w.inWindow {
-		w.inWindow = true
-		channelBatchWindows.join(w.channel, config.MaxDelay, w)
-	}
+	w.bytes += size
+	return true
 }
 
-// flushLocked flushes the current batch. Caller must hold the lock.
+func (w *channelWriter) releaseBytes() {
+	if w.budget != nil {
+		w.budget.bytes.Add(-w.bytes)
+	}
+	w.bytes = 0
+}
+
+// compactLocked preserves arrival order for the retained publications and
+// join and leave pushes.
+func (w *channelWriter) compactLocked() {
+	dst := 0
+	for i, item := range w.buffer {
+		if item.FrameType == protocol.FrameTypePushPublication {
+			if latest, ok := w.latest[item.Key]; ok {
+				if latest != i {
+					continue
+				}
+				w.latest[item.Key] = dst
+			}
+		}
+		w.buffer[dst] = item
+		dst++
+	}
+	clear(w.buffer[dst:])
+	w.buffer = w.buffer[:dst]
+	w.replaced = 0
+}
+
 func (w *channelWriter) flushLocked() {
-	if len(w.buffer) == 0 && len(w.latestPubs) == 0 {
+	if len(w.buffer) == 0 {
 		return
 	}
-
-	var batch []queue.Item
-	if w.latestOnly && len(w.latestPubs) > 0 {
-		// Emit non-publication items first, then per-key latest publications
-		// in last-updated order (ascending offsets).
-		batch = append(batch, w.buffer...)
-		batch = append(batch, w.latestPubs...)
-	} else {
-		batch = w.buffer
+	if w.replaced > 0 {
+		w.compactLocked()
 	}
-
-	w.buffer = w.buffer[:0]
-	w.latestPubs = w.latestPubs[:0]
-	_ = w.flushFn(batch)
+	_ = w.flushFn(w.buffer)
+	w.releaseBytes()
+	// Keep small batches warm without retaining a burst's capacity for the
+	// lifetime of the subscription.
+	if cap(w.buffer) > 256 {
+		w.buffer = nil
+		w.latest = nil
+	} else {
+		clear(w.buffer)
+		w.buffer = w.buffer[:0]
+		clear(w.latest)
+	}
+	w.batchSize = 0
 }
 
-// perChannelWriter groups items by configuration (batch size and delay).
+// channelBatchBudget bounds pending channel batches across a connection.
+// The connection writer separately checks the queue when a batch is flushed.
+type channelBatchBudget struct {
+	bytes atomic.Int64
+	limit int64
+}
+
 type perChannelWriter struct {
 	mu      sync.RWMutex
 	writers map[string]*channelWriter
 	flushFn func([]queue.Item) error
+	budget  *channelBatchBudget
+	closed  bool
 }
 
-// newPerChannelWriter creates a new channel writer.
-func newPerChannelWriter(flushFn func([]queue.Item) error) *perChannelWriter {
-	return &perChannelWriter{
+func newPerChannelWriter(flushFn func([]queue.Item) error, maxBytes int) *perChannelWriter {
+	w := &perChannelWriter{
 		writers: make(map[string]*channelWriter),
 		flushFn: flushFn,
 	}
-}
-
-// Close cancels all active timers in each channelWriter and discards any pending items.
-func (pcw *perChannelWriter) Close(flushRemaining bool) {
-	pcw.mu.Lock()
-	defer pcw.mu.Unlock()
-	for _, w := range pcw.writers {
-		w.close(flushRemaining)
-	}
-}
-
-// getWriter returns the channelWriter for the given channel's configuration,
-// creating one if necessary.
-func (pcw *perChannelWriter) getWriter(channel string) *channelWriter {
-	pcw.mu.RLock()
-	w, exists := pcw.writers[channel]
-	pcw.mu.RUnlock()
-	if !exists {
-		pcw.mu.Lock()
-		// Double-check existence after acquiring write lock.
-		w, exists = pcw.writers[channel]
-		if !exists {
-			w = newChannelWriter(pcw.flushFn)
-			w.channel = channel
-			pcw.writers[channel] = w
-		}
-		pcw.mu.Unlock()
+	if maxBytes > 0 {
+		w.budget = &channelBatchBudget{limit: int64(maxBytes)}
 	}
 	return w
 }
 
+func (pcw *perChannelWriter) Close(flushRemaining bool) {
+	pcw.mu.Lock()
+	defer pcw.mu.Unlock()
+	pcw.closed = true
+	for _, w := range pcw.writers {
+		w.close(flushRemaining)
+	}
+	pcw.writers = nil
+}
+
 func (pcw *perChannelWriter) delWriter(channel string, flushRemaining bool) {
 	pcw.mu.Lock()
-	w, exists := pcw.writers[channel]
-	if exists {
+	defer pcw.mu.Unlock()
+	if w := pcw.writers[channel]; w != nil {
 		w.close(flushRemaining)
 		delete(pcw.writers, channel)
 	}
-	pcw.mu.Unlock()
 }
 
-// Add routes an item to its configuration-specific aggregator.
-func (pcw *perChannelWriter) Add(item queue.Item, ch string, config ChannelBatchConfig) {
+func (pcw *perChannelWriter) Add(item queue.Item, ch string, config ChannelBatchConfig) *Disconnect {
 	w := pcw.getWriter(ch)
-	w.Add(item, config)
+	if w == nil {
+		return nil
+	}
+	return w.Add(item, config)
 }
 
-// batchWindows holds the open batch windows of channels. The writers of all
-// connections subscribed to a channel which wait for the same delay wait in
-// one window, flushed by one timer, rather than each arming a timer of its
-// own: a publication into a channel with many subscribers would otherwise
-// start a timer and a goroutine per subscriber.
-//
-// It is shared by all nodes in the process: a window is identified by the
-// channel and the delay, so writers only share a window when they wait for
-// the same delay.
+func (pcw *perChannelWriter) getWriter(ch string) *channelWriter {
+	pcw.mu.RLock()
+	w := pcw.writers[ch]
+	closed := pcw.closed
+	pcw.mu.RUnlock()
+	if w != nil || closed {
+		return w
+	}
+
+	pcw.mu.Lock()
+	defer pcw.mu.Unlock()
+	if pcw.closed {
+		return nil
+	}
+	w = pcw.writers[ch]
+	if w == nil {
+		w = newChannelWriter(pcw.flushFn)
+		w.channel = ch
+		w.budget = pcw.budget
+		pcw.writers[ch] = w
+	}
+	return w
+}
+
+// batchWindows holds the open batch windows of channels. Writers of all
+// connections for one channel and delay share a timer. The windows are
+// shared by all nodes in the process.
 type batchWindows struct {
 	shards [batchWindowShards]batchWindowShard
 }
@@ -328,42 +399,56 @@ type batchWindowKey struct {
 }
 
 type batchWindow struct {
-	writers []*channelWriter
+	key     batchWindowKey
+	shard   *batchWindowShard
+	timer   *time.Timer
+	writers map[*channelWriter]struct{}
 }
 
 var channelBatchWindows = &batchWindows{}
 
-// join adds the writer to the open window of its channel and delay, opening
-// one when there is none. The window flushes its writers once the delay has
-// passed since it opened, so a writer waits no longer than the delay.
-func (b *batchWindows) join(channel string, delay time.Duration, w *channelWriter) {
+func (b *batchWindows) join(channel string, delay time.Duration, writer *channelWriter) *batchWindow {
 	key := batchWindowKey{channel: channel, delay: delay}
 	shard := &b.shards[index(channel, batchWindowShards)]
 	shard.mu.Lock()
+	defer shard.mu.Unlock()
 	if shard.windows == nil {
 		shard.windows = make(map[batchWindowKey]*batchWindow)
 	}
-	window, ok := shard.windows[key]
-	if !ok {
-		window = &batchWindow{}
+	window := shard.windows[key]
+	if window == nil {
+		window = &batchWindow{key: key, shard: shard, writers: make(map[*channelWriter]struct{})}
 		shard.windows[key] = window
-		time.AfterFunc(delay, func() { shard.flush(key, window) })
+		window.timer = time.AfterFunc(delay, window.flush)
 	}
-	window.writers = append(window.writers, w)
-	shard.mu.Unlock()
+	window.writers[writer] = struct{}{}
+	return window
 }
 
-// flush closes the window, so writers which collect items from now on open a
-// new one, and flushes the writers which waited in it. The shard lock is not
-// held while writers flush: a writer joins holding its own lock.
-func (s *batchWindowShard) flush(key batchWindowKey, window *batchWindow) {
-	s.mu.Lock()
-	delete(s.windows, key)
-	writers := window.writers
-	window.writers = nil
-	s.mu.Unlock()
-	for _, w := range writers {
-		w.flushWindow()
+func (w *batchWindow) remove(writer *channelWriter) {
+	w.shard.mu.Lock()
+	defer w.shard.mu.Unlock()
+	delete(w.writers, writer)
+	if len(w.writers) == 0 && w.shard.windows[w.key] == w {
+		delete(w.shard.windows, w.key)
+		w.timer.Stop()
+	}
+}
+
+// A writer can enter a window while holding its own lock. Release the shard
+// lock before acquiring any writer locks.
+func (w *batchWindow) flush() {
+	w.shard.mu.Lock()
+	if w.shard.windows[w.key] != w {
+		w.shard.mu.Unlock()
+		return
+	}
+	delete(w.shard.windows, w.key)
+	writers := w.writers
+	w.writers = nil
+	w.shard.mu.Unlock()
+	for writer := range writers {
+		writer.flushWindow(w)
 	}
 }
 

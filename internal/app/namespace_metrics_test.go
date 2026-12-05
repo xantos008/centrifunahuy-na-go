@@ -153,7 +153,11 @@ func TestAppNamespaceMetricScrape(t *testing.T) {
 			for _, family := range []string{"map_broker_publish_suppressed_count", "map_broker_remove_suppressed_count"} {
 				require.Equal(t, []string{mapNamespace}, positiveNamespaceLabels(t, metrics, family, "channel_namespace", "", ""), family)
 			}
-			require.ElementsMatch(t, allNamespaces, positiveNamespaceLabels(t, metrics, "client_command_duration_seconds_histogram", "channel_namespace", "method", "subscribe"))
+			// The subscribe reply can reach the socket before its timing observation.
+			require.EventuallyWithT(t, func(check *assert.CollectT) {
+				current := scrapePrometheusMetrics(t, a)
+				assert.ElementsMatch(check, allNamespaces, positiveNamespaceLabels(t, current, "client_command_duration_seconds_histogram", "channel_namespace", "method", "subscribe"))
+			}, time.Second, 5*time.Millisecond)
 		})
 	}
 }

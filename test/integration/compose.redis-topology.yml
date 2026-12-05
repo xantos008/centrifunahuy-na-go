@@ -1,0 +1,11 @@
+name: cedrazeka-redis-topology
+services:
+  tests:
+    image: redis:8.10.3-alpine@sha256:7958cfbb9d152f87dadfbc89f1b0b15938f0b81ff8982feb327476f4911935c3
+    entrypoint: ["/test/app.test"]
+    command: ["-test.v", "-test.run", "^TestRedisTopology", "-test.timeout", "4m", "-test.cpu", "2"]
+    environment:
+      CEDRAZEKA_TEST_REDIS_TOPOLOGY: "1"
+    network_mode: none
+    volumes:
+      - "${CEDRAZEKA_REDIS_TOPOLOGY_BIN:?test binary directory required}:/test:ro"

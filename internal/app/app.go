@@ -28,8 +28,10 @@ import (
 	"github.com/xantos008/centrifunahuy-na-go/internal/config"
 	"github.com/xantos008/centrifunahuy-na-go/internal/confighelpers"
 	"github.com/xantos008/centrifunahuy-na-go/internal/consuming"
+	"github.com/xantos008/centrifunahuy-na-go/internal/database"
 	"github.com/xantos008/centrifunahuy-na-go/internal/jwtverify"
 	"github.com/xantos008/centrifunahuy-na-go/internal/logging"
+	"github.com/xantos008/centrifunahuy-na-go/internal/mapcache"
 	"github.com/xantos008/centrifunahuy-na-go/internal/metrics"
 	"github.com/xantos008/centrifunahuy-na-go/internal/notify"
 	"github.com/xantos008/centrifunahuy-na-go/internal/pro/revocation"
@@ -76,6 +78,9 @@ type App struct {
 	container            *config.Container
 	proxyMap             *client.ProxyMap
 	keepHeadersInContext bool
+	mapCaches            map[string]*mapcache.Broker
+	named                namedEngines
+	mapFullState         *mapFullState
 	nodeCfg              centrifuge.Config
 	node                 *centrifuge.Node
 	tokenVerifier        *jwtverify.VerifierJWT
@@ -84,6 +89,7 @@ type App struct {
 	grpcAPIVerifier      *jwtverify.ServerAPIVerifier
 	clientHandler        *client.Handler
 	survey               *survey.Caller
+	database             *database.Pools
 	revocation           *revocation.Manager
 	analyticsExporter    *analytics.Exporter
 	analyticsProjector   *analytics.Projector
@@ -247,9 +253,10 @@ func New(cmd *cobra.Command, configFile string, opts Options) (*App, error) {
 	phases := []func() error{
 		a.setupConfigAndLogging, // 1, 2
 		a.setupContainer,        // 3
-		a.setupProxies,          // 4
-		a.setupNode,             // 5
-		a.setupEngines,          // 6
+		a.setupDatabase,
+		a.setupProxies, // 4
+		a.setupNode,    // 5
+		a.setupEngines, // 6
 		a.setupAnalytics,
 		a.setupHandlers, // 7
 		a.setupServices, // 8
@@ -469,7 +476,17 @@ func (a *App) setupProxies() error {
 // setupNode creates the node and sets up telemetry (phase 5).
 func (a *App) setupNode() error {
 	cfg := a.cfg
+	a.named = newNamedEngines(a.container.ConfigRef())
+	a.mapFullState = newMapFullState(a.container, a.fullStateCache)
 	a.nodeCfg = a.centrifugeNodeConfig()
+	if cfg.Client.BatchPeriodicEvents {
+		scheduler := newClientTimerScheduler()
+		a.lifecycle.OnStop("client periodic event scheduler", func(context.Context) error {
+			scheduler.stop()
+			return nil
+		})
+		a.nodeCfg.ClientTimerScheduler = scheduler
+	}
 	var err error
 	a.node, err = centrifuge.New(a.nodeCfg)
 	if err != nil {
@@ -496,6 +513,12 @@ func (a *App) setupEngines() error {
 	err = a.configureMapBroker()
 	if err != nil {
 		return a.fatal(err, "configure map broker error")
+	}
+	if err = a.configureNamedEngines(); err != nil {
+		return a.fatal(err, "configure named engines")
+	}
+	if a.mapFullState != nil {
+		a.mapFullState.start(a.node, a.lifecycle)
 	}
 	return nil
 }
@@ -646,7 +669,7 @@ func (a *App) setupServices() error {
 	var writer adminsnapshot.RowWriter
 
 	if cfg.ClickHouseAnalytics.Snapshots.Enabled {
-		store, err := adminsnapshot.NewStorage(a.lifecycle.Context(), cfg.Database.PostgreSQL.DSN, cfg.ClickHouseAnalytics)
+		store, err := adminsnapshot.NewStorageWithPool(a.lifecycle.Context(), a.database.Primary(), cfg.ClickHouseAnalytics)
 		if err != nil {
 			return a.fatal(err, "error initializing snapshot storage")
 		}
@@ -660,15 +683,7 @@ func (a *App) setupServices() error {
 	}
 
 	if cfg.Admin.Enabled && cfg.Admin.Audit.PostgreSQL.Enabled {
-		store, err := adminaudit.NewPostgres(a.lifecycle.Context(), cfg.Database.PostgreSQL.DSN)
-		if err != nil {
-			return a.fatal(err, "error initializing admin audit PostgreSQL storage")
-		}
-		a.lifecycle.OnStop("admin audit PostgreSQL storage", func(context.Context) error {
-			store.Close()
-			return nil
-		})
-		a.adminAudit = store
+		a.adminAudit = adminaudit.UsePostgres(a.database.Primary())
 	}
 
 	useConsumingOpentelemetry := cfg.OpenTelemetry.Enabled && cfg.OpenTelemetry.Consuming

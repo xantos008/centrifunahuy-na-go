@@ -17,16 +17,11 @@ import (
 
 func TestAdminAuditPostgresInvalidDSN(t *testing.T) {
 	const database = `"database":{"enabled":true,"postgresql":{"dsn":"invalid-dev-audit-dsn"}}`
-	a, err := newTestApp(t, `{"admin":{"enabled":true,"audit":{"log":{"enabled":true}}},`+database+`}`)
-	require.NoError(t, err)
-	require.Nil(t, a.adminAudit)
-	a.Close()
-
 	logs := &logRecorder{}
-	_, err = newTestApp(t, `{"admin":{"enabled":true,"audit":{"log":{"enabled":true},"postgresql":{"enabled":true}}},`+database+`}`, logs)
-	require.ErrorContains(t, err, "error initializing admin audit PostgreSQL storage")
+	_, err := newTestApp(t, `{"admin":{"enabled":true,"audit":{"log":{"enabled":true},"postgresql":{"enabled":true}}},`+database+`}`, logs)
+	require.ErrorContains(t, err, "database.postgresql.dsn is invalid")
 	require.NotContains(t, err.Error(), "invalid-dev-audit-dsn")
-	require.Contains(t, logs.String(), "error initializing admin audit PostgreSQL storage")
+	require.Contains(t, logs.String(), "database.postgresql.dsn is invalid")
 	require.NotContains(t, logs.String(), "invalid-dev-audit-dsn")
 }
 

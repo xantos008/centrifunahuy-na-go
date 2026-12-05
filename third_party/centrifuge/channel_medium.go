@@ -1,8 +1,9 @@
-// Modified by the Cedrazeka authors, 2026 (gofmt). See NOTICE.
+// Modified by the Cedrazeka authors, 2026. See NOTICE.
 
 package centrifuge
 
 import (
+	"bytes"
 	"errors"
 	"math"
 	"sync"
@@ -161,12 +162,10 @@ func (c *channelMedium) broadcast(qp queuedPub) {
 
 	prevPub := qp.prevPub
 	var localPrevPub *Publication
-	useLocalLatestPub := c.options.KeepLatestPublication && !qp.isInsufficientState
-	if useLocalLatestPub && qp.delta && qp.pub.Key == "" {
-		// Only provide localPrevPub for non-map publications. For map subs,
-		// keys are independent streams — a single latestPublication can't serve
-		// as a correct delta base across different keys. Map subs rely on the
-		// broker-level prevPub (positioned path) for delta instead.
+	// Map subscriptions use independent per-key bases. A stream publication
+	// with a key still advances the single base of that stream.
+	keepBase := c.options.KeepLatestPublication && !c.isMap
+	if keepBase && qp.delta && !qp.isInsufficientState {
 		localPrevPub = c.latestPublication
 	}
 	if c.options.broadcastDelay > 0 && !c.options.KeepLatestPublication {
@@ -175,9 +174,15 @@ func (c *channelMedium) broadcast(qp queuedPub) {
 	if qp.isInsufficientState {
 		prevPub = nil
 	}
-	_ = c.node.handlePublication(c.channel, spToBroadcast, pubToBroadcast, prevPub, localPrevPub)
-	if useLocalLatestPub && qp.pub.Key == "" {
-		c.latestPublication = qp.pub
+	err := c.node.handlePublication(c.channel, spToBroadcast, pubToBroadcast, prevPub, localPrevPub)
+	if keepBase {
+		if qp.isInsufficientState || err != nil {
+			c.latestPublication = nil
+		} else {
+			// A caller may reuse a historyless publish buffer after Publish
+			// returns. The next patch must use the bytes actually delivered.
+			c.latestPublication = &Publication{Data: bytes.Clone(qp.pub.Data)}
+		}
 	}
 }
 

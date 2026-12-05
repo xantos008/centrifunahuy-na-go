@@ -70,27 +70,49 @@ func (pm *PreparedMessage) frame(key prepareKey) (int, []byte, error) {
 
 	var err error
 	frame.once.Do(func() {
-		// Prepare a frame using a 'fake' connection.
-		// TODO: Refactor code in conn.go to allow more direct construction of
-		// the frame.
-		mu := make(chan struct{}, 1)
-		mu <- struct{}{}
-		var nc prepareConn
-		c := &Conn{
-			conn:                   &nc,
-			mu:                     mu,
-			isServer:               key.isServer,
-			compressionLevel:       key.compressionLevel,
-			enableWriteCompression: true,
-			writeBuf:               make([]byte, defaultWriteBufferSize+maxFrameHeaderSize),
-		}
-		if key.compress {
-			c.newCompressionWriter = compressNoContextTakeover
-		}
-		err = c.WriteMessage(pm.messageType, pm.data)
-		frame.data = nc.buf.Bytes()
+		frame.data, err = prepareFrame(pm.messageType, pm.data, key)
 	})
 	return pm.messageType, frame.data, err
+}
+
+// CompressedServerFrame holds immutable wire bytes for connections that negotiated
+// permessage-deflate without context takeover at the same compression level.
+type CompressedServerFrame struct {
+	messageType int
+	wire        []byte
+}
+
+func (c *Conn) PrepareCompressedServerFrame(messageType int, data []byte) (CompressedServerFrame, error) {
+	wire, err := prepareFrame(messageType, data, prepareKey{isServer: true, compress: true, compressionLevel: c.compressionLevel})
+	return CompressedServerFrame{messageType: messageType, wire: wire}, err
+}
+
+func (f CompressedServerFrame) RetainedBytes() int { return cap(f.wire) }
+
+func (c *Conn) WriteCompressedServerFrame(f CompressedServerFrame) error {
+	return c.write(f.messageType, c.writeDeadline, f.wire, nil)
+}
+
+func prepareFrame(messageType int, data []byte, key prepareKey) ([]byte, error) {
+	// Prepare a frame using a 'fake' connection.
+	// TODO: Refactor code in conn.go to allow more direct construction of
+	// the frame.
+	mu := make(chan struct{}, 1)
+	mu <- struct{}{}
+	var nc prepareConn
+	c := &Conn{
+		conn:                   &nc,
+		mu:                     mu,
+		isServer:               key.isServer,
+		compressionLevel:       key.compressionLevel,
+		enableWriteCompression: true,
+		writeBuf:               make([]byte, defaultWriteBufferSize+maxFrameHeaderSize),
+	}
+	if key.compress {
+		c.newCompressionWriter = compressNoContextTakeover
+	}
+	err := c.WriteMessage(messageType, data)
+	return nc.buf.Bytes(), err
 }
 
 type prepareConn struct {

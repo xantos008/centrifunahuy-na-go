@@ -1,3 +1,5 @@
+// Modified by the Cedrazeka authors, 2026. See NOTICE.
+
 package centrifuge
 
 // Code consolidated from per-fix regression test files created on this
@@ -3664,12 +3666,13 @@ func TestWriterTimerMode_NoLossSingleProducer(t *testing.T) {
 	t.Parallel()
 	rec := &recordingTransport{}
 	w := newWriter(writerConfig{
-		MaxQueueSize: 1 << 20,
-		WriteFn:      rec.write,
-		WriteManyFn:  rec.writeMany,
+		MaxMessagesInFrame: 4,
+		MaxQueueSize:       1 << 20,
+		WriteFn:            rec.write,
+		WriteManyFn:        rec.writeMany,
 	}, 0)
 	// write_delay + write_with_timer.
-	w.run(2*time.Millisecond, 4, 0, true)
+	w.run(2*time.Millisecond, 0, true)
 
 	const n = 5000
 	for i := uint64(0); i < n; i++ {
@@ -3700,11 +3703,12 @@ func TestWriterTimerMode_TimerDrainsWithoutClose(t *testing.T) {
 	t.Parallel()
 	rec := &recordingTransport{}
 	w := newWriter(writerConfig{
-		MaxQueueSize: 1 << 20,
-		WriteFn:      rec.write,
-		WriteManyFn:  rec.writeMany,
+		MaxMessagesInFrame: 4,
+		MaxQueueSize:       1 << 20,
+		WriteFn:            rec.write,
+		WriteManyFn:        rec.writeMany,
 	}, 0)
-	w.run(time.Millisecond, 4, 0, true)
+	w.run(time.Millisecond, 0, true)
 	defer func() { _ = w.close(false) }()
 
 	var next uint64
@@ -3744,11 +3748,12 @@ func TestWriterTimerMode_NoLossManyProducers(t *testing.T) {
 	t.Parallel()
 	rec := &recordingTransport{}
 	w := newWriter(writerConfig{
-		MaxQueueSize: 1 << 20,
-		WriteFn:      rec.write,
-		WriteManyFn:  rec.writeMany,
+		MaxMessagesInFrame: 8,
+		MaxQueueSize:       1 << 20,
+		WriteFn:            rec.write,
+		WriteManyFn:        rec.writeMany,
 	}, 0)
-	w.run(time.Millisecond, 8, 0, true)
+	w.run(time.Millisecond, 0, true)
 
 	const producers = 16
 	const perProducer = 2000

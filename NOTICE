@@ -31,6 +31,14 @@ origins are listed in docs/legal/provenance.md. Among them:
 - centrifuge (github.com/centrifugal/centrifuge), Copyright (c) 2023
   Centrifugal Labs LTD, MIT. The in-tree module in third_party/centrifuge is
   based on commit ae446d43faf0e6f34619e42c11935340257669a7 and includes
-  Cedrazeka changes to metric label projection and namespace accounting.
+  Cedrazeka changes to metric label projection, namespace accounting,
+  request coalescing, Redis replica reads, Redis Cluster subscriptions,
+  connection and channel batching, grouped broker publications, and the
+  ownership and invalidation of historyless stream delta bases. The map
+  subscription paths also support node-local full-state frames and
+  distinguish primary and cache-eligible reads in coalescing keys.
+  Shared Poll bounds retained payloads and notification batches and adapts
+  each channel worker to the measured refresh load. WebSocket handlers
+  account for cached compressed server frames and separate wire opcodes.
   The original MIT license is in third_party/centrifuge/LICENSE.
 - protocol (Go module), Copyright (c) 2023 Centrifugal Labs LTD, MIT.

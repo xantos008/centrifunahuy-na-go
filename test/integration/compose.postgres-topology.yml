@@ -1,0 +1,71 @@
+name: cedrazeka-postgres-topology
+services:
+  primary:
+    image: postgres:18.7-alpine@sha256:b6972e1115a4ff8eba5d7f7d19184926d1e16d7d1136ae1e1a7ebf286da0f015
+    environment: {POSTGRES_USER: test, POSTGRES_PASSWORD: test, POSTGRES_DB: test}
+    entrypoint:
+      - sh
+      - -ec
+      - |
+        cat > /docker-entrypoint-initdb.d/replication.sh <<'EOF'
+        printf '%s\n' 'host replication test all scram-sha-256' >> "$$PGDATA/pg_hba.conf"
+        EOF
+        exec docker-entrypoint.sh "$$@"
+      - --
+    command: ["postgres", "-c", "wal_keep_size=256MB", "-c", "shared_preload_libraries=pg_stat_statements"]
+    ports: ["127.0.0.1::5432"]
+    volumes:
+      - primary-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "test", "-d", "test"]
+      interval: 1s
+      timeout: 1s
+      retries: 30
+  standby:
+    image: postgres:18.7-alpine@sha256:b6972e1115a4ff8eba5d7f7d19184926d1e16d7d1136ae1e1a7ebf286da0f015
+    depends_on:
+      primary: {condition: service_healthy}
+    entrypoint:
+      - sh
+      - -ec
+      - |
+        mkdir -p "$$PGDATA"
+        chown postgres:postgres "$$PGDATA"
+        chmod 0700 "$$PGDATA"
+        if [ ! -s "$$PGDATA/PG_VERSION" ]; then
+          gosu postgres pg_basebackup -D "$$PGDATA" -R -X stream
+          printf '%s\n' "listen_addresses = '*'" "shared_preload_libraries = 'pg_stat_statements'" >> "$$PGDATA/postgresql.conf"
+        fi
+        # Keep the published loopback port stable across database restarts.
+        trap 'gosu postgres pg_ctl -m fast stop || true; exit' TERM INT
+        gosu postgres pg_ctl -w start
+        while true; do sleep 60 & wait "$$!"; done
+    environment: {PGHOST: primary, PGUSER: test, PGPASSWORD: test}
+    ports: ["127.0.0.1::5432"]
+    volumes:
+      - standby-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "test", "-d", "test"]
+      interval: 1s
+      timeout: 1s
+      retries: 30
+  redis:
+    image: redis:8.10.3-alpine@sha256:7958cfbb9d152f87dadfbc89f1b0b15938f0b81ff8982feb327476f4911935c3
+    ports: ["127.0.0.1::6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 1s
+      timeout: 1s
+      retries: 20
+  nats:
+    image: nats:2.15.3-alpine@sha256:558394a23dd3c36f2d3a64b51865fd09908010e80a542cea5e75c2af543ed62a
+    command: ["-m", "8222"]
+    ports: ["127.0.0.1::4222"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8222/healthz"]
+      interval: 1s
+      timeout: 1s
+      retries: 20
+volumes:
+  primary-data:
+  standby-data:

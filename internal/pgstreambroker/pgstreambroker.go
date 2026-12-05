@@ -33,6 +33,7 @@ import (
 	"time"
 
 	"github.com/xantos008/centrifunahuy-na-go/internal/configtypes"
+	"github.com/xantos008/centrifunahuy-na-go/internal/pgoutbox"
 	"github.com/xantos008/centrifunahuy-na-go/internal/pgschema"
 	"github.com/xantos008/centrifunahuy-na-go/internal/pgshard"
 
@@ -194,6 +195,10 @@ type OutboxConfig struct {
 
 // PostgresStreamBrokerConfig configures the PostgreSQL stream broker.
 type PostgresStreamBrokerConfig struct {
+	// LocalSubscriptionsOnly limits direct outbox delivery to channels subscribed
+	// on this broker when a node routes channels across multiple backends.
+	LocalSubscriptionsOnly bool
+
 	// Name is an observability label included in metrics and logs.
 	Name string
 
@@ -318,7 +323,7 @@ func (c *PostgresStreamBrokerConfig) setDefaults() {
 		// Stream broker occupies [5_067_067_000, 5_067_067_000+NumShards).
 		// Map broker uses    [4_067_067_000, 4_067_067_000+NumShards).
 		// Non-round bases reduce the chance of collision with other software.
-		c.Outbox.AdvisoryLockBaseID = 5_067_067_000
+		c.Outbox.AdvisoryLockBaseID = configtypes.PostgresStreamLockBase
 	}
 	if c.Outbox.AdvisoryLockRetryInterval <= 0 {
 		c.Outbox.AdvisoryLockRetryInterval = 5 * time.Second
@@ -340,6 +345,9 @@ func (c *PostgresStreamBrokerConfig) setDefaults() {
 
 // PostgresStreamBroker is a centrifuge.Broker implementation backed by PostgreSQL.
 type PostgresStreamBroker struct {
+	fanout             *pgoutbox.Fanout
+	localSubscriptions sync.Map // channel -> struct{}, used only for direct delivery with named routing.
+
 	node         *centrifuge.Node
 	conf         PostgresStreamBrokerConfig
 	names        pgNames
@@ -537,6 +545,9 @@ func (e *PostgresStreamBroker) Close(ctx context.Context) error {
 		if e.notifyPool != nil {
 			e.notifyPool.Close()
 		}
+		if e.fanout != nil {
+			e.fanout.Locks.Close()
+		}
 		e.pool.Close()
 	})
 	return err
@@ -565,6 +576,9 @@ func (e *PostgresStreamBroker) RegisterBrokerEventHandler(h centrifuge.BrokerEve
 	// that ID as MAX(id), and silently skip it.
 	initialCursor, err := e.initOutboxCursor(e.cancelCtx, e.pool)
 	if err != nil {
+		if e.conf.Broker != nil {
+			return fmt.Errorf("bootstrap PostgreSQL fan-out cursor: %w", err)
+		}
 		e.logErrorMsg("pre-init outbox cursor", err)
 		initialCursor = 0
 	}
@@ -574,11 +588,15 @@ func (e *PostgresStreamBroker) RegisterBrokerEventHandler(h centrifuge.BrokerEve
 	}
 
 	if e.conf.Broker != nil {
+		e.fanout, err = pgoutbox.StartFanout(e.cancelCtx, e.pool, e.names.shardLock, e.conf.Outbox.AdvisoryLockBaseID, e.conf.NumShards, initialCursor)
+		if err != nil {
+			return err
+		}
 		if err := e.conf.Broker.RegisterBrokerEventHandler(h); err != nil {
 			return fmt.Errorf("postgres stream broker: register inner broker: %w", err)
 		}
 		for i := 0; i < e.conf.NumShards; i++ {
-			e.goWorker(func() { e.runOutboxWorkerWithLock(i, initialCursor) })
+			e.goWorker(func() { e.runOutboxWorkerWithLock(i) })
 		}
 	} else {
 		if e.conf.UseNotify {
@@ -594,11 +612,16 @@ func (e *PostgresStreamBroker) RegisterBrokerEventHandler(h centrifuge.BrokerEve
 	return nil
 }
 
-// Subscribe is a no-op when running without an inner broker (every node polls
-// the outbox). With fanout enabled, delegates to the inner Broker.
+// Subscribe registers the local channel for routed outbox delivery, or delegates
+// to the fan-out broker. A single default broker can deliver the whole outbox.
 func (e *PostgresStreamBroker) Subscribe(channels ...string) error {
 	if e.conf.Broker != nil {
 		return e.conf.Broker.Subscribe(channels...)
+	}
+	if e.conf.LocalSubscriptionsOnly {
+		for _, ch := range channels {
+			e.localSubscriptions.Store(ch, struct{}{})
+		}
 	}
 	return nil
 }
@@ -607,6 +630,11 @@ func (e *PostgresStreamBroker) Subscribe(channels ...string) error {
 func (e *PostgresStreamBroker) Unsubscribe(channels ...string) error {
 	if e.conf.Broker != nil {
 		return e.conf.Broker.Unsubscribe(channels...)
+	}
+	if e.conf.LocalSubscriptionsOnly {
+		for _, ch := range channels {
+			e.localSubscriptions.Delete(ch)
+		}
 	}
 	return nil
 }

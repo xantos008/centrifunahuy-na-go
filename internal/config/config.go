@@ -50,7 +50,10 @@ type Config struct {
 	// MapBroker allows to configure a map broker for synchronized keyed state channels.
 	// When enabled, clients can use map subscription types for channels in namespaces
 	// that have a map subscription_type.
-	MapBroker configtypes.MapBroker `mapstructure:"map_broker" json:"map_broker" envconfig:"map_broker" toml:"map_broker" yaml:"map_broker" doc:"Configures the map broker for synchronized keyed-state channels. Used by namespaces whose subscription type is <<map>>."`
+	MapBroker        configtypes.MapBroker             `mapstructure:"map_broker" json:"map_broker" envconfig:"map_broker" toml:"map_broker" yaml:"map_broker" doc:"Configures the map broker for synchronized keyed-state channels. Used by namespaces whose subscription type is <<map>>."`
+	Brokers          configtypes.NamedBrokers          `mapstructure:"brokers" default:"[]" json:"brokers" envconfig:"brokers" toml:"brokers" yaml:"brokers" envredact:"true" doc:"Named Redis, NATS and PostgreSQL stream brokers selected by channel broker_name."`
+	PresenceManagers configtypes.NamedPresenceManagers `mapstructure:"presence_managers" default:"[]" json:"presence_managers" envconfig:"presence_managers" toml:"presence_managers" yaml:"presence_managers" envredact:"true" doc:"Named Redis presence managers selected by channel presence_manager_name."`
+	MapBrokers       configtypes.NamedMapBrokers       `mapstructure:"map_brokers" default:"[]" json:"map_brokers" envconfig:"map_brokers" toml:"map_brokers" yaml:"map_brokers" envredact:"true" doc:"Named memory, Redis and PostgreSQL map brokers selected by channel map.broker_name."`
 	// Controller is a configuration for custom Centrifugo Controller used for
 	// cross-node communication in multi-node clusters.
 	Controller configtypes.Controller `mapstructure:"controller" json:"controller" envconfig:"controller" toml:"controller" yaml:"controller" doc:"Configures the controller used for cross-node communication in multi-node clusters."`
@@ -64,6 +67,8 @@ type Config struct {
 
 	// SharedPoll contains configuration for shared poll subscriptions.
 	SharedPoll configtypes.SharedPoll `mapstructure:"shared_poll" json:"shared_poll" envconfig:"shared_poll" toml:"shared_poll" yaml:"shared_poll" doc:"Configures shared poll subscriptions."`
+	// Singleflight contains configuration for coalescing storage reads.
+	Singleflight configtypes.Singleflight `mapstructure:"singleflight" json:"singleflight" envconfig:"singleflight" toml:"singleflight" yaml:"singleflight" doc:"Configures coalescing for concurrent identical history and presence reads."`
 
 	// Client contains real-time client connection related configuration.
 	Client      configtypes.Client      `mapstructure:"client" json:"client" envconfig:"client" toml:"client" yaml:"client" doc:"Configures real-time client connections: auth, tokens, allowed origins, limits, proxies, and the insecure mode."`
@@ -257,9 +262,12 @@ func GetConfig(cmd *cobra.Command, configFile string) (Config, Meta, error) {
 	knownEnvVars := map[string]envconfig.VarInfo{}
 	varInfo, err := envconfig.ProcessWithoutNestedKeys(brand.EnvPrefix(), conf, envExclusions)
 	if err != nil {
-		return Config{}, Meta{}, fmt.Errorf("error processing env: %w", err)
+		return Config{}, Meta{}, fmt.Errorf("error processing env: %w", redactEngineEnvError(err, brand.EnvVar("CONTROLLER_")))
 	}
 	extendKnownEnvVars(knownEnvVars, varInfo)
+	if err := conf.processNamedEngineEnv(knownEnvVars); err != nil {
+		return Config{}, Meta{}, err
+	}
 
 	for i, item := range conf.Channel.Namespaces {
 		varInfo, err = envconfig.Process(brand.EnvVar("CHANNEL_NAMESPACES_")+configtypes.NameForEnv(item.Name), &item)

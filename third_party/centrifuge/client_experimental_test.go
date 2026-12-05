@@ -1,3 +1,5 @@
+// Modified by the Cedrazeka authors, 2026. See NOTICE.
+
 package centrifuge
 
 import (
@@ -25,7 +27,7 @@ func BenchmarkPerChannelWriter(b *testing.B) {
 		return nil
 	}
 
-	w := newPerChannelWriter(flushFn)
+	w := newPerChannelWriter(flushFn, 0)
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
@@ -46,7 +48,7 @@ func BenchmarkPerChannelWriter_FlushLatest(b *testing.B) {
 		return nil
 	}
 
-	w := newPerChannelWriter(flushFn)
+	w := newPerChannelWriter(flushFn, 0)
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
@@ -203,6 +205,7 @@ func TestClientSubscribeReceivePublication_ChannelBatching_FlushLatestOnly(t *te
 }
 
 func TestChannelWriter_FlushLatestPerKey(t *testing.T) {
+	t.Run("LatestReleasesByteBudget", testLatestReleasesByteBudget)
 	t.Parallel()
 	var mu sync.Mutex
 	var flushed []queue.Item
@@ -293,7 +296,7 @@ func TestChannelWriter_FlushLatestPerKey_MixedWithNonPub(t *testing.T) {
 		MaxDelay:               100 * time.Millisecond,
 	}
 
-	// Mix of join (non-pub, goes to buffer) and keyed publications.
+	// Mix of a join and keyed publications.
 	w.Add(queue.Item{Data: []byte("join1"), FrameType: protocol.FrameTypePushJoin}, config)
 	w.Add(queue.Item{Data: []byte("a1"), Key: "a", FrameType: protocol.FrameTypePushPublication}, config)
 	w.Add(queue.Item{Data: []byte("a2"), Key: "a", FrameType: protocol.FrameTypePushPublication}, config)
@@ -304,7 +307,7 @@ func TestChannelWriter_FlushLatestPerKey_MixedWithNonPub(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 
-	// join1 in buffer + 2 per-key pubs. Buffer first, then pubs in last-updated order.
+	// The join arrived before the two retained publications.
 	require.Len(t, flushed, 3)
 	require.Equal(t, []byte("join1"), flushed[0].Data)
 	require.Equal(t, "a", flushed[1].Key)
@@ -474,7 +477,7 @@ func TestPerChannelWriterDelWriter(t *testing.T) {
 	pcw := newPerChannelWriter(func(items []queue.Item) error {
 		flushed <- len(items)
 		return nil
-	})
+	}, 0)
 
 	// Add an item under one channel and one with no flush requested.
 	pcw.Add(queue.Item{Data: []byte("a")}, "ch1", ChannelBatchConfig{MaxSize: 100, MaxDelay: time.Hour})
@@ -519,7 +522,7 @@ func BenchmarkChannelBatchFanout(b *testing.B) {
 				wg.Done()
 			}
 			return nil
-		})
+		}, 0)
 	}
 	item := queue.Item{Channel: "news", FrameType: protocol.FrameTypePushPublication, Data: []byte("x")}
 	b.ReportAllocs()
@@ -548,7 +551,7 @@ func collectingWriter() (*perChannelWriter, func() []string) {
 		}
 		mu.Unlock()
 		return nil
-	})
+	}, 0)
 	return w, func() []string {
 		mu.Lock()
 		defer mu.Unlock()
@@ -631,6 +634,7 @@ func TestChannelBatchWindow_SizeFlushThenDelay(t *testing.T) {
 // TestChannelBatchWindow_ClosedWriterNotFlushed checks a writer closed without
 // flushing, while it waits in a window, is not flushed when the window is.
 func TestChannelBatchWindow_ClosedWriterNotFlushed(t *testing.T) {
+	t.Run("LastWriterCancelsWindow", testLastWriterCancelsWindow)
 	t.Parallel()
 	channel := "window-closed-" + t.Name()
 	config := ChannelBatchConfig{MaxDelay: 20 * time.Millisecond}
@@ -642,6 +646,83 @@ func TestChannelBatchWindow_ClosedWriterNotFlushed(t *testing.T) {
 
 	require.Eventually(t, func() bool { return len(getOpen()) == 1 }, 5*time.Second, time.Millisecond)
 	require.Empty(t, getClosed())
+}
+
+func testLastWriterCancelsWindow(t *testing.T) {
+	t.Parallel()
+	channel := t.Name()
+	delay := time.Hour
+	config := ChannelBatchConfig{MaxDelay: delay}
+	writer, flushed := collectingWriter()
+	require.Nil(t, writer.Add(pubItem("pending"), channel, config))
+	shard := &channelBatchWindows.shards[index(channel, batchWindowShards)]
+	key := batchWindowKey{channel: channel, delay: delay}
+	shard.mu.Lock()
+	window := shard.windows[key]
+	shard.mu.Unlock()
+	require.NotNil(t, window)
+
+	writer.delWriter(channel, false)
+	shard.mu.Lock()
+	_, exists := shard.windows[key]
+	shard.mu.Unlock()
+	require.False(t, exists)
+
+	require.Nil(t, writer.Add(pubItem("next subscription"), channel, config))
+	window.flush()
+	require.Empty(t, flushed())
+	writer.Close(true)
+	require.Equal(t, []string{"next subscription"}, flushed())
+	require.Nil(t, writer.Add(pubItem("closed"), channel, config))
+	require.Empty(t, writer.writers)
+}
+
+func testLatestReleasesByteBudget(t *testing.T) {
+	t.Parallel()
+	w := newPerChannelWriter(func([]queue.Item) error { return nil }, 5)
+	config := ChannelBatchConfig{MaxSize: 4, FlushLatestPublication: true}
+
+	require.Nil(t, w.Add(pubItem("long"), "state", config))
+	require.Nil(t, w.Add(pubItem("x"), "state", config))
+	require.Nil(t, w.Add(pubItem("also"), "other", config))
+	require.Equal(t, &DisconnectSlow, w.Add(pubItem("larger"), "state", config))
+	require.EqualValues(t, 5, w.budget.bytes.Load())
+	w.delWriter("other", false)
+	require.EqualValues(t, 1, w.budget.bytes.Load())
+	require.Nil(t, w.Add(pubItem("abc"), "state", config))
+	require.Nil(t, w.Add(pubItem("final"), "state", config))
+	require.Zero(t, w.budget.bytes.Load())
+	w.Close(false)
+}
+
+func BenchmarkChannelBatchLatest(b *testing.B) {
+	const batchSize = 128
+	payload := []byte(`{"push":{"channel":"inventory:items","pub":{"key":"widget","data":{"price":275,"currency":"EUR"}}}}`)
+	for _, latest := range []bool{false, true} {
+		b.Run("latest="+strconv.FormatBool(latest), func(b *testing.B) {
+			config := ChannelBatchConfig{MaxSize: batchSize, FlushLatestPublication: latest}
+			var bytes, deliveries int
+			w := newPerChannelWriter(func(items []queue.Item) error {
+				deliveries += len(items)
+				for _, item := range items {
+					bytes += len(item.Data)
+				}
+				return nil
+			}, 1<<20)
+			item := queue.Item{FrameType: protocol.FrameTypePushPublication, Key: "widget", Data: payload}
+			b.ReportAllocs()
+			for b.Loop() {
+				for range batchSize {
+					if disconnect := w.Add(item, "inventory:items", config); disconnect != nil {
+						b.Fatal(disconnect)
+					}
+				}
+			}
+			b.ReportMetric(float64(bytes)/float64(b.N), "bytes/batch")
+			b.ReportMetric(float64(deliveries)/float64(b.N), "deliveries/batch")
+			w.Close(false)
+		})
+	}
 }
 
 // TestChannelBatchWindow_Concurrent adds items to many writers of a few

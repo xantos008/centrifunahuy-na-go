@@ -1,3 +1,7 @@
+// Modified by the Cedrazeka authors, 2026. See NOTICE.
+
+// Modified by the Cedrazeka authors, 2026. See NOTICE.
+
 package centrifuge
 
 import (
@@ -1680,6 +1684,10 @@ func TestSharedPollKeepLatestData_DataStored(t *testing.T) {
 	require.Equal(t, []byte(`{"hello":"world"}`), s.itemIndex["key1"].data)
 	require.Equal(t, uint64(1), s.itemIndex["key1"].version)
 	s.mu.Unlock()
+
+	t.Run("cedrazeka_versioned_budget", testCedrazekaSharedPollDataBudget)
+	t.Run("cedrazeka_versionless_budget", testCedrazekaSharedPollVersionlessDataBudget)
+	t.Run("cedrazeka_track_join_catchup", testCedrazekaSharedPollTrackJoinCatchup)
 }
 
 func TestSharedPollKeepLatestData_NoDataWithout(t *testing.T) {

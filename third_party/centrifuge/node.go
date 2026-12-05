@@ -34,6 +34,14 @@ import (
 // To scale use other implementations of Broker and PresenceManager like builtin
 // RedisBroker and RedisPresenceManager.
 type Node struct {
+	grouping           publicationGrouper
+	presenceGroup      singleflight.Group
+	presenceStatsGroup singleflight.Group
+	historyGroup       singleflight.Group
+	mapStateGroup      singleflight.Group
+	mapStreamGroup     singleflight.Group
+	mapStatsGroup      singleflight.Group
+
 	mu sync.RWMutex
 	// unique id for this node.
 	uid string
@@ -416,6 +424,7 @@ func (n *Node) Shutdown(ctx context.Context) error {
 	}
 	n.shutdown = true
 	close(n.shutdownCh)
+	n.grouping.stop()
 	n.mu.Unlock()
 	cmd := &controlpb.Command{
 		Uid:      n.uid,
@@ -923,21 +932,23 @@ func (n *Node) publish(ch string, data []byte, opts ...PublishOption) (PublishRe
 	for _, opt := range opts {
 		opt(pubOpts)
 	}
-	n.metrics.incMessagesSent("publication", ch)
-	result, err := n.getBroker(ch).Publish(ch, data, *pubOpts)
+	return n.PublishPrepared(BrokerPublication{Channel: ch, Data: data, Options: *pubOpts})
+}
+
+func (n *Node) observePublication(item BrokerPublication, result PublishResult, err error) {
 	if err != nil {
-		return PublishResult{}, err
+		return
 	}
+	ch := item.Channel
 	if result.Suppressed {
 		n.metrics.incBrokerPublishSuppressed(result.SuppressReason, ch)
 	} else if n.onLocalPublication != nil {
-		event := LocalPublicationEvent{Channel: ch, Size: len(data)}
-		if info := pubOpts.ClientInfo; info != nil {
+		event := LocalPublicationEvent{Channel: ch, Size: len(item.Data)}
+		if info := item.Options.ClientInfo; info != nil {
 			event.ClientID, event.UserID = info.ClientID, info.UserID
 		}
 		n.onLocalPublication(event)
 	}
-	return result, nil
 }
 
 // LocalPublicationEvent describes a successful local broker publication.
@@ -1293,6 +1304,9 @@ func (n *Node) addSubscription(ch string, sub subInfo) (int64, error) {
 	// one.
 	acceptedLabels := []string{sub.client.metricName, n.metrics.getChannelNamespaceLabel(ch)}
 	n.metrics.subscriptionsAccepted.WithLabelValues(n.metrics.appendClientLabels(acceptedLabels, sub.client)...).Inc()
+	if sub.fullState {
+		return chanID, nil
+	}
 	if first {
 		if n.config.GetChannelMediumOptions != nil {
 			mediumOptions := n.config.GetChannelMediumOptions(ch)
@@ -1392,6 +1406,10 @@ func (n *Node) unsubscribeFromBrokerWhenEmpty(ch string, wasMap bool) {
 		defer subMu.Unlock()
 		noSubscribers := n.hub.NumSubscribers(ch) == 0
 		if noSubscribers {
+			if resolve := n.config.Map.GetFullStateSnapshot; !wasMap && resolve != nil && resolve(ch) != nil {
+				n.hub.removeSubID(ch)
+				return nil
+			}
 			// Unsubscribe from appropriate broker based on channel type.
 			if wasMap {
 				if mapBroker := n.getMapBroker(ch); mapBroker != nil {
@@ -1584,15 +1602,6 @@ func (n *Node) removePresence(ch string, clientID string, userID string) error {
 	return presenceManager.RemovePresence(ch, clientID, userID)
 }
 
-var (
-	presenceGroup      singleflight.Group
-	presenceStatsGroup singleflight.Group
-	historyGroup       singleflight.Group
-	mapStateGroup      singleflight.Group
-	mapStreamGroup     singleflight.Group
-	mapStatsGroup      singleflight.Group
-)
-
 // PresenceResult wraps presence.
 type PresenceResult struct {
 	Presence map[string]*ClientInfo
@@ -1613,8 +1622,8 @@ func (n *Node) Presence(ch string) (PresenceResult, error) {
 		return PresenceResult{}, ErrorNotAvailable
 	}
 	n.metrics.incActionCount("presence", ch)
-	if n.config.UseSingleFlight {
-		result, err, _ := presenceGroup.Do(ch, func() (any, error) {
+	if n.config.UseSingleFlight || n.config.UseReadSingleFlight {
+		result, err, _ := n.presenceGroup.Do(ch, func() (any, error) {
 			return n.presence(ch, presenceManager)
 		})
 		return result.(PresenceResult), err
@@ -1713,8 +1722,8 @@ func (n *Node) PresenceStats(ch string) (PresenceStatsResult, error) {
 		return PresenceStatsResult{}, ErrorNotAvailable
 	}
 	n.metrics.incActionCount("presence_stats", ch)
-	if n.config.UseSingleFlight {
-		result, err, _ := presenceStatsGroup.Do(ch, func() (any, error) {
+	if n.config.UseSingleFlight || n.config.UseReadSingleFlight {
+		result, err, _ := n.presenceStatsGroup.Do(ch, func() (any, error) {
 			return n.presenceStats(ch, presenceManager)
 		})
 		return result.(PresenceStatsResult), err
@@ -1797,21 +1806,21 @@ func (n *Node) History(ch string, opts ...HistoryOption) (HistoryResult, error) 
 // options — cannot drift from it.
 func (n *Node) historyWithOptions(ch string, opts HistoryOptions) (HistoryResult, error) {
 	n.metrics.incActionCount("history", ch)
-	if n.config.UseSingleFlight {
+	if n.config.UseSingleFlight || n.config.UseReadSingleFlight {
 		return n.historySingleFlight(ch, opts)
 	}
 	return n.history(ch, opts)
 }
 
-func (n *Node) historySingleFlight(ch string, opts HistoryOptions) (HistoryResult, error) {
+func historyFlightKey(ch string, opts HistoryOptions) string {
 	var builder strings.Builder
 	builder.WriteString("channel:")
-	builder.WriteString(ch)
+	builder.WriteString(strconv.Quote(ch))
 	if opts.Filter.Since != nil {
 		builder.WriteString(",offset:")
 		builder.WriteString(strconv.FormatUint(opts.Filter.Since.Offset, 10))
 		builder.WriteString(",epoch:")
-		builder.WriteString(opts.Filter.Since.Epoch)
+		builder.WriteString(strconv.Quote(opts.Filter.Since.Epoch))
 	}
 	builder.WriteString(",limit:")
 	builder.WriteString(strconv.Itoa(opts.Filter.Limit))
@@ -1819,9 +1828,13 @@ func (n *Node) historySingleFlight(ch string, opts HistoryOptions) (HistoryResul
 	builder.WriteString(strconv.FormatBool(opts.Filter.Reverse))
 	builder.WriteString(",meta_ttl:")
 	builder.WriteString(opts.MetaTTL.String())
-	key := builder.String()
+	return builder.String()
+}
 
-	result, err, _ := historyGroup.Do(key, func() (any, error) {
+func (n *Node) historySingleFlight(ch string, opts HistoryOptions) (HistoryResult, error) {
+	key := historyFlightKey(ch, opts)
+
+	result, err, _ := n.historyGroup.Do(key, func() (any, error) {
 		return n.history(ch, opts)
 	})
 	// Return the result even when err != nil: history returns a populated
@@ -2256,7 +2269,7 @@ func (n *Node) MapStateRead(ctx context.Context, ch string, opts MapReadStateOpt
 	n.metrics.incActionCount("map_state_read", ch)
 	if n.config.UseSingleFlight {
 		key := n.mapStateKey(ch, opts)
-		result, err, _ := mapStateGroup.Do(key, func() (any, error) {
+		result, err, _ := n.mapStateGroup.Do(key, func() (any, error) {
 			return mapBroker.ReadState(ctx, ch, opts)
 		})
 		if err != nil {
@@ -2270,13 +2283,13 @@ func (n *Node) MapStateRead(ctx context.Context, ch string, opts MapReadStateOpt
 
 func (n *Node) mapStateKey(ch string, opts MapReadStateOptions) string {
 	var builder strings.Builder
-	builder.WriteString(ch)
+	builder.WriteString(strconv.Quote(ch))
 	builder.WriteString(",cursor:")
-	builder.WriteString(opts.Cursor)
+	builder.WriteString(strconv.Quote(opts.Cursor))
 	builder.WriteString(",limit:")
 	builder.WriteString(strconv.Itoa(opts.Limit))
 	builder.WriteString(",key:")
-	builder.WriteString(opts.Key)
+	builder.WriteString(strconv.Quote(opts.Key))
 	if opts.Asc {
 		builder.WriteString(",asc:1")
 	}
@@ -2287,7 +2300,7 @@ func (n *Node) mapStateKey(ch string, opts MapReadStateOptions) string {
 		builder.WriteString(",rev_offset:")
 		builder.WriteString(strconv.FormatUint(opts.Revision.Offset, 10))
 		builder.WriteString(",rev_epoch:")
-		builder.WriteString(opts.Revision.Epoch)
+		builder.WriteString(strconv.Quote(opts.Revision.Epoch))
 	}
 	return builder.String()
 }
@@ -2305,7 +2318,7 @@ func (n *Node) MapStreamRead(ctx context.Context, ch string, opts MapReadStreamO
 	var err error
 	if n.config.UseSingleFlight {
 		key := n.mapStreamKey(ch, opts)
-		r, e, _ := mapStreamGroup.Do(key, func() (any, error) {
+		r, e, _ := n.mapStreamGroup.Do(key, func() (any, error) {
 			return mapBroker.ReadStream(ctx, ch, opts)
 		})
 		if e != nil {
@@ -2339,17 +2352,20 @@ func (n *Node) MapStreamRead(ctx context.Context, ch string, opts MapReadStreamO
 
 func (n *Node) mapStreamKey(ch string, opts MapReadStreamOptions) string {
 	var builder strings.Builder
-	builder.WriteString(ch)
+	builder.WriteString(strconv.Quote(ch))
 	if opts.Filter.Since != nil {
 		builder.WriteString(",since_offset:")
 		builder.WriteString(strconv.FormatUint(opts.Filter.Since.Offset, 10))
 		builder.WriteString(",since_epoch:")
-		builder.WriteString(opts.Filter.Since.Epoch)
+		builder.WriteString(strconv.Quote(opts.Filter.Since.Epoch))
 	}
 	builder.WriteString(",limit:")
 	builder.WriteString(strconv.Itoa(opts.Filter.Limit))
 	builder.WriteString(",reverse:")
 	builder.WriteString(strconv.FormatBool(opts.Filter.Reverse))
+	if opts.AllowCached {
+		builder.WriteString(",cached:1")
+	}
 	return builder.String()
 }
 
@@ -2385,7 +2401,7 @@ func (n *Node) MapStats(ctx context.Context, ch string) (MapStatsResult, error) 
 
 	n.metrics.incActionCount("map_stats", ch)
 	if n.config.UseSingleFlight {
-		result, err, _ := mapStatsGroup.Do(ch, func() (any, error) {
+		result, err, _ := n.mapStatsGroup.Do(ch, func() (any, error) {
 			stats, err := mapBroker.Stats(ctx, ch)
 			if err != nil {
 				return MapStatsResult{}, err

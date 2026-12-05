@@ -13,13 +13,3 @@ type Revocation struct {
 func (c Revocation) Active() bool {
 	return c.Enabled || c.StorageType == "redis" || c.StorageType == "database"
 }
-
-// Database configures the shared database for persistent features.
-type Database struct {
-	Enabled    bool               `mapstructure:"enabled" json:"enabled" envconfig:"enabled" yaml:"enabled" toml:"enabled" doc:"Enables the shared feature database."`
-	PostgreSQL DatabasePostgreSQL `mapstructure:"postgresql" json:"postgresql" envconfig:"postgresql" yaml:"postgresql" toml:"postgresql" doc:"PostgreSQL connection configuration for the shared feature database."`
-}
-
-type DatabasePostgreSQL struct {
-	DSN string `mapstructure:"dsn" json:"dsn" envconfig:"dsn" yaml:"dsn" toml:"dsn" expose:"url" doc:"PostgreSQL connection string for the shared feature database."`
-}
