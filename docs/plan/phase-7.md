@@ -895,3 +895,18 @@ The table selects the 149th HTTP RTT in each window and reports the longest of t
 Among full 128-destination groups, 610 of 8,400 EVALs on main and 617 of 8,400 on reuse used expanded arguments. Their pooled EVAL p99 was 7.64 ms on main and 8.36 ms on reuse, compared with 6.32 and 6.22 ms for shared arguments. Both formats appear as the longest EVAL in the selected HTTP requests. The largest individual EVAL across all requests in each build used shared arguments (49.26 ms on main and 48.40 ms on reuse). The sender chooses the format from the prepared arguments, which include the publication's millisecond timestamp. These observations cannot isolate the cost of the format itself.
 
 In the initial series, paired HTTP p99 changed by a median of +3.44%. Both builds' p50 fell from about 32 ms in the first pair to about 10 ms in the last, prompting the second series on the same host. The repeat's paired median p99 changed by −5.49%. Across the eight pairs the median change was +0.30%, with four faster and four slower candidate runs. The previous uninstrumented fresh-channel p99 increase remains an open merge consideration. The original 13.63 ms EVAL's wire format cannot be recovered from its archived request sum and maximum.
+
+#### Controlled cost of Redis history argument formats
+
+Eight private Redis 8.4.0 processes each ran 150 measured pairs after ten warm-up pairs on an Apple M3 Pro (arm64, Go 1.27.4, client GOMAXPROCS=2). Each pair replayed both layouts of one prebuilt, homogeneous 128-channel first-write command in alternating order. Expanded ARGV used 1,408 arguments and 73,414 RESP bytes. Shared ARGV used 265 and 30,106 bytes. Redis ran with libc, persistence and SLOWLOG disabled, and zero subscribers. The Unix-socket client used the fork's Redis shard settings. Both arms used the publishing implementation from `1595725`. The Redis executable SHA-256 was `2110c08e70efb49cdb79b209652a26ee8b33d8745ca8ff0386ec2ce526fad1df`. The timed Go test executable SHA-256 was `44c65e1385e5f6af8c78ae5c3fecd807575255805b2311465396032afbed9e51`. [Setup and timed boundaries](../../misc/benchmarking/readme.md#controlled-replay-of-redis-history-argument-formats)
+
+| Metric | Shared, pooled µs | Expanded, pooled µs | Median within-block change | Blocks with slower expanded |
+|---|---:|---:|---:|---:|
+| Redis EVAL p50 | 568 | 620 | +9.15% | 8/8 |
+| Redis EVAL p99 | 660 | 713 | +7.49% | 7/8 |
+| Redis client RTT p50 | 654.917 | 783.083 | +19.59% | 8/8 |
+| Redis client RTT p99 | 762.959 | 895.750 | +16.38% | 7/8 |
+
+Across blocks, the p50 cost of expanded ARGV ranged from +8.55% to +10.22% inside Redis and from +18.65% to +20.49% for client RTT. Block 4 reversed the p99 result: shared and expanded EVAL p99 were 1,795 and 758 µs, respectively. All 307,200 timed first writes and 20,480 warm-up writes returned offset 1 and the expected epoch. Each stream contained a single entry with ID `1-0` and the expected publication bytes, and the persisted metadata matched the response. [All 2,400 measured EVALs](../../misc/benchmarking/results/publishing-history-controlled-argv-redis-arm64.csv)
+
+The replay measures switching the wire format with a fixed publication and empty database. The previous HTTP workload also includes application work, seven other groups per request and a growing Redis database. Full groups used expanded ARGV in 610/8,400 observations on main and 617/8,400 on reuse. The replay alone cannot attribute the HTTP tail difference between builds to wire format.

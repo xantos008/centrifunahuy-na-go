@@ -342,3 +342,18 @@ for requests in "$tail_dir"/results/*.requests.csv; do
   awk -F, -v id="$id" 'NR == 1 || $1 == id' "$groups"
 done
 ```
+
+### Controlled replay of Redis history argument formats
+
+From the repository root, put the native Redis 8.4.0 `src` directory first on `PATH` as in the [broadcast benchmark](#fixed-rate-redis-broadcast). Use a new output file. The tagged Go test starts a private Redis on a Unix socket for each of eight blocks.
+
+```sh
+replay_dir=$(mktemp -d)
+go -C third_party/centrifuge test -c -tags redis_history_replay -o "$replay_dir/replay.test" .
+CEDRAZEKA_REPLAY_CSV="$replay_dir/replay.csv" GOMAXPROCS=2 \
+  "$replay_dir/replay.test" -test.run '^TestRedisHistoryArgumentReplay$' -test.v
+```
+
+Each block warms both formats for ten pairs, then records 150 pairs. Each pair replays both encodings of the same homogeneous group of 128 destinations. Their order alternates in adjacent pairs, and the first pair starts in the opposite order in adjacent blocks. Both commands use the broker's Lua source, 256-byte JSON data, the same encoded publication timestamp and the same per-channel epoch candidates. Each EVAL starts after a synchronous flush of the private database and a check for zero keys. The script cache stays warm.
+
+`command_bytes` includes the complete RESP command. `eval_us` is the increase in Redis's `cmdstat_eval.usec` over exactly one EVAL. `client_rtt_ns` times the Go Redis client's synchronous `Do` on a prebuilt command. Command construction, database reset, counter reads and history checks are outside that interval. After every EVAL the fixture checks every returned offset and epoch, the single stream entry's ID and encoded publication bytes, and the stored offset and epoch. The CSV contains each measured command. For each block and format, sort the 150 values of each metric and take ranks 75 and 149 for p50 and p99. Compute expanded/shared ratios within each block before taking their median. [Replay fixture](../../third_party/centrifuge/broker_redis_history_replay_test.go)
