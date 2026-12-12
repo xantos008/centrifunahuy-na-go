@@ -4,6 +4,7 @@ package centrifuge
 
 import (
 	"io"
+	"slices"
 	"sync"
 	"time"
 )
@@ -221,6 +222,8 @@ func (n *Node) publishMany(items []BrokerPublication, broadcast bool) []BrokerPu
 }
 
 func (n *Node) publishRun(items []BrokerPublication, results []BrokerPublicationResult, broadcast bool) {
+	// Each synchronous Redis history group fills and clears this storage before the next group.
+	var historyArgs []string
 	for len(items) > 0 {
 		first, supported := asGroupedPublisher(n.getBroker(items[0].Channel))
 		redis, _ := first.(*RedisBroker)
@@ -252,7 +255,8 @@ func (n *Node) publishRun(items []BrokerPublication, results []BrokerPublication
 		if plain {
 			redis.publishPlainBroadcast(items[:end], results[:end])
 		} else if stream {
-			redis.publishHistoryBroadcast(items[:end], results[:end])
+			historyArgs = slices.Grow(historyArgs, end*historyArgsPerItem)
+			redis.publishHistoryBroadcast(items[:end], results[:end], historyArgs)
 		} else if supported {
 			first.publishMany(items[:end], results[:end])
 		} else {

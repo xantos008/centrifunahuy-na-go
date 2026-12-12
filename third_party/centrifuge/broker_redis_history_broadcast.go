@@ -51,10 +51,9 @@ var historyBroadcastHeaderBytes = len("*\r\n") + len(strconv.Itoa(3+redisHistory
 // publishHistoryBroadcast receives at most redisHistoryBroadcastLimit consecutive
 // stream destinations on one standalone shard. Flush before a byte boundary or
 // a preparation error so each reply maps to a contiguous slice of results.
-func (b *RedisBroker) publishHistoryBroadcast(items []BrokerPublication, results []BrokerPublicationResult) {
+func (b *RedisBroker) publishHistoryBroadcast(items []BrokerPublication, results []BrokerPublicationResult, args []string) {
 	shard := b.shards[0].shard
 	keys := make([]string, 0, len(items)*historyKeysPerItem)
-	args := make([]string, 0, len(items)*historyArgsPerItem)
 	scratch := redisHistoryScratch{epochs: epoch.GenerateBatch(len(items))}
 	var start, size int
 	flush := func() {

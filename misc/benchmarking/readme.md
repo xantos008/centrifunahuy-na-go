@@ -285,3 +285,75 @@ python3 "$history_tools/history-timing.py" "$timing_dir/trials" \
 Each grouped research trial verified 180 successful broadcasts, 180,000 destinations, 1,440 EVAL calls and 180,000 XADD calls. Redis's aggregate EVAL time per successful request averaged 6,342 µs on main and 6,300 µs with the grouped change. The median paired EVAL time decreased by 0.34%, Redis CPU by 1.58% and HTTP p50 by 1.58%. HTTP p99 increased in all four pairs, with a median increase of 84.62%. [Grouped research EVAL measurements](results/publishing-history-lua-group-eval-redis-arm64.csv)
 
 In the earlier prototype comparison, Redis's aggregate EVAL time per successful request averaged 6,344 µs on main and 5,980 µs on the prototype. The median of the four paired ratios showed decreases of 6.24% for EVAL time, 6.40% for Redis CPU, 4.97% for combined server and Redis CPU, and 4.59% for HTTP p50. [Prototype EVAL measurements](results/publishing-history-lua-eval-redis-arm64.csv)
+
+## Per-broadcast Redis history argument storage
+
+Use the fixed-rate driver and native Redis from the [broadcast benchmark](#fixed-rate-redis-broadcast). Build `$bins/main` from the `c346620` archive and `$bins/reuse` from the candidate checkout with `CGO_ENABLED=0 go build -buildvcs=false -p=2`. For the OSS control, use the pinned v6.10.3 build. Each row in the [observations](results/publishing-history-argument-reuse-redis-arm64.csv) names the series and records the server and driver hashes. The exploratory warm-history and plain series used four pairs with 12-second windows.
+
+```sh
+run_history_args() {
+  series=$1
+  workload=$2
+  pairs=$3
+  seconds=$4
+  shift 4
+  python3 misc/benchmarking/redis-broadcast/run.py \
+    --driver "$bench_dir/driver" --out "$bench_dir/args-$series" \
+    --workload "$workload" --blocks "$pairs" --warm 2 --seconds "$seconds" "$@"
+}
+run_history_args warm 256-history 6 15 "main=$bins/main" "reuse=$bins/reuse"
+run_history_args fresh 256-history-fresh 4 12 "main=$bins/main" "reuse=$bins/reuse"
+run_history_args oss 256-history 4 15 "oss-v6.10.3=$bins/oss" "reuse=$bins/reuse"
+run_history_args plain 256-no-history 4 6 "main=$bins/main" "reuse=$bins/reuse"
+run_history_args fresh-long 256-history-fresh 4 30 "main=$bins/main" "reuse=$bins/reuse"
+```
+
+### Matching fresh-channel HTTP RTTs to Redis EVAL timings
+
+For the optional diagnostic, use the same uninstrumented server binaries and apply the [timing patch](redis-broadcast/fresh-history-timing.patch) to a disposable copy of the benchmark driver and runner. It records HTTP RTT by request number and reads the standalone Redis slow log after all requests have drained. Each entry is matched using the request and first channel number in its first declared stream key. The collector requires exactly seven groups of 128 destinations and one of 104 per measured request. It also checks the HTTP sample set and the sum of Redis execution times for each request.
+
+```sh
+tail_tools="$PWD/misc/benchmarking/redis-broadcast"
+tail_dir=$(mktemp -d)
+mkdir "$tail_dir/src"
+git archive c346620 | tar -xf - -C "$tail_dir/src"
+(
+  cd "$tail_dir/src"
+  git apply --unidiff-zero "$tail_tools/fresh-history-timing.patch"
+  CGO_ENABLED=0 go build -buildvcs=false -o "$tail_dir/driver" misc/benchmarking/redis-broadcast/main.go
+  python3 misc/benchmarking/redis-broadcast/run.py \
+    --driver "$tail_dir/driver" --out "$tail_dir/results" \
+    --workload 256-history-fresh --blocks 4 --warm 2 --seconds 30 \
+    "main=$bins/main" "reuse=$bins/reuse"
+)
+```
+
+The slow log threshold is 100 microseconds. The runner rejects a request if it cannot recover every group. The per-trial `.requests.csv` contains HTTP RTT and the sum and maximum EVAL durations. The companion `.groups.csv` contains each group's first channel index, destination count, Lua argument count, wire format and EVAL duration in microseconds. To inspect p99, sort each trial's 150 requests by HTTP RTT, take the 149th and read its eight rows from the group file. Subtracting those eight durations from HTTP RTT leaves all remaining costs, including client and server work, scheduling, Redis queueing and transport.
+
+Redis 8.4.0 replaces the last slot of a truncated slow-log command with `... (N more arguments)`. The original command length is the number of retained slots minus one plus N. After subtracting the three command fields and the declared key count, a group of D destinations has either 9 + 2D shared arguments or 11D expanded arguments. The collector rejects unknown counts. Both formats use the same Lua script. [Redis slow-log implementation](https://github.com/redis/redis/blob/60ba86f3c8b4e1ec96451171753a0a38e5c45a0c/src/slowlog.c) · [Lua format selection](../../third_party/centrifuge/internal/redis_lua/broker_history_broadcast.lua)
+
+To print the eight EVALs for each trial's p99 request in channel order, run:
+
+```sh
+for requests in "$tail_dir"/results/*.requests.csv; do
+  id=$(tail -n +2 "$requests" | sort -t, -k2,2n | sed -n '149p' | cut -d, -f1)
+  groups="${requests%.requests.csv}.groups.csv"
+  echo "$groups"
+  awk -F, -v id="$id" 'NR == 1 || $1 == id' "$groups"
+done
+```
+
+### Controlled replay of Redis history argument formats
+
+From the repository root, put the native Redis 8.4.0 `src` directory first on `PATH` as in the [broadcast benchmark](#fixed-rate-redis-broadcast). Use a new output file. The tagged Go test starts a private Redis on a Unix socket for each of eight blocks.
+
+```sh
+replay_dir=$(mktemp -d)
+go -C third_party/centrifuge test -c -tags redis_history_replay -o "$replay_dir/replay.test" .
+CEDRAZEKA_REPLAY_CSV="$replay_dir/replay.csv" GOMAXPROCS=2 \
+  "$replay_dir/replay.test" -test.run '^TestRedisHistoryArgumentReplay$' -test.v
+```
+
+Each block warms both formats for ten pairs, then records 150 pairs. Each pair replays both encodings of the same homogeneous group of 128 destinations. Their order alternates in adjacent pairs, and the first pair starts in the opposite order in adjacent blocks. Both commands use the broker's Lua source, 256-byte JSON data, the same encoded publication timestamp and the same per-channel epoch candidates. Each EVAL starts after a synchronous flush of the private database and a check for zero keys. The script cache stays warm.
+
+`command_bytes` includes the complete RESP command. `eval_us` is the increase in Redis's `cmdstat_eval.usec` over exactly one EVAL. `client_rtt_ns` times the Go Redis client's synchronous `Do` on a prebuilt command. Command construction, database reset, counter reads and history checks are outside that interval. After every EVAL the fixture checks every returned offset and epoch, the single stream entry's ID and encoded publication bytes, and the stored offset and epoch. The CSV contains each measured command. For each block and format, sort the 150 values of each metric and take ranks 75 and 149 for p50 and p99. Compute expanded/shared ratios within each block before taking their median. [Replay fixture](../../third_party/centrifuge/broker_redis_history_replay_test.go)

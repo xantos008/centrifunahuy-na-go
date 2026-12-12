@@ -2,6 +2,8 @@
 
 Phase 7 starts from `feb7ef6`, the merge of [Phase 6](https://github.com/xantos008/centrifunahuy-na-go/pull/14) into `main`. The [implementation order](../compatibility/feature-matrix.md#implementation-order) defines the scope and requires before/after benchmarks on the same hardware. The [compatibility baseline](../compatibility/baseline.md) and [pinned PRO inventory](../research/pro-feature-inventory.md) define the public behavior to verify. The [Phase 2 engine evidence](phase-2.md) and [Phase 3 transport and subscription evidence](phase-3.md) establish the inherited contracts.
 
+For the publishing investigation, start with the [optimization history and current findings](performance-history.md).
+
 ## Sequence and acceptance
 
 | Step | Matrix rows | Evidence required |
@@ -850,3 +852,61 @@ A longer fresh-channel confirmation measured 150 broadcasts per trial instead of
 A separate 60-second allocation profile on the shared-function prototype identified two sites to investigate on merged main: preparing the API broadcast's publication slice and preparing the Redis group's expanded argument slice. A change to either would need the warm and fresh tail-latency controls above. [API broadcast](../../internal/api/api.go) · [Redis argument preparation](../../third_party/centrifuge/broker_redis_history_broadcast.go)
 
 The patched fork matched all 1,531 pinned Linux library outcomes (1,526 passes and five expected skips). Race-enabled focused Redis 8.10.3 and Valkey 9.1.3 checks passed under RESP2 and RESP3, including exact epoch bytes, offsets, ordering, and delivery. The HTTP/gRPC comparison passed against live OSS and its stored golden. The default checkout passed unit tests, tagged benchmark build and vet, lint, focused race checks, 30 seconds of Redis parser fuzzing, license and vulnerability checks.
+
+### Redis history argument storage
+
+**Experimental result.** The candidate reduced allocated bytes per publication. Its fresh-channel p99 rose in every longer pair. The reason for the fresh-channel tail cost remains open. [All 68 observations](../../misc/benchmarking/results/publishing-history-argument-reuse-redis-arm64.csv)
+
+A 60-second allocation profile on `62c83fe` completed 1,800 broadcasts and 1.8 million timed stream writes. Of the 1.98 GB attributed by the sampled profile, 406 MB went to preparing the API publication slice and 360 MB to the expanded Redis argument slice. The two subsequent merges through `c346620` changed the benchmark and its test infrastructure. The production publishing code in these two revisions is identical.
+
+The previous implementation allocated space for eleven argument strings per destination for each Redis history group. A broadcast to 1,000 channels required eight such allocations. The candidate grows one slice on demand within a synchronous publication run. After each Redis call, it clears the used entries and reuses the storage. The integration test checks the first and second writes to one marker channel on opposite sides of the 128-destination boundary, the final singleton, and the payloads and offsets retained in history. [Publication grouping](../../third_party/centrifuge/publication_grouping.go) · [Redis history preparation](../../third_party/centrifuge/broker_redis_history_broadcast.go) · [Boundary test](../../third_party/centrifuge/broker_redis_broadcast_test.go)
+
+The confirmation series compared clean builds of `c346620` and the candidate on an Apple M3 Pro with Go 1.27.4 and native Redis 8.4.0. With 256-byte payloads, 1,000 channels, history size 20, zero subscribers, and no independent PING workload, each 15-second window offered 450,000 destinations. Across six alternating pairs, allocated bytes per destination fell in every pair (paired median −15.10%, range −15.37% to −14.79%). The arm medians were 1,098 and 932 B per destination, equivalent to about 5 MB/s less allocation traffic at the offered rate. The paired median HTTP p50 changed by −0.68%, and server CPU by −0.55%. HTTP p99 changed by +1.22% with three pairs faster and three slower (range −4.53% to +23.33%). Each build acknowledged all 2.7 million timed positions.
+
+The earlier instrumented main run provides a lead on tail latency. Sorting its 720 measured requests by HTTP RTT, the middle 72 averaged 8.86 ms end to end, including 7.83 ms inside the eight Redis client calls. The slowest eight averaged 14.57 ms, including 12.86 ms inside those calls. These client spans include Redis execution, transport, queueing and reply decoding. Attributing the extra time to any one component would require measurements inside the same slow requests. [Timing boundaries and reproduction](../../misc/benchmarking/readme.md#redis-history-broadcast-timing)
+
+A separate four-pair history comparison against pinned Centrifugo OSS v6.10.3 at 30,000 destinations/s gave median server CPU of 0.0586 cores on the candidate and 0.2096 cores on OSS. HTTP p50 was 8.88 ms and 10.49 ms respectively. The paired candidate/OSS ratios were 0.284 for server CPU and 0.849 for HTTP p50. The publisher reports PRO/OSS ratios of 0.200 and 0.755 on its own hardware for this workload. [Published measurements](https://centrifugal.dev/docs/pro/performance#faster-publishing)
+
+The neighboring plain workload offered 100,000 destinations/s. In the four six-second control pairs, allocated bytes per destination changed by +0.09%, HTTP p50 by +1.96%, and server and Redis CPU by +4.90% and +4.88% respectively. The earlier four twelve-second plain pairs also had a higher paired p50 (+3.66%). The history buffer is allocated only in the stream branch, but the routing loop is shared. The two plain comparisons leave a possible cost on that workload open. On the exploratory warm-history workload the paired allocation reduction was 15.15% and p50 changed by −0.44%.
+
+To check first writes, five broadcasts per second targeted 1,000 previously unused channels on every request. In four twelve-second pairs, p99 rose by a paired median of 11.11%, with two faster and two slower pairs. One candidate request reached 54.14 ms. Four further thirty-second pairs each checked 150,000 timed initial positions (offset 1 and a nonempty epoch) and 160,000 XADD and HSET commands including warm-up. Paired p50 changed by −0.17% and allocated bytes per publication by −14.18%, but HTTP p99 increased in every pair (+0.70% to +18.97%, median +14.24%). The medians of the four trial p99s were 25.92 ms on main and 29.77 ms on the candidate. [Reproduction commands](../../misc/benchmarking/readme.md#per-broadcast-redis-history-argument-storage)
+
+The full Linux race suite matched all 1,531 pinned outcomes (1,526 passes and five expected skips). The permanent group-boundary regression passed on Redis 8.10.3 and Valkey 9.1.3 under RESP2 and RESP3, along with byte-limit, mixed-wire, suppression, lost-reply and ACL tests. Host unit tests, root and fork vet and lint, targeted race tests, 30 seconds of Redis parser fuzzing, licenses and vulnerability checks passed.
+
+The fresh-channel diagnostic used a distinct request number for each set of 1,000 channels. It recovered all 9,600 EVAL timings for 1,200 timed HTTP requests. With the slow log enabled, the candidate had higher HTTP p99 in three of four pairs (paired median +5.81%). For the individual request at p99 in each run, the median EVAL sum was 18.16 ms on main and 19.46 ms on the candidate. In the largest paired increase, HTTP took 24.96 ms on main and 33.44 ms on the candidate. The corresponding Redis sums were 18.48 and 27.21 ms, leaving 6.47 and 6.23 ms outside script execution. A single EVAL took 13.63 ms on that candidate request. This locates that particular delay inside Redis. The observations do not establish why the identical Lua script sometimes took longer, or explain every slow request. [All 1,200 matched requests](../../misc/benchmarking/results/publishing-fresh-history-rtt-eval-redis-arm64.csv) · [Diagnostic setup](../../misc/benchmarking/readme.md#matching-fresh-channel-http-rtts-to-redis-eval-timings)
+
+#### EVAL argument format on fresh-channel p99 requests
+
+On 2026-12-12, two series each compared four alternating pairs of uninstrumented server builds from `c346620` (main) and `1595725` (argument reuse). Each run used a fresh native Redis 8.4.0 with the slow log enabled, five HTTP broadcasts/s, 1,000 previously unused channels per broadcast, a 256-byte payload and zero subscribers. After two seconds of warm-up, each 30-second window produced 150 measured broadcasts. The collector recovered the ARGV count from Redis's record of each EVAL. A group of 128 destinations uses 265 shared or 1,408 expanded arguments. The last 104 destinations use 217 or 1,144. A separate live check sent all four known counts through the same Redis binary and recovered each format from its slow log. [Collector and reproduction](../../misc/benchmarking/readme.md#matching-fresh-channel-http-rtts-to-redis-eval-timings)
+
+The table selects the 149th HTTP RTT in each window and reports the longest of that request's eight EVALs. Group numbers follow channel order (1–8). The group CSV includes the durations and argument counts of every EVAL in all 2,400 measured requests. All 2.4 million timed destinations returned offset 1 and a nonempty epoch. Every run completed with zero errors and drops. [Group observations](../../misc/benchmarking/results/publishing-fresh-history-wire-format-groups-redis-arm64.csv) · [Trial order, binary hashes and counters](../../misc/benchmarking/results/publishing-fresh-history-wire-format-runs-redis-arm64.csv)
+
+| Series / pair | Main HTTP p99, ms | Main slowest group (ms) | Reuse HTTP p99, ms | Reuse slowest group (ms) |
+|---|---:|---|---:|---|
+| initial / 1 | 46.02 | 4, shared (3.036) | 45.00 | 1, expanded (8.297) |
+| initial / 2 | 41.47 | 1, shared (6.808) | 44.43 | 3, shared (9.771) |
+| initial / 3 | 41.98 | 2, shared (6.926) | 46.41 | 2, shared (13.315) |
+| initial / 4 | 41.78 | 7, expanded (9.517) | 41.67 | 1, shared (11.798) |
+| repeat / 1 | 80.05 | 6, shared (49.261) | 35.24 | 1, shared (4.002) |
+| repeat / 2 | 34.28 | 3, shared (4.564) | 30.22 | 1, shared (6.229) |
+| repeat / 3 | 45.61 | 1, shared (13.769) | 46.70 | 2, expanded (6.021) |
+| repeat / 4 | 43.79 | 1, expanded (9.142) | 44.17 | 1, expanded (8.393) |
+
+Among full 128-destination groups, 610 of 8,400 EVALs on main and 617 of 8,400 on reuse used expanded arguments. Their pooled EVAL p99 was 7.64 ms on main and 8.36 ms on reuse, compared with 6.32 and 6.22 ms for shared arguments. Both formats appear as the longest EVAL in the selected HTTP requests. The largest individual EVAL across all requests in each build used shared arguments (49.26 ms on main and 48.40 ms on reuse). The sender chooses the format from the prepared arguments, which include the publication's millisecond timestamp. These observations cannot isolate the cost of the format itself.
+
+In the initial series, paired HTTP p99 changed by a median of +3.44%. Both builds' p50 fell from about 32 ms in the first pair to about 10 ms in the last, prompting the second series on the same host. The repeat's paired median p99 changed by −5.49%. Across the eight pairs the median change was +0.30%, with four faster and four slower candidate runs. The previous uninstrumented fresh-channel p99 increase remains an open merge consideration. The original 13.63 ms EVAL's wire format cannot be recovered from its archived request sum and maximum.
+
+#### Controlled cost of Redis history argument formats
+
+Eight private Redis 8.4.0 processes each ran 150 measured pairs after ten warm-up pairs on an Apple M3 Pro (arm64, Go 1.27.4, client GOMAXPROCS=2). Each pair replayed both layouts of one prebuilt, homogeneous 128-channel first-write command in alternating order. Expanded ARGV used 1,408 arguments and 73,414 RESP bytes. Shared ARGV used 265 and 30,106 bytes. Redis ran with libc, persistence and SLOWLOG disabled, and zero subscribers. The Unix-socket client used the fork's Redis shard settings. Both arms used the publishing implementation from `1595725`. The Redis executable SHA-256 was `2110c08e70efb49cdb79b209652a26ee8b33d8745ca8ff0386ec2ce526fad1df`. The timed Go test executable SHA-256 was `44c65e1385e5f6af8c78ae5c3fecd807575255805b2311465396032afbed9e51`. [Setup and timed boundaries](../../misc/benchmarking/readme.md#controlled-replay-of-redis-history-argument-formats)
+
+| Metric | Shared, pooled µs | Expanded, pooled µs | Median within-block change | Blocks with slower expanded |
+|---|---:|---:|---:|---:|
+| Redis EVAL p50 | 568 | 620 | +9.15% | 8/8 |
+| Redis EVAL p99 | 660 | 713 | +7.49% | 7/8 |
+| Redis client RTT p50 | 654.917 | 783.083 | +19.59% | 8/8 |
+| Redis client RTT p99 | 762.959 | 895.750 | +16.38% | 7/8 |
+
+Across blocks, the p50 cost of expanded ARGV ranged from +8.55% to +10.22% inside Redis and from +18.65% to +20.49% for client RTT. Block 4 reversed the p99 result: shared and expanded EVAL p99 were 1,795 and 758 µs, respectively. All 307,200 timed first writes and 20,480 warm-up writes returned offset 1 and the expected epoch. Each stream contained a single entry with ID `1-0` and the expected publication bytes, and the persisted metadata matched the response. [All 2,400 measured EVALs](../../misc/benchmarking/results/publishing-history-controlled-argv-redis-arm64.csv)
+
+The replay measures switching the wire format with a fixed publication and empty database. The previous HTTP workload also includes application work, seven other groups per request and a growing Redis database. Full groups used expanded ARGV in 610/8,400 observations on main and 617/8,400 on reuse. The replay alone cannot attribute the HTTP tail difference between builds to wire format.

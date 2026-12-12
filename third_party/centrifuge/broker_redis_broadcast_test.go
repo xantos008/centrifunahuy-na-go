@@ -240,35 +240,59 @@ func testRedisBroadcastRequests(t *testing.T, tt historyRedisTest) {
 	})
 
 	t.Run("history_group_limit", func(t *testing.T) {
+		const groupSize = 128
+		const mainChannel = "history-group-limit"
+		const markerChannel = "history-group-limit-marker"
 		history := PublishOptions{HistorySize: 2, HistoryTTL: time.Minute}
 		// Warm the legacy script so the last destination can use EVALSHA.
 		_, err := node.getBroker("warm-history-script").Publish("warm-history-script", []byte("warm"), history)
 		require.NoError(t, err)
 		recorder.take()
-		items := make([]BrokerPublication, 257)
+		payloads := [3][]byte{[]byte("first group"), []byte("second group"), []byte("singleton")}
+		items := make([]BrokerPublication, 2*groupSize+1)
 		for i := range items {
 			items[i] = BrokerPublication{
-				Channel: "history-group-limit", Data: []byte("history"), Options: history,
+				Channel: mainChannel, Data: payloads[i/groupSize], Options: history,
 			}
 		}
+		// Keep both sides of the boundary in the marker channel's short history.
+		items[groupSize-1].Channel = markerChannel
+		items[groupSize].Channel = markerChannel
 		results := node.PublishBroadcast(items)
 		requireRedisBroadcastResults(t, results, len(items))
 		requests := requireRedisBroadcastRequests(t, recorder, []int{1, 1, 1})
-		for i, keys := range []int{3 * 128, 3 * 128, 3} {
+		for i, keys := range []int{3 * groupSize, 3 * groupSize, 3} {
 			require.Equal(t, keys, requests[i].keys, "keys in history request %d", i)
 			require.LessOrEqual(t, requests[i].bytes, budget, "bytes in history request %d", i)
 		}
 		require.Equal(t, "EVALSHA", requests[2].command)
+		offsets := make(map[string]uint64, 2)
 		for i, result := range results {
-			require.EqualValues(t, i+1, result.Result.Offset, "history publication %d", i)
+			channel := items[i].Channel
+			offsets[channel]++
+			require.Equal(t, offsets[channel], result.Result.Offset, "history publication %d on %s", i, channel)
 		}
-		stored, err := node.History(items[0].Channel, WithLimit(-1))
+		stored, err := node.History(mainChannel, WithLimit(-1))
 		require.NoError(t, err)
 		require.Equal(t, results[len(results)-1].Result.StreamPosition, stored.StreamPosition)
 		require.Len(t, stored.Publications, 2)
-		require.EqualValues(t, 256, stored.Publications[0].Offset)
-		require.EqualValues(t, 257, stored.Publications[1].Offset)
-		recorder.take() // Exclude the history read from the next test's publish requests.
+		require.EqualValues(t, 254, stored.Publications[0].Offset)
+		require.EqualValues(t, 255, stored.Publications[1].Offset)
+		require.Equal(t, payloads[1], stored.Publications[0].Data)
+		require.Equal(t, payloads[2], stored.Publications[1].Data)
+
+		firstMarker, secondMarker := results[groupSize-1].Result, results[groupSize].Result
+		require.NotEmpty(t, firstMarker.Epoch)
+		require.Equal(t, firstMarker.Epoch, secondMarker.Epoch)
+		markers, err := node.History(markerChannel, WithLimit(-1))
+		require.NoError(t, err)
+		require.Equal(t, secondMarker.StreamPosition, markers.StreamPosition)
+		require.Len(t, markers.Publications, 2)
+		for i, marker := range markers.Publications {
+			require.EqualValues(t, i+1, marker.Offset, "marker publication %d", i)
+			require.Equal(t, payloads[i], marker.Data, "marker publication %d", i)
+		}
+		recorder.take() // Exclude the history reads from the next test's publish requests.
 	})
 
 	t.Run("history_publish_many", func(t *testing.T) {
