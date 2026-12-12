@@ -874,3 +874,24 @@ To check first writes, five broadcasts per second targeted 1,000 previously unus
 The full Linux race suite matched all 1,531 pinned outcomes (1,526 passes and five expected skips). The permanent group-boundary regression passed on Redis 8.10.3 and Valkey 9.1.3 under RESP2 and RESP3, along with byte-limit, mixed-wire, suppression, lost-reply and ACL tests. Host unit tests, root and fork vet and lint, targeted race tests, 30 seconds of Redis parser fuzzing, licenses and vulnerability checks passed.
 
 The fresh-channel diagnostic used a distinct request number for each set of 1,000 channels. It recovered all 9,600 EVAL timings for 1,200 timed HTTP requests. With the slow log enabled, the candidate had higher HTTP p99 in three of four pairs (paired median +5.81%). For the individual request at p99 in each run, the median EVAL sum was 18.16 ms on main and 19.46 ms on the candidate. In the largest paired increase, HTTP took 24.96 ms on main and 33.44 ms on the candidate. The corresponding Redis sums were 18.48 and 27.21 ms, leaving 6.47 and 6.23 ms outside script execution. A single EVAL took 13.63 ms on that candidate request. This locates that particular delay inside Redis. The observations do not establish why the identical Lua script sometimes took longer, or explain every slow request. [All 1,200 matched requests](../../misc/benchmarking/results/publishing-fresh-history-rtt-eval-redis-arm64.csv) · [Diagnostic setup](../../misc/benchmarking/readme.md#matching-fresh-channel-http-rtts-to-redis-eval-timings)
+
+#### EVAL argument format on fresh-channel p99 requests
+
+On 2026-12-12, two series each compared four alternating pairs of uninstrumented server builds from `c346620` (main) and `1595725` (argument reuse). Each run used a fresh native Redis 8.4.0 with the slow log enabled, five HTTP broadcasts/s, 1,000 previously unused channels per broadcast, a 256-byte payload and zero subscribers. After two seconds of warm-up, each 30-second window produced 150 measured broadcasts. The collector recovered the ARGV count from Redis's record of each EVAL. A group of 128 destinations uses 265 shared or 1,408 expanded arguments. The last 104 destinations use 217 or 1,144. A separate live check sent all four known counts through the same Redis binary and recovered each format from its slow log. [Collector and reproduction](../../misc/benchmarking/readme.md#matching-fresh-channel-http-rtts-to-redis-eval-timings)
+
+The table selects the 149th HTTP RTT in each window and reports the longest of that request's eight EVALs. Group numbers follow channel order (1–8). The group CSV includes the durations and argument counts of every EVAL in all 2,400 measured requests. All 2.4 million timed destinations returned offset 1 and a nonempty epoch. Every run completed with zero errors and drops. [Group observations](../../misc/benchmarking/results/publishing-fresh-history-wire-format-groups-redis-arm64.csv) · [Trial order, binary hashes and counters](../../misc/benchmarking/results/publishing-fresh-history-wire-format-runs-redis-arm64.csv)
+
+| Series / pair | Main HTTP p99, ms | Main slowest group (ms) | Reuse HTTP p99, ms | Reuse slowest group (ms) |
+|---|---:|---|---:|---|
+| initial / 1 | 46.02 | 4, shared (3.036) | 45.00 | 1, expanded (8.297) |
+| initial / 2 | 41.47 | 1, shared (6.808) | 44.43 | 3, shared (9.771) |
+| initial / 3 | 41.98 | 2, shared (6.926) | 46.41 | 2, shared (13.315) |
+| initial / 4 | 41.78 | 7, expanded (9.517) | 41.67 | 1, shared (11.798) |
+| repeat / 1 | 80.05 | 6, shared (49.261) | 35.24 | 1, shared (4.002) |
+| repeat / 2 | 34.28 | 3, shared (4.564) | 30.22 | 1, shared (6.229) |
+| repeat / 3 | 45.61 | 1, shared (13.769) | 46.70 | 2, expanded (6.021) |
+| repeat / 4 | 43.79 | 1, expanded (9.142) | 44.17 | 1, expanded (8.393) |
+
+Among full 128-destination groups, 610 of 8,400 EVALs on main and 617 of 8,400 on reuse used expanded arguments. Their pooled EVAL p99 was 7.64 ms on main and 8.36 ms on reuse, compared with 6.32 and 6.22 ms for shared arguments. Both formats appear as the longest EVAL in the selected HTTP requests. The largest individual EVAL across all requests in each build used shared arguments (49.26 ms on main and 48.40 ms on reuse). The sender chooses the format from the prepared arguments, which include the publication's millisecond timestamp. These observations cannot isolate the cost of the format itself.
+
+In the initial series, paired HTTP p99 changed by a median of +3.44%. Both builds' p50 fell from about 32 ms in the first pair to about 10 ms in the last, prompting the second series on the same host. The repeat's paired median p99 changed by −5.49%. Across the eight pairs the median change was +0.30%, with four faster and four slower candidate runs. The previous uninstrumented fresh-channel p99 increase remains an open merge consideration. The original 13.63 ms EVAL's wire format cannot be recovered from its archived request sum and maximum.

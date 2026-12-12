@@ -328,4 +328,17 @@ git archive c346620 | tar -xf - -C "$tail_dir/src"
 )
 ```
 
-The slow log threshold is 100 microseconds. The runner rejects a request if it cannot recover every group. Subtracting the eight EVAL durations from HTTP RTT leaves all remaining costs, including client and server work, scheduling, Redis queueing and transport. To examine p99, sort each trial's 150 requests by HTTP RTT and take the 149th request with its own EVAL timings.
+The slow log threshold is 100 microseconds. The runner rejects a request if it cannot recover every group. The per-trial `.requests.csv` contains HTTP RTT and the sum and maximum EVAL durations. The companion `.groups.csv` contains each group's first channel index, destination count, Lua argument count, wire format and EVAL duration in microseconds. To inspect p99, sort each trial's 150 requests by HTTP RTT, take the 149th and read its eight rows from the group file. Subtracting those eight durations from HTTP RTT leaves all remaining costs, including client and server work, scheduling, Redis queueing and transport.
+
+Redis 8.4.0 replaces the last slot of a truncated slow-log command with `... (N more arguments)`. The original command length is the number of retained slots minus one plus N. After subtracting the three command fields and the declared key count, a group of D destinations has either 9 + 2D shared arguments or 11D expanded arguments. The collector rejects unknown counts. Both formats use the same Lua script. [Redis slow-log implementation](https://github.com/redis/redis/blob/60ba86f3c8b4e1ec96451171753a0a38e5c45a0c/src/slowlog.c) · [Lua format selection](../../third_party/centrifuge/internal/redis_lua/broker_history_broadcast.lua)
+
+To print the eight EVALs for each trial's p99 request in channel order, run:
+
+```sh
+for requests in "$tail_dir"/results/*.requests.csv; do
+  id=$(tail -n +2 "$requests" | sort -t, -k2,2n | sed -n '149p' | cut -d, -f1)
+  groups="${requests%.requests.csv}.groups.csv"
+  echo "$groups"
+  awk -F, -v id="$id" 'NR == 1 || $1 == id' "$groups"
+done
+```
