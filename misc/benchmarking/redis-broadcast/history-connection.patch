@@ -1,0 +1,16 @@
+--- a/third_party/centrifuge/redis_shard.go
++++ b/third_party/centrifuge/redis_shard.go
+@@ -237 +237 @@
+-		AlwaysPipelining: true,
++		AlwaysPipelining: false,
+--- a/third_party/centrifuge/broker_redis_history_broadcast.go
++++ b/third_party/centrifuge/broker_redis_history_broadcast.go
+@@ -55,0 +56,2 @@
++	client, release := shard.client.Dedicate()
++	defer release()
+@@ -62 +64 @@
+-			sendRedisHistoryBroadcast(shard.client, keys, args, results[start:start+n])
++			sendRedisHistoryBroadcast(client, keys, args, results[start:start+n])
+@@ -118 +120 @@
+-func sendRedisHistoryBroadcast(client rueidis.Client, keys, args []string, results []BrokerPublicationResult) {
++func sendRedisHistoryBroadcast(client rueidis.CoreClient, keys, args []string, results []BrokerPublicationResult) {

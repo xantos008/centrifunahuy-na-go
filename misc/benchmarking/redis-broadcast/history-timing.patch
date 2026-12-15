@@ -1,6 +1,6 @@
 --- a/internal/api/api.go
 +++ b/internal/api/api.go
-@@ -380 +380,6 @@
+@@ -400 +400,6 @@
 -		outcomes := h.node.PublishBroadcast(items)
 +		var outcomes []centrifuge.BrokerPublicationResult
 +		if sample, ok := ctx.Value(diagnosticContextKey{}).(*centrifuge.DiagnosticBroadcastSample); ok {
@@ -10,24 +10,23 @@
 +		}
 --- a/internal/api/handler_gen.go
 +++ b/internal/api/handler_gen.go
-@@ -6,0 +7,6 @@
+@@ -6,0 +7,5 @@
 +	"context"
 +	"strconv"
 +	"time"
 +
 +	"github.com/centrifugal/centrifuge"
-+
-@@ -85,0 +92,2 @@
+@@ -85,0 +91,2 @@
 +type diagnosticContextKey struct{}
 +
-@@ -86,0 +95 @@
+@@ -86,0 +94 @@
 +	handlerStart := time.Now()
-@@ -101 +110,3 @@
+@@ -101 +109,3 @@
 -	resp := s.api.Broadcast(r.Context(), req)
 +	var sample centrifuge.DiagnosticBroadcastSample
 +	ctx := context.WithValue(r.Context(), diagnosticContextKey{}, &sample)
 +	resp := s.api.Broadcast(ctx, req)
-@@ -123,0 +135,17 @@
+@@ -124,0 +135,17 @@
 +	encoded := time.Now()
 +	if sample.Count == len(sample.Groups) {
 +		// Count and then each group's cardinality, pre-call gap and call round-trip.
@@ -47,13 +46,13 @@
 +	}
 --- a/third_party/centrifuge/publication_grouping.go
 +++ b/third_party/centrifuge/publication_grouping.go
-@@ -170 +170 @@
+@@ -171 +171 @@
 -	n.publishRun(batch.items, batch.results, false)
 +	n.publishRun(batch.items, batch.results, false, nil)
-@@ -178 +178 @@
+@@ -179 +179 @@
 -	return n.publishMany(items, false)
 +	return n.publishMany(items, false, nil)
-@@ -184,4 +184,18 @@
+@@ -185,4 +185,18 @@
 -	return n.publishMany(items, true)
 -}
 -
@@ -76,37 +75,34 @@
 +}
 +
 +func (n *Node) publishMany(items []BrokerPublication, broadcast bool, sample *DiagnosticBroadcastSample) []BrokerPublicationResult {
-@@ -210 +224 @@
+@@ -211 +225 @@
 -				n.publishRun(items[start:i], results[start:i], broadcast)
 +				n.publishRun(items[start:i], results[start:i], broadcast, sample)
-@@ -216 +230 @@
+@@ -217 +231 @@
 -	n.publishRun(items[start:], results[start:], broadcast)
 +	n.publishRun(items[start:], results[start:], broadcast, sample)
-@@ -223 +237 @@
+@@ -224 +238 @@
 -func (n *Node) publishRun(items []BrokerPublication, results []BrokerPublicationResult, broadcast bool) {
 +func (n *Node) publishRun(items []BrokerPublication, results []BrokerPublicationResult, broadcast bool, sample *DiagnosticBroadcastSample) {
-@@ -255 +269 @@
--			redis.publishHistoryBroadcast(items[:end], results[:end])
-+			redis.publishHistoryBroadcast(items[:end], results[:end], sample)
+@@ -259 +273 @@
+-			redis.publishHistoryBroadcast(items[:end], results[:end], historyArgs)
++			redis.publishHistoryBroadcast(items[:end], results[:end], historyArgs, sample)
 --- a/third_party/centrifuge/broker_redis_history_broadcast.go
 +++ b/third_party/centrifuge/broker_redis_history_broadcast.go
 @@ -11,0 +12 @@
 +	"time"
-@@ -53 +54 @@
--func (b *RedisBroker) publishHistoryBroadcast(items []BrokerPublication, results []BrokerPublicationResult) {
-+func (b *RedisBroker) publishHistoryBroadcast(items []BrokerPublication, results []BrokerPublicationResult, sample *DiagnosticBroadcastSample) {
+@@ -54 +55 @@
+-func (b *RedisBroker) publishHistoryBroadcast(items []BrokerPublication, results []BrokerPublicationResult, args []string) {
++func (b *RedisBroker) publishHistoryBroadcast(items []BrokerPublication, results []BrokerPublicationResult, args []string, sample *DiagnosticBroadcastSample) {
 @@ -62 +63 @@
 -			sendRedisHistoryBroadcast(shard.client, keys, args, results[start:start+n])
 +			sendRedisHistoryBroadcast(shard.client, keys, args, results[start:start+n], sample)
 @@ -118 +119 @@
 -func sendRedisHistoryBroadcast(client rueidis.Client, keys, args []string, results []BrokerPublicationResult) {
 +func sendRedisHistoryBroadcast(client rueidis.Client, keys, args []string, results []BrokerPublicationResult, sample *DiagnosticBroadcastSample) {
-@@ -121,2 +122,10 @@
--		cmd := client.B().Eval().Script(historyBroadcastSource).Numkeys(int64(len(keys))).Key(keys...).Arg(redisHistoryWireArgs(args)...).Build()
--		replies, err := client.Do(ctx, cmd).ToArray()
-+		cmd := client.B().Eval().Script(historyBroadcastSource).Numkeys(int64(len(keys))).Key(keys...).Arg(redisHistoryWireArgs(args)...).Build()
+@@ -121,0 +123 @@
 +		started := time.Now()
-+		replies, err := client.Do(ctx, cmd).ToArray()
+@@ -122,0 +125,7 @@
 +		finished := time.Now()
 +		if sample != nil {
 +			if sample.Count < len(sample.Groups) {
@@ -114,25 +110,31 @@
 +			}
 +			sample.Count++
 +		}
+--- a/third_party/centrifuge/broker_redis_broadcast_test.go
++++ b/third_party/centrifuge/broker_redis_broadcast_test.go
+@@ -398 +398 @@
+-			sendRedisHistoryBroadcast(recorder, keys, args, results)
++			sendRedisHistoryBroadcast(recorder, keys, args, results, nil)
 --- a/misc/benchmarking/redis-broadcast/main.go
 +++ b/misc/benchmarking/redis-broadcast/main.go
-@@ -46,0 +47 @@
+@@ -43,0 +44 @@
 +	diagnostic     string
-@@ -105 +106 @@
+@@ -131 +132 @@
 -	sample := requestSample{finished: finish, rtt: finish.Sub(start), scheduled: finish.Sub(due), err: errors.Join(readErr, closeErr)}
 +	sample := requestSample{diagnostic: resp.Header.Get("X-Diagnostic-Groups"), finished: finish, rtt: finish.Sub(start), scheduled: finish.Sub(due), err: errors.Join(readErr, closeErr)}
-@@ -273,0 +275,3 @@
+@@ -291,0 +293,3 @@
 +	if err := redisDiagnostic(ctx, "before"); err != nil {
 +		return stats, err
 +	}
-@@ -289,0 +294,6 @@
+@@ -316,0 +321,7 @@
++		return stats, err
++	}
++
 +	if err := redisDiagnostic(ctx, "after"); err != nil {
 +		return stats, err
 +	}
 +	if err := writeDiagnosticSamples(samples); err != nil {
-+		return stats, err
-+	}
-@@ -323,0 +334,26 @@
+@@ -353,0 +365,26 @@
 +}
 +
 +func redisDiagnostic(ctx context.Context, phase string) error {
@@ -161,7 +163,10 @@
 +	return os.WriteFile(os.Getenv("BENCHMARK_DIAGNOSTIC_PREFIX")+".samples.csv", output, 0600)
 --- a/misc/benchmarking/redis-broadcast/run.py
 +++ b/misc/benchmarking/redis-broadcast/run.py
-@@ -187 +187,3 @@
+@@ -147,0 +148,2 @@
++    if args.workload not in ("256-history", "256-history-fresh"):
++        raise ValueError("history timing needs a 1,000-channel history workload")
+@@ -206 +208,3 @@
 -                                command, env=driver_env, text=True, timeout=args.warm + args.seconds + 20,
 +                                command, env=dict(driver_env, BENCHMARK_DIAGNOSTIC_REDIS=str(redis_port),
 +                                                  BENCHMARK_DIAGNOSTIC_PREFIX=str(prefix)),

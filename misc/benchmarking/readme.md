@@ -151,7 +151,7 @@ done
 
 ## Redis history broadcast timing
 
-The [optional timing patch](redis-broadcast/history-timing.patch) measures each Rueidis `Do().ToArray()` separately and returns the spans with the HTTP reply. The patch also extends the existing runner and driver to collect per-request timings and pre/post Redis command counters for both arms. The normal arm uses the original server and the same extended driver. Apply the patch in a disposable source tree at `ac97d00` or its merge `62c83fe` for the post-PR #20 baseline. Use `c41bb7d` or its merge `243b76e` to reproduce the earlier measurement.
+The [optional timing patch](redis-broadcast/history-timing.patch) measures each Rueidis `Do().ToArray()` separately and returns the spans with the HTTP reply. The patch also extends the existing runner and driver to collect per-request timings and pre/post Redis command counters for both arms. The normal arm uses the original server and the same extended driver. Use the version of the patch archived at `f78139b` in a disposable source tree at `ac97d00` or its merge `62c83fe` for the post-PR #20 baseline. Use `c41bb7d` or its merge `243b76e` to reproduce the earlier measurement.
 
 With native Redis 8.4.0 first on `PATH` and Go 1.27.4, run these commands from the repository root.
 
@@ -165,7 +165,7 @@ git archive "$timing_base" | tar -xf - -C "$timing_dir/source"
   cd "$timing_dir/source"
   export CGO_ENABLED=0
   go build -buildvcs=false -o "$timing_dir/normal" .
-  git apply --unidiff-zero "$timing_tools/history-timing.patch"
+  git -C "$timing_tools" show f78139b:misc/benchmarking/redis-broadcast/history-timing.patch | git apply --unidiff-zero -
   go build -buildvcs=false -o "$timing_dir/spans" .
   go build -buildvcs=false -o "$timing_dir/driver" misc/benchmarking/redis-broadcast/main.go
   python3 misc/benchmarking/redis-broadcast/run.py \
@@ -272,7 +272,7 @@ mkdir "$timing_dir/base"
 git archive 62c83fe | tar -xf - -C "$timing_dir/base"
 (
   cd "$timing_dir/base"
-  git apply --unidiff-zero "$history_tools/history-timing.patch"
+  git -C "$history_tools" show f78139b:misc/benchmarking/redis-broadcast/history-timing.patch | git apply --unidiff-zero -
   CGO_ENABLED=0 go build -buildvcs=false -o "$timing_dir/driver" misc/benchmarking/redis-broadcast/main.go
   python3 misc/benchmarking/redis-broadcast/run.py \
     --out "$timing_dir/trials" --driver "$timing_dir/driver" \
@@ -379,3 +379,27 @@ done
 ```
 
 The first-write check used the stock driver with `--workload 256-history-fresh --blocks 4 --warm 2 --seconds 30` and the main and combined binaries in that order. Every timed HTTP response must carry offset 1 and a nonempty epoch for every destination. [All 56 windows](results/publishing-broadcast-api-combined-redis-arm64.csv)
+
+## Redis history connection scheduling
+
+Use `f78139b`, Go 1.27.4, native Redis 8.4.0, and a scratch checkout. Use the same `CGO_ENABLED=0 go build -buildvcs=false` flags for all four server binaries. Save the unmodified binary as `base`. Apply the [connection experiment](redis-broadcast/history-connection.patch) with `git apply --unidiff-zero` as follows.
+
+| Binary | Files included from the patch |
+|---|---|
+| auto | `--include=third_party/centrifuge/redis_shard.go` |
+| dedicated | `--include=third_party/centrifuge/broker_redis_history_broadcast.go` |
+| both | Both files |
+
+Build the timing server and driver in another copy of `f78139b` using the current [timing patch](redis-broadcast/history-timing.patch). Run the patched driver and runner with `--workload 256-history --blocks 4 --warm 2 --seconds 6` and binaries `normal`, `spans` in that order. Run the existing `history-timing.py` on the resulting directory. For the connection comparison, use the [200 PING/s probe](redis-broadcast/contention-probe.patch) on a clean driver and runner with `--workload 256-history --blocks 4 --warm 2 --seconds 8` and binaries `base`, `auto`, `dedicated`, `both` in that order. Keep all server and Redis benchmark processes on loopback. The 16-second confirmation used four balanced blocks with arms `base`, `both`, `dedicated`, and Centrifugo OSS v6.10.3, in that order. Neighboring workload controls used four alternating pairs of `base` and `both` with 16-second windows. For the single-channel control, retain the incomplete baseline window at the default 800 requests/s and repeat at 400 requests/s by changing only the rate of `256-history-singleton` in the disposable runner. [Per-window comparisons](results/publishing-history-connection-comparison-redis-arm64.csv)
+
+## First writes on a populated Redis database
+
+Build-tagged tests start a separate Redis server with a private Unix socket for each database-size condition. From the repository root, put native Redis 8.4.0 on `PATH` and use a new CSV path.
+
+```sh
+replay_dir=$(mktemp -d)
+CEDRAZEKA_REPLAY_DBSIZE_CSV="$replay_dir/dbsize.csv" go -C third_party/centrifuge test \
+  -tags=redis_history_replay -count=1 -timeout=8m -run '^TestRedisHistoryReplayDBSize$' .
+```
+
+Each of the six blocks uses a different permutation of 0, 50,000 and 150,000 background channels. Seeding writes a one-entry stream and an offset/epoch hash per background channel, both with a one-hour TTL. The same 128 target channels receive one shared-argument EVAL after each reset. Only target keys are deleted between samples. The test verifies DBSIZE before and after each EVAL, every reply, each stream entry and every stored position. It discards ten warm-ups per process and retains 500 samples. Add `-short` to reproduce the 100-sample screening run. Compute nearest-rank p50 and p99 separately for each condition within each block, then take the median of the six within-block ratios against the empty database. This measures a database shortly after seeding.
