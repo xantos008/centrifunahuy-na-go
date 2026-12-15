@@ -22,11 +22,6 @@ func (e *JSONResponseEncoder) EncodePublish(response *PublishResponse) ([]byte, 
 	return json.Marshal(response)
 }
 
-// EncodeBroadcast ...
-func (e *JSONResponseEncoder) EncodeBroadcast(response *BroadcastResponse) ([]byte, error) {
-	return json.Marshal(response)
-}
-
 // EncodeSubscribe ...
 func (e *JSONResponseEncoder) EncodeSubscribe(response *SubscribeResponse) ([]byte, error) {
 	return json.Marshal(response)

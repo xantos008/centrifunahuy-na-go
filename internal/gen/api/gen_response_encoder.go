@@ -3,7 +3,7 @@
 package main
 
 func generateResponseEncoder() {
-	generateToFile(headerResponseEncoder, templateFuncResponseEncoder, "internal/apiproto/encode_response_gen.go", nil, nil)
+	generateToFile(headerResponseEncoder, templateFuncResponseEncoder, "internal/apiproto/encode_response_gen.go", []string{"Broadcast"}, nil)
 }
 
 var headerResponseEncoder = `// Modified by the Cedrazeka authors, 2026. See NOTICE.
