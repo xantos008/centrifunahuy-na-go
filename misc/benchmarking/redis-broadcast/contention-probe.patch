@@ -1,17 +1,17 @@
 --- a/misc/benchmarking/redis-broadcast/main.go
 +++ b/misc/benchmarking/redis-broadcast/main.go
-@@ -57,0 +58,2 @@
+@@ -60,0 +61,2 @@
 +	MeasurementStartUnixNS   int64   `json:"measurement_start_unix_ns"`
 +	MeasurementEndUnixNS     int64   `json:"measurement_end_unix_ns"`
-@@ -275,0 +278,2 @@
+@@ -319,0 +322,2 @@
 +	stats.MeasurementStartUnixNS = deadline.Add(-time.Duration(seconds) * time.Second).UnixNano()
 +	stats.MeasurementEndUnixNS = deadline.UnixNano()
 --- a/misc/benchmarking/redis-broadcast/run.py
 +++ b/misc/benchmarking/redis-broadcast/run.py
-@@ -18,0 +19,2 @@
+@@ -19,0 +20,2 @@
 +
 +from ping_probe import ping_probe
-@@ -186,3 +188,6 @@
+@@ -205,3 +207,6 @@
 -                            stats = json.loads(subprocess.check_output(
 -                                command, env=driver_env, text=True, timeout=args.warm + args.seconds + 20,
 -                            ))
@@ -21,10 +21,10 @@
 +                                ))
 +                            ping_stats = probe.report(stats["measurement_start_unix_ns"],
 +                                                      stats["measurement_end_unix_ns"], Path(f"{prefix}.ping.csv"))
-@@ -203 +208 @@
+@@ -222 +227 @@
 -                    **stats,
 +                    "redis_ping_calls_with_warmup": counters.get("ping", 0), **stats, **ping_stats,
-@@ -212 +217,3 @@
+@@ -234 +239,3 @@
 -                      f"{stats['http_p99_ms']:.3f} ms p99", flush=True)
 +                      f"{stats['http_p99_ms']:.3f} ms p99, "
 +                      f"PING {ping_stats['ping_p50_ms']}/{ping_stats['ping_p99_ms']} ms p50/p99, "

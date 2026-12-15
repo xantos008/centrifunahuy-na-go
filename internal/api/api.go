@@ -344,6 +344,10 @@ func (h *Executor) Publish(ctx context.Context, cmd *PublishRequest) *PublishRes
 	return &PublishResponse{Result: value, Error: apiErr}
 }
 
+// A slot owns one cleared buffer across synchronous broadcasts. Smaller or
+// oversized requests allocate their exact size without retaining the backing array.
+var largeBroadcastItems = make(chan []centrifuge.BrokerPublication, 1)
+
 // Broadcast publishes the same data into many channels.
 func (h *Executor) Broadcast(ctx context.Context, cmd *BroadcastRequest) *BroadcastResponse {
 	defer metrics.ObserveAPICommand(time.Now(), h.config.Protocol, "broadcast")
@@ -360,7 +364,23 @@ func (h *Executor) Broadcast(ctx context.Context, cmd *BroadcastRequest) *Broadc
 	validation := &broadcastDataValidation{data: data}
 	responses := make([]*PublishResponse, len(cmd.Channels))
 	responseValues := make([]PublishResponse, len(cmd.Channels))
-	items := make([]centrifuge.BrokerPublication, 0, len(cmd.Channels))
+	var items []centrifuge.BrokerPublication
+	if len(cmd.Channels) >= 512 && len(cmd.Channels) <= 1024 {
+		select {
+		case items = <-largeBroadcastItems:
+		default:
+			items = make([]centrifuge.BrokerPublication, 0, 1024)
+		}
+		defer func() {
+			clear(items)
+			select {
+			case largeBroadcastItems <- items[:0]:
+			default:
+			}
+		}()
+	} else {
+		items = make([]centrifuge.BrokerPublication, 0, len(cmd.Channels))
+	}
 	indexes := make([]int, 0, len(cmd.Channels))
 	request := &PublishRequest{Data: data, SkipHistory: cmd.SkipHistory, Tags: cmd.Tags, IdempotencyKey: cmd.IdempotencyKey,
 		Delta: cmd.Delta, Version: cmd.Version, VersionEpoch: cmd.VersionEpoch}
