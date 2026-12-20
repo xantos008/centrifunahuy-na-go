@@ -403,3 +403,41 @@ CEDRAZEKA_REPLAY_DBSIZE_CSV="$replay_dir/dbsize.csv" go -C third_party/centrifug
 ```
 
 Each of the six blocks uses a different permutation of 0, 50,000 and 150,000 background channels. Seeding writes a one-entry stream and an offset/epoch hash per background channel, both with a one-hour TTL. The same 128 target channels receive one shared-argument EVAL after each reset. Only target keys are deleted between samples. The test verifies DBSIZE before and after each EVAL, every reply, each stream entry and every stored position. It discards ten warm-ups per process and retains 500 samples. Add `-short` to reproduce the 100-sample screening run. Compute nearest-rank p50 and p99 separately for each condition within each block, then take the median of the six within-block ratios against the empty database. This measures a database shortly after seeding.
+
+## Warm stream XADD and Lua reply handling
+
+Use the runtime from `4203237` (same server code as `f78139b`), Go 1.27.4 and native arm64 Redis 8.4.0. Put the native Redis binaries first on PATH. From the repository root, build both servers and the PING driver in a disposable directory.
+
+```sh
+bench=$(mktemp -d)
+mkdir "$bench/src"
+git archive 4203237 | tar -xf - -C "$bench/src"
+bench_tools="$PWD/misc/benchmarking/redis-broadcast"
+export CGO_ENABLED=0 GOCACHE="$bench/cache"
+go build -C "$bench/src" -buildvcs=false -o "$bench/base" .
+git -C "$bench/src" apply --unidiff-zero "$bench_tools/history-loop-reply.patch"
+go build -C "$bench/src" -buildvcs=false -o "$bench/scalar" .
+git -C "$bench/src" apply --unidiff-zero "$bench_tools/contention-probe.patch"
+driver_src="$bench/src/misc/benchmarking/redis-broadcast"
+go build -buildvcs=false -o "$bench/driver" "$driver_src/main.go"
+lua="$bench/src/third_party/centrifuge/internal/redis_lua"
+{ cat "$lua/broker_history_add_stream_fn.lua"; echo; cat "$lua/broker_history_broadcast.lua"; } > "$bench/scalar.lua"
+python3 "$bench_tools/history-loop-control.py" "$bench/control"
+go -C third_party/centrifuge test -tags redis_history_replay -c -o "$bench/replay.test" .
+CEDRAZEKA_REPLAY_CANDIDATE_LUA="$bench/scalar.lua" CEDRAZEKA_REPLAY_CSV="$bench/scalar.csv" \
+  "$bench/replay.test" -test.run '^TestRedisHistoryWarmReplay$' -test.v
+CEDRAZEKA_REPLAY_BASE_LUA="$bench/control/loop-0.lua" CEDRAZEKA_REPLAY_CANDIDATE_LUA="$bench/control/loop-16.lua" \
+  CEDRAZEKA_REPLAY_CSV="$bench/loop.csv" "$bench/replay.test" -test.run '^TestRedisHistoryWarmReplay$' -test.v
+python3 "$driver_src/run.py" --workload 256-history --driver "$bench/driver" --out "$bench/history" \
+  --blocks 6 --warm 2 --seconds 12 "base=$bench/base" "scalar=$bench/scalar"
+python3 "$driver_src/run.py" --workload 256-no-history --driver "$bench/driver" --out "$bench/plain" \
+  --blocks 4 --warm 2 --seconds 8 "base=$bench/base" "scalar=$bench/scalar"
+```
+
+The tagged replay runs 128 identical destinations per EVAL with a fixed encoded publication, key set and epoch candidates. Each arm uses a fresh private Redis, 32 seed writes per channel, 16 warm-ups and 500 timed writes. Redis commandstats deltas isolate XADD. EVAL minus its nested command timers includes Lua, dispatch, conversion and result handling. The loop control runs the real EVAL body once in both arms. One arm additionally repeats the same outer broadcast loop 16 times with a Lua function returning a four-field success table. Divide the difference in mean EVAL time within each block by 16 to estimate one extra 128-channel pass, including its table allocation and reply packing. This diagnostic applies to a homogeneous, successful, warm group. The HTTP comparison uses real server binaries and the usual 1,000-channel workload with seven full groups and a final group of 104.
+
+For the independent delivery check, copy `third_party/centrifuge/broker_redis_history_warm_delivery_test.go` into the candidate archive at the same path. Run the following in both module roots with the native Redis binaries on PATH. The test starts Redis on private Unix sockets and uses a subscribed protobuf test client.
+
+```sh
+go test -tags redis_history_replay,integration -count=1 -run '^TestWarmBroadcastDeliveryControl$' -v .
+```

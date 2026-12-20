@@ -1,0 +1,29 @@
+--- a/third_party/centrifuge/internal/redis_lua/broker_history_add_stream_fn.lua
++++ b/third_party/centrifuge/internal/redis_lua/broker_history_add_stream_fn.lua
+@@ -14 +14 @@
+-    version, version_epoch
++    version, version_epoch, compact_reply
+@@ -106,0 +107,3 @@
++    if compact_reply then
++        return top_offset, current_epoch
++    end
+--- a/third_party/centrifuge/internal/redis_lua/broker_history_broadcast.lua
++++ b/third_party/centrifuge/internal/redis_lua/broker_history_broadcast.lua
+@@ -7 +7 @@
+-    local ok, reply
++    local ok, reply, epoch
+@@ -10 +10 @@
+-        ok, reply = pcall(add_history, KEYS[k], KEYS[k+1], KEYS[k+2],
++        ok, reply, epoch = pcall(add_history, KEYS[k], KEYS[k+1], KEYS[k+2],
+@@ -12 +12 @@
+-            ARGV[5], ARGV[6], ARGV[7], ARGV[8], ARGV[9])
++            ARGV[5], ARGV[6], ARGV[7], ARGV[8], ARGV[9], true)
+@@ -15 +15 @@
+-        ok, reply = pcall(add_history, KEYS[k], KEYS[k+1], KEYS[k+2], unpack(ARGV, i, i+10))
++        ok, reply, epoch = pcall(add_history, KEYS[k], KEYS[k+1], KEYS[k+2], unpack(ARGV, i, i+10))
+@@ -21 +21,4 @@
+-    if ok and reply[3] == "0" and reply[4] == "0" then
++    if ok and epoch then
++        replies[#replies+1] = reply
++        replies[#replies+1] = epoch
++    elseif ok and reply[3] == "0" and reply[4] == "0" then
