@@ -151,7 +151,7 @@ done
 
 ## Redis history broadcast timing
 
-The [optional timing patch](redis-broadcast/history-timing.patch) measures each Rueidis `Do().ToArray()` separately and returns the spans with the HTTP reply. The patch also extends the existing runner and driver to collect per-request timings and pre/post Redis command counters for both arms. The normal arm uses the original server and the same extended driver. Apply the patch in a disposable source tree at `ac97d00` or its merge `62c83fe` for the post-PR #20 baseline. Use `c41bb7d` or its merge `243b76e` to reproduce the earlier measurement.
+The [optional timing patch](redis-broadcast/history-timing.patch) measures each Rueidis `Do().ToArray()` separately and returns the spans with the HTTP reply. The patch also extends the existing runner and driver to collect per-request timings and pre/post Redis command counters for both arms. The normal arm uses the original server and the same extended driver. Use the version of the patch archived at `f78139b` in a disposable source tree at `ac97d00` or its merge `62c83fe` for the post-PR #20 baseline. Use `c41bb7d` or its merge `243b76e` to reproduce the earlier measurement.
 
 With native Redis 8.4.0 first on `PATH` and Go 1.27.4, run these commands from the repository root.
 
@@ -165,7 +165,7 @@ git archive "$timing_base" | tar -xf - -C "$timing_dir/source"
   cd "$timing_dir/source"
   export CGO_ENABLED=0
   go build -buildvcs=false -o "$timing_dir/normal" .
-  git apply --unidiff-zero "$timing_tools/history-timing.patch"
+  git -C "$timing_tools" show f78139b:misc/benchmarking/redis-broadcast/history-timing.patch | git apply --unidiff-zero -
   go build -buildvcs=false -o "$timing_dir/spans" .
   go build -buildvcs=false -o "$timing_dir/driver" misc/benchmarking/redis-broadcast/main.go
   python3 misc/benchmarking/redis-broadcast/run.py \
@@ -206,15 +206,16 @@ git archive 62c83fe | tar -xf - -C "$history_dir/source"
 
 ## Concurrent Redis PING during history broadcasts
 
-Use the two research binaries built above, native Redis 8.4.0 on `PATH`, and Go 1.27.4. The optional [probe patch](redis-broadcast/contention-probe.patch) adds the same independent PING workload used during the four-arm experiments. Apply it in a separate archive to build the driver.
+Use the two research binaries built above, native Redis 8.4.0 on `PATH`, and Go 1.27.4. The probe patch adds the same independent PING workload used during the four-arm experiments. This historical recipe uses the patch version that matches its driver. Apply it in a separate archive to build the driver.
 
 ```sh
 probe_dir=$(mktemp -d)
 mkdir "$probe_dir/base"
 git archive 62c83fe | tar -xf - -C "$probe_dir/base"
+git show 4e541ea:misc/benchmarking/redis-broadcast/contention-probe.patch > "$probe_dir/probe.patch"
 (
   cd "$probe_dir/base"
-  git apply --unidiff-zero "$history_tools/contention-probe.patch"
+  git apply --unidiff-zero "$probe_dir/probe.patch"
   CGO_ENABLED=0 go build -buildvcs=false -o "$probe_dir/driver" misc/benchmarking/redis-broadcast/main.go
   python3 misc/benchmarking/redis-broadcast/run.py \
     --out "$probe_dir/trials" --driver "$probe_dir/driver" \
@@ -271,7 +272,7 @@ mkdir "$timing_dir/base"
 git archive 62c83fe | tar -xf - -C "$timing_dir/base"
 (
   cd "$timing_dir/base"
-  git apply --unidiff-zero "$history_tools/history-timing.patch"
+  git -C "$history_tools" show f78139b:misc/benchmarking/redis-broadcast/history-timing.patch | git apply --unidiff-zero -
   CGO_ENABLED=0 go build -buildvcs=false -o "$timing_dir/driver" misc/benchmarking/redis-broadcast/main.go
   python3 misc/benchmarking/redis-broadcast/run.py \
     --out "$timing_dir/trials" --driver "$timing_dir/driver" \
@@ -357,3 +358,86 @@ CEDRAZEKA_REPLAY_CSV="$replay_dir/replay.csv" GOMAXPROCS=2 \
 Each block warms both formats for ten pairs, then records 150 pairs. Each pair replays both encodings of the same homogeneous group of 128 destinations. Their order alternates in adjacent pairs, and the first pair starts in the opposite order in adjacent blocks. Both commands use the broker's Lua source, 256-byte JSON data, the same encoded publication timestamp and the same per-channel epoch candidates. Each EVAL starts after a synchronous flush of the private database and a check for zero keys. The script cache stays warm.
 
 `command_bytes` includes the complete RESP command. `eval_us` is the increase in Redis's `cmdstat_eval.usec` over exactly one EVAL. `client_rtt_ns` times the Go Redis client's synchronous `Do` on a prebuilt command. Command construction, database reset, counter reads and history checks are outside that interval. After every EVAL the fixture checks every returned offset and epoch, the single stream entry's ID and encoded publication bytes, and the stored offset and epoch. The CSV contains each measured command. For each block and format, sort the 150 values of each metric and take ranks 75 and 149 for p50 and p99. Compute expanded/shared ratios within each block before taking their median. [Replay fixture](../../third_party/centrifuge/broker_redis_history_replay_test.go)
+
+## HTTP broadcast JSON and destination storage
+
+Build the four server variants with the same Go version and `CGO_ENABLED=0 go build -buildvcs=false`. Start from `4e541ea`. The JSON-only variant changes `internal/apiproto` and its generator, the scratch-only variant changes `internal/api`, and the combined variant includes both. Use Centrifugo OSS v6.10.3 built with the same toolchain as a separate reference. The screen used the stock driver (`--blocks 4 --warm 2 --seconds 8`, arguments in the order main, JSON, scratch, combined).
+
+For the confirmation, apply the current PING probe to a temporary copy of the baseline driver. Run the following in the repository root with native Redis 8.4.0 on `PATH` and absolute paths to the four binaries in the named shell variables.
+
+```sh
+probe_dir=$(mktemp -d)
+tools_dir=misc/benchmarking/redis-broadcast
+git archive 4e541ea "$tools_dir" | tar -xf - -C "$probe_dir"
+git -C "$probe_dir" apply --unidiff-zero "$PWD/$tools_dir/contention-probe.patch"
+CGO_ENABLED=0 go build -buildvcs=false -o "$probe_dir/driver" "$probe_dir/$tools_dir/main.go"
+for workload in 256-no-history 256-history; do
+  python3 "$probe_dir/$tools_dir/run.py" --workload "$workload" \
+    --driver "$probe_dir/driver" --out "$probe_dir/$workload" --blocks 4 --warm 2 --seconds 12 \
+    "main=$baseline" "json=$json_only" "both=$combined" "oss=$centrifugo_oss"
+done
+```
+
+The first-write check used the stock driver with `--workload 256-history-fresh --blocks 4 --warm 2 --seconds 30` and the main and combined binaries in that order. Every timed HTTP response must carry offset 1 and a nonempty epoch for every destination. [All 56 windows](results/publishing-broadcast-api-combined-redis-arm64.csv)
+
+## Redis history connection scheduling
+
+Use `f78139b`, Go 1.27.4, native Redis 8.4.0, and a scratch checkout. Use the same `CGO_ENABLED=0 go build -buildvcs=false` flags for all four server binaries. Save the unmodified binary as `base`. Apply the [connection experiment](redis-broadcast/history-connection.patch) with `git apply --unidiff-zero` as follows.
+
+| Binary | Files included from the patch |
+|---|---|
+| auto | `--include=third_party/centrifuge/redis_shard.go` |
+| dedicated | `--include=third_party/centrifuge/broker_redis_history_broadcast.go` |
+| both | Both files |
+
+Build the timing server and driver in another copy of `f78139b` using the current [timing patch](redis-broadcast/history-timing.patch). Run the patched driver and runner with `--workload 256-history --blocks 4 --warm 2 --seconds 6` and binaries `normal`, `spans` in that order. Run the existing `history-timing.py` on the resulting directory. For the connection comparison, use the [200 PING/s probe](redis-broadcast/contention-probe.patch) on a clean driver and runner with `--workload 256-history --blocks 4 --warm 2 --seconds 8` and binaries `base`, `auto`, `dedicated`, `both` in that order. Keep all server and Redis benchmark processes on loopback. The 16-second confirmation used four balanced blocks with arms `base`, `both`, `dedicated`, and Centrifugo OSS v6.10.3, in that order. Neighboring workload controls used four alternating pairs of `base` and `both` with 16-second windows. For the single-channel control, retain the incomplete baseline window at the default 800 requests/s and repeat at 400 requests/s by changing only the rate of `256-history-singleton` in the disposable runner. [Per-window comparisons](results/publishing-history-connection-comparison-redis-arm64.csv)
+
+## First writes on a populated Redis database
+
+Build-tagged tests start a separate Redis server with a private Unix socket for each database-size condition. From the repository root, put native Redis 8.4.0 on `PATH` and use a new CSV path.
+
+```sh
+replay_dir=$(mktemp -d)
+CEDRAZEKA_REPLAY_DBSIZE_CSV="$replay_dir/dbsize.csv" go -C third_party/centrifuge test \
+  -tags=redis_history_replay -count=1 -timeout=8m -run '^TestRedisHistoryReplayDBSize$' .
+```
+
+Each of the six blocks uses a different permutation of 0, 50,000 and 150,000 background channels. Seeding writes a one-entry stream and an offset/epoch hash per background channel, both with a one-hour TTL. The same 128 target channels receive one shared-argument EVAL after each reset. Only target keys are deleted between samples. The test verifies DBSIZE before and after each EVAL, every reply, each stream entry and every stored position. It discards ten warm-ups per process and retains 500 samples. Add `-short` to reproduce the 100-sample screening run. Compute nearest-rank p50 and p99 separately for each condition within each block, then take the median of the six within-block ratios against the empty database. This measures a database shortly after seeding.
+
+## Warm stream XADD and Lua reply handling
+
+Use the runtime from `4203237` (same server code as `f78139b`), Go 1.27.4 and native arm64 Redis 8.4.0. Put the native Redis binaries first on PATH. From the repository root, build both servers and the PING driver in a disposable directory.
+
+```sh
+bench=$(mktemp -d)
+mkdir "$bench/src"
+git archive 4203237 | tar -xf - -C "$bench/src"
+bench_tools="$PWD/misc/benchmarking/redis-broadcast"
+export CGO_ENABLED=0 GOCACHE="$bench/cache"
+go build -C "$bench/src" -buildvcs=false -o "$bench/base" .
+git -C "$bench/src" apply --unidiff-zero "$bench_tools/history-loop-reply.patch"
+go build -C "$bench/src" -buildvcs=false -o "$bench/scalar" .
+git -C "$bench/src" apply --unidiff-zero "$bench_tools/contention-probe.patch"
+driver_src="$bench/src/misc/benchmarking/redis-broadcast"
+go build -buildvcs=false -o "$bench/driver" "$driver_src/main.go"
+lua="$bench/src/third_party/centrifuge/internal/redis_lua"
+{ cat "$lua/broker_history_add_stream_fn.lua"; echo; cat "$lua/broker_history_broadcast.lua"; } > "$bench/scalar.lua"
+python3 "$bench_tools/history-loop-control.py" "$bench/control"
+go -C third_party/centrifuge test -tags redis_history_replay -c -o "$bench/replay.test" .
+CEDRAZEKA_REPLAY_CANDIDATE_LUA="$bench/scalar.lua" CEDRAZEKA_REPLAY_CSV="$bench/scalar.csv" \
+  "$bench/replay.test" -test.run '^TestRedisHistoryWarmReplay$' -test.v
+CEDRAZEKA_REPLAY_BASE_LUA="$bench/control/loop-0.lua" CEDRAZEKA_REPLAY_CANDIDATE_LUA="$bench/control/loop-16.lua" \
+  CEDRAZEKA_REPLAY_CSV="$bench/loop.csv" "$bench/replay.test" -test.run '^TestRedisHistoryWarmReplay$' -test.v
+python3 "$driver_src/run.py" --workload 256-history --driver "$bench/driver" --out "$bench/history" \
+  --blocks 6 --warm 2 --seconds 12 "base=$bench/base" "scalar=$bench/scalar"
+python3 "$driver_src/run.py" --workload 256-no-history --driver "$bench/driver" --out "$bench/plain" \
+  --blocks 4 --warm 2 --seconds 8 "base=$bench/base" "scalar=$bench/scalar"
+```
+
+The tagged replay runs 128 identical destinations per EVAL with a fixed encoded publication, key set and epoch candidates. Each arm uses a fresh private Redis, 32 seed writes per channel, 16 warm-ups and 500 timed writes. Redis commandstats deltas isolate XADD. EVAL minus its nested command timers includes Lua, dispatch, conversion and result handling. The loop control runs the real EVAL body once in both arms. One arm additionally repeats the same outer broadcast loop 16 times with a Lua function returning a four-field success table. Divide the difference in mean EVAL time within each block by 16 to estimate one extra 128-channel pass, including its table allocation and reply packing. This diagnostic applies to a homogeneous, successful, warm group. The HTTP comparison uses real server binaries and the usual 1,000-channel workload with seven full groups and a final group of 104.
+
+For the independent delivery check, copy `third_party/centrifuge/broker_redis_history_warm_delivery_test.go` into the candidate archive at the same path. Run the following in both module roots with the native Redis binaries on PATH. The test starts Redis on private Unix sockets and uses a subscribed protobuf test client.
+
+```sh
+go test -tags redis_history_replay,integration -count=1 -run '^TestWarmBroadcastDeliveryControl$' -v .
+```
